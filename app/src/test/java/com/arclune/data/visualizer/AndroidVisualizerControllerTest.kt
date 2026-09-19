@@ -190,4 +190,72 @@ class AndroidVisualizerControllerTest {
         controller.attach(2)
         Mockito.verify(vis1).release()
     }
+
+    // Stale FFT guards
+
+    @Test
+    fun staleFft_afterRelease_isIgnored() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        ctrl.visualizerFactory = { vis }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.attach(10)
+        ctrl.setPlaying(true)
+        val gen = ctrl.getGenerationForTest()
+        val sess = ctrl.getSessionForTest()
+        val fft = ByteArray(64) { 100 }
+        // Release invalidates generation
+        ctrl.release()
+        ctrl.processAndEmit(fft, gen, sess)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(ctrl.visualizerState.value.isActive).isFalse()
+        assertThat(ctrl.visualizerState.value.bands.all { it == 0f }).isTrue()
+    }
+
+    @Test
+    fun staleFft_afterSessionChange_isIgnored() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        ctrl.visualizerFactory = { vis }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.attach(1)
+        ctrl.setPlaying(true)
+        val gen1 = ctrl.getGenerationForTest()
+        val sess1 = ctrl.getSessionForTest()
+        val fft = ByteArray(64) { 100 }
+        // Change session — generation increments
+        ctrl.attach(2)
+        ctrl.setPlaying(true)
+        // Old callback with old gen/sess must be ignored
+        ctrl.processAndEmit(fft, gen1, sess1)
+        testDispatcher.scheduler.advanceUntilIdle()
+        // State should remain from new session (initial zeros, isActive true, not stale bands)
+        // Stale bands would be smoothed from previous, but should stay active with new session's initial state
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        // The stale process should not have overwritten with old bands; we verify by checking that bands are still initial zeros (since new session hasn't processed)
+        // After stale ignored, bands remain as initial 0s, not the processed stale value
+        assertThat(ctrl.visualizerState.value.bands.all { it == 0f }).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun currentSessionFft_stillWorks() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        ctrl.visualizerFactory = { vis }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.attach(5)
+        ctrl.setPlaying(true)
+        val gen = ctrl.getGenerationForTest()
+        val sess = ctrl.getSessionForTest()
+        val fft = ByteArray(64) { 100 }
+        ctrl.processAndEmit(fft, gen, sess)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        assertThat(ctrl.visualizerState.value.bands.any { it > 0f }).isTrue()
+        ctrl.release()
+    }
 }

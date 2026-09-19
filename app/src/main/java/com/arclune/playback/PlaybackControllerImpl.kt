@@ -52,6 +52,7 @@ class PlaybackControllerImpl @Inject constructor(
     private var mediaController: MediaController? = null
     private val controllerMutex = Mutex()
     private var progressTickerJob: Job? = null
+    private var currentAudioSessionId: Int = 0
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -76,6 +77,18 @@ class PlaybackControllerImpl @Inject constructor(
                     stopProgressTicker()
                 }
             }
+
+            if (events.contains(Player.EVENT_AUDIO_SESSION_ID)) {
+                // Fallback for providers that only dispatch via onEvents
+                // Actual ID will also arrive via onAudioSessionIdChanged
+            }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            val sanitized = if (audioSessionId != android.media.AudioManager.ERROR) audioSessionId else 0
+            if (sanitized == currentAudioSessionId) return
+            currentAudioSessionId = sanitized
+            _playbackState.update { it.copy(audioSessionId = sanitized) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -121,7 +134,8 @@ class PlaybackControllerImpl @Inject constructor(
 
     private fun updateStateFromPlayer(player: Player) {
         val currentSong = queueManager.currentSong
-        _playbackState.value = PlaybackStateMapper.map(player, currentSong)
+        val base = PlaybackStateMapper.map(player, currentSong)
+        _playbackState.value = base.copy(audioSessionId = currentAudioSessionId)
     }
 
     private fun startProgressTicker(player: Player) {

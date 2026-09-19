@@ -46,6 +46,7 @@ class AndroidVisualizerController @Inject constructor(
     private var isPlaying: Boolean = false
     private var decayJob: Job? = null
     private var previousBands: FloatArray? = null
+    private var visualizerGeneration: Int = 0
 
     // Test hooks — override in JVM tests to avoid real Visualizer
     internal var visualizerFactory: (Int) -> Visualizer = { sessionId -> Visualizer(sessionId) }
@@ -74,18 +75,36 @@ class AndroidVisualizerController @Inject constructor(
         override fun onFftDataCapture(visualizer: Visualizer?, fft: ByteArray?, samplingRate: Int) {
             if (!isPlaying) return
             if (fft == null) return
+            // Capture generation/session at callback time for stale guard
+            val capturedGeneration = visualizerGeneration
+            val capturedSession = currentSessionId
             // Offload DSP to Default to avoid UI jank
             scope.launch(defaultDispatcher) {
-                processAndEmit(fft)
+                processAndEmit(fft, capturedGeneration, capturedSession)
             }
         }
     }
 
-    private suspend fun processAndEmit(fft: ByteArray) = withContext(defaultDispatcher) {
+    internal suspend fun processAndEmit(
+        fft: ByteArray,
+        capturedGeneration: Int = visualizerGeneration,
+        capturedSession: Int = currentSessionId
+    ) = withContext(defaultDispatcher) {
+        // Guard: stale callback after release/session change must not emit
+        if (capturedGeneration != visualizerGeneration) return@withContext
+        if (capturedSession != currentSessionId) return@withContext
+        if (!isPlaying) return@withContext
         val smoothed = FftProcessor.process(fft, previousBands, VisualizerState.DEFAULT_BANDS)
+        // Double-check after processing in case session changed during DSP
+        if (capturedGeneration != visualizerGeneration) return@withContext
+        if (capturedSession != currentSessionId) return@withContext
         previousBands = smoothed
         _visualizerState.value = VisualizerState(bands = smoothed, isActive = true)
     }
+
+    // Test hook to simulate stale FFT after release/session change
+    internal fun getGenerationForTest(): Int = visualizerGeneration
+    internal fun getSessionForTest(): Int = currentSessionId
 
     override fun attach(sessionId: Int) {
         if (sessionId == currentSessionId) {
@@ -185,6 +204,8 @@ class AndroidVisualizerController @Inject constructor(
     }
 
     private fun releaseVisualizer() {
+        // Invalidate any in-flight FFT callbacks
+        visualizerGeneration++
         decayJob?.cancel()
         decayJob = null
         try {
