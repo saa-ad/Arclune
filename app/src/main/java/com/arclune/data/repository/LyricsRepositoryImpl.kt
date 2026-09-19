@@ -1,0 +1,68 @@
+package com.arclune.data.repository
+
+import com.arclune.data.lyrics.LrcParser
+import com.arclune.data.lyrics.LyricsDataSource
+import com.arclune.domain.model.LyricsLine
+import com.arclune.domain.model.Song
+import com.arclune.domain.repository.LyricsRepository
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Offline-only [LyricsRepository] implementation.
+ *
+ * Parses LRC content from [LyricsDataSource] and caches the result in memory
+ * per song ID. Re-reads and re-parses only on first access per song.
+ *
+ * Lyrics offset values are held in memory only (not persisted across restarts).
+ * A future phase may persist offsets via DataStore if user timing adjustments
+ * need to survive app restarts.
+ *
+ * The secondary internal constructor accepts a [contentProvider] lambda for
+ * testing — the same dual-constructor pattern used by [com.arclune.data.sources.LocalMusicSource].
+ */
+@Singleton
+class LyricsRepositoryImpl internal constructor(
+    private val contentProvider: suspend (Song) -> String?,
+    private val lrcParser: LrcParser
+) : LyricsRepository {
+
+    @Inject
+    constructor(
+        lyricsDataSource: LyricsDataSource,
+        lrcParser: LrcParser
+    ) : this(
+        contentProvider = { song -> lyricsDataSource.readLrcContent(song) },
+        lrcParser = lrcParser
+    )
+
+    // Caches parsed lyrics per song ID to avoid repeated file reads
+    private val lyricsCache = mutableMapOf<String, List<LyricsLine>>()
+    // In-memory per-song playback offset adjustments
+    private val offsetCache = mutableMapOf<String, Long>()
+
+    /**
+     * Returns parsed lyrics for [song]. Results are cached; the file is read
+     * and parsed at most once per song per process lifetime.
+     *
+     * I/O exceptions from the data source propagate to the caller so that the
+     * ViewModel can distinguish "no file found" (null → empty list) from
+     * "I/O error" (exception → Error state) and surface the appropriate UI state.
+     */
+    override suspend fun getLyrics(song: Song): List<LyricsLine> {
+        lyricsCache[song.id.value]?.let { return it }
+        val content = contentProvider(song) // null = not found; exception = I/O error
+        val lyrics = lrcParser.parse(content)
+        lyricsCache[song.id.value] = lyrics
+        return lyrics
+    }
+
+    override suspend fun getLyricsOffsetMs(songId: String): Long {
+        return offsetCache[songId] ?: 0L
+    }
+
+    override suspend fun setLyricsOffsetMs(songId: String, offsetMs: Long) {
+        offsetCache[songId] = offsetMs
+    }
+}
+

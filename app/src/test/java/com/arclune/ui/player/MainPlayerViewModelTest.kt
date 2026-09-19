@@ -1,10 +1,13 @@
 package com.arclune.ui.player
 
 import com.arclune.core.model.MediaId
+import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
 import com.arclune.domain.model.Song
+import com.arclune.domain.repository.LyricsRepository
+import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
 import com.google.common.truth.Truth.assertThat
@@ -12,12 +15,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
 import com.arclune.domain.model.SongSource
 
+/** Returns a no-op [GetLyricsUseCase] backed by a repository that always returns empty lyrics. */
+private fun fakeLyricsUseCase() = GetLyricsUseCase(
+    object : LyricsRepository {
+        override suspend fun getLyrics(song: Song): List<LyricsLine> = emptyList()
+        override suspend fun getLyricsOffsetMs(songId: String): Long = 0L
+        override suspend fun setLyricsOffsetMs(songId: String, offsetMs: Long) {}
+    }
+)
+
+
 class MainPlayerViewModelTest {
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val testDispatcher = UnconfinedTestDispatcher()
 
     private lateinit var fakePlaybackController: FakePlaybackController
     private lateinit var queueManager: QueueManager
@@ -48,14 +70,23 @@ class MainPlayerViewModelTest {
         )
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Before
     fun setUp() {
+        Dispatchers.setMain(testDispatcher)
         fakePlaybackController = FakePlaybackController()
         queueManager = QueueManager()
         viewModel = MainPlayerViewModel(
             playbackController = fakePlaybackController,
-            queueManager = queueManager
+            queueManager = queueManager,
+            getLyricsUseCase = fakeLyricsUseCase()
         )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
     }
 
     @Test

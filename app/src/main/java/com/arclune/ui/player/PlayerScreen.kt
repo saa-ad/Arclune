@@ -48,11 +48,16 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -78,12 +83,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.arclune.core.util.TimeUtils
+import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
 import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
+
 
 /**
  * Full-screen atmospheric ARCLUNE Main Player screen.
@@ -96,10 +103,12 @@ fun PlayerScreen(
     modifier: Modifier = Modifier
 ) {
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
+    val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
     val queueInfo = viewModel.getQueuePositionInfo()
 
     PlayerContent(
         playbackState = playbackState,
+        lyricsUiState = lyricsUiState,
         queueInfo = queueInfo,
         onPlayPause = {
             if (playbackState.isPlaying) {
@@ -118,9 +127,11 @@ fun PlayerScreen(
     )
 }
 
+
 @Composable
 fun PlayerContent(
     playbackState: PlaybackState,
+    lyricsUiState: LyricsUiState = LyricsUiState.Empty,
     queueInfo: String? = null,
     onPlayPause: () -> Unit = {},
     onSkipNext: () -> Unit = {},
@@ -211,6 +222,17 @@ fun PlayerContent(
 
                 Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
 
+                // Synchronized lyrics panel — hidden when no lyrics are available
+                if (lyricsUiState !is LyricsUiState.Empty) {
+                    LyricsPanel(
+                        lyricsUiState = lyricsUiState,
+                        songId = song.id.value,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(104.dp)
+                    )
+                }
+
                 // Playback Control Buttons Row
                 PlaybackControlsRow(
                     isPlaying = playbackState.isPlaying,
@@ -222,6 +244,7 @@ fun PlayerContent(
                     onToggleShuffle = onToggleShuffle,
                     onCycleRepeat = onCycleRepeat
                 )
+
             }
         }
     }
@@ -714,4 +737,149 @@ private fun PlaybackControlsRow(
             )
         }
     }
+}
+
+// ── Lyrics Composables ────────────────────────────────────────────────────────
+
+/**
+ * Dispatches between the four [LyricsUiState] variants.
+ *
+ * Called only when [lyricsUiState] is NOT [LyricsUiState.Empty], so the
+ * panel never occupies vertical space when no lyrics are available.
+ */
+@Composable
+private fun LyricsPanel(
+    lyricsUiState: LyricsUiState,
+    songId: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        when (lyricsUiState) {
+            is LyricsUiState.Loading -> {
+                Text(
+                    text = "Loading lyrics…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ArcluneTheme.colors.textMuted,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            is LyricsUiState.Error -> {
+                Text(
+                    text = "Lyrics unavailable",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ArcluneTheme.colors.textMuted,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            is LyricsUiState.Loaded -> {
+                LyricsScrollView(
+                    songId = songId,
+                    lines = lyricsUiState.lines,
+                    activeIndex = lyricsUiState.activeIndex,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Empty is guarded by the caller; handled defensively here
+            LyricsUiState.Empty -> Unit
+        }
+    }
+}
+
+/**
+ * Scrollable lyrics list that keeps the active lyric line visible.
+ *
+ * Scroll behaviour:
+ * - Auto-scrolls **only** when [activeIndex] changes (not on every 500 ms tick).
+ * - Targets [activeIndex] - 1 so the active line sits roughly centred with one
+ *   preceding line visible for context.
+ * - [LaunchedEffect(songId)] scrolls to the top when the song changes, resetting
+ *   the scroll position without recreating the list state.
+ * - The user can freely scroll manually; the next lyric transition will gently
+ *   re-anchor the list.
+ *
+ * Accessibility: the active line carries a separate contentDescription
+ * so screen readers announce the current lyric without reading all lines.
+ */
+@Composable
+private fun LyricsScrollView(
+    songId: String,
+    lines: List<LyricsLine>,
+    activeIndex: Int,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+
+    // Reset to top when song changes
+    LaunchedEffect(songId) {
+        listState.scrollToItem(0)
+    }
+
+    // Scroll to active line only when the active index transitions
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0 && activeIndex < lines.size) {
+            val targetIndex = maxOf(0, activeIndex - 1)
+            listState.animateScrollToItem(targetIndex)
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = PaddingValues(
+            horizontal = ArcluneTheme.spacing.large,
+            vertical = ArcluneTheme.spacing.extraSmall
+        )
+    ) {
+        itemsIndexed(lines) { index, line ->
+            LyricLineItem(
+                text = line.text,
+                isActive = index == activeIndex
+            )
+        }
+    }
+}
+
+/**
+ * A single lyric line rendered with full emphasis when [isActive] and muted
+ * when inactive. Uses existing ARCLUNE typography and color tokens throughout.
+ */
+@Composable
+private fun LyricLineItem(
+    text: String,
+    isActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = text,
+        style = if (isActive) {
+            MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            )
+        } else {
+            MaterialTheme.typography.bodySmall.copy(
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp
+            )
+        },
+        color = if (isActive) ArcluneTheme.colors.textPrimary else ArcluneTheme.colors.textMuted,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .semantics {
+                if (isActive) {
+                    contentDescription = "Current lyric: $text"
+                }
+            }
+    )
 }

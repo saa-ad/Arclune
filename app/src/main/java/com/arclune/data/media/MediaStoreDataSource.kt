@@ -38,7 +38,8 @@ class MediaStoreDataSource @Inject constructor(
             MediaStore.Audio.Media.YEAR,
             MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.SIZE,
-            MediaStore.Audio.Media.DISPLAY_NAME
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.RELATIVE_PATH
         )
 
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -63,6 +64,7 @@ class MediaStoreDataSource @Inject constructor(
                 val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
                 val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
                 val displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val relativePathCol = cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
 
                 while (cursor.moveToNext()) {
                     try {
@@ -77,6 +79,7 @@ class MediaStoreDataSource @Inject constructor(
                         val dateAdded = if (dateAddedCol != -1) cursor.getLong(dateAddedCol) else 0L
                         val size = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
                         val displayName = if (displayNameCol != -1) cursor.getString(displayNameCol) else null
+                        val relativePath = if (relativePathCol != -1) cursor.getString(relativePathCol) else null
 
                         val title = cleanMetadata(rawTitle)
                             ?: sanitizeDisplayName(displayName)
@@ -104,7 +107,9 @@ class MediaStoreDataSource @Inject constructor(
                                 trackNumber = track,
                                 year = year,
                                 dateAdded = dateAdded,
-                                sizeBytes = size
+                                sizeBytes = size,
+                                displayName = displayName,
+                                relativePath = relativePath
                             )
                         )
                     } catch (e: Exception) {

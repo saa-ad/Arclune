@@ -16,5 +16,7 @@ data class Song(
     val trackNumber: Int = 0,
     val year: Int = 0,
     val dateAdded: Long = 0L,
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val displayName: String? = null,
+    val relativePath: String? = null
 )
