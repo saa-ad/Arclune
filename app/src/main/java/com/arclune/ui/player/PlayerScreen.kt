@@ -1,6 +1,18 @@
 package com.arclune.ui.player
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,13 +22,17 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Repeat
@@ -24,34 +40,55 @@ import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.arclune.core.util.TimeUtils
+import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
 import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Full-screen atmospheric ARCLUNE Main Player screen.
+ * Follows the ARCLUNE Master Design Sheet (Section 6. Core App UI - D. Player).
+ */
 @Composable
 fun PlayerScreen(
     viewModel: MainPlayerViewModel,
@@ -59,220 +96,622 @@ fun PlayerScreen(
     modifier: Modifier = Modifier
 ) {
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
+    val queueInfo = viewModel.getQueuePositionInfo()
+
+    PlayerContent(
+        playbackState = playbackState,
+        queueInfo = queueInfo,
+        onPlayPause = {
+            if (playbackState.isPlaying) {
+                viewModel.playbackController.pause()
+            } else {
+                viewModel.playbackController.resume()
+            }
+        },
+        onSkipNext = viewModel.playbackController::skipNext,
+        onSkipPrevious = viewModel.playbackController::skipPrevious,
+        onSeekTo = viewModel.playbackController::seekTo,
+        onToggleShuffle = viewModel.playbackController::toggleShuffle,
+        onCycleRepeat = viewModel.playbackController::cycleRepeatMode,
+        onNavigateBack = onNavigateBack,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun PlayerContent(
+    playbackState: PlaybackState,
+    queueInfo: String? = null,
+    onPlayPause: () -> Unit = {},
+    onSkipNext: () -> Unit = {},
+    onSkipPrevious: () -> Unit = {},
+    onSeekTo: (Long) -> Unit = {},
+    onToggleShuffle: () -> Unit = {},
+    onCycleRepeat: () -> Unit = {},
+    onNavigateBack: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
     val song = playbackState.currentSong
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = ArcluneTheme.colors.primaryBg,
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = ArcluneTheme.colors.textPrimary
-                        )
-                    }
-                },
-                title = {
-                    Text(
-                        text = "Now Playing",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ArcluneTheme.colors.textPrimary
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ArcluneTheme.colors.primaryBg
-                )
-            )
-        }
-    ) { innerPadding ->
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ArcluneTheme.colors.primaryBg)
+    ) {
         if (song == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyState(
-                    icon = Icons.Outlined.GraphicEq,
-                    title = "No Track Playing",
-                    description = "Select a track from your library to start listening."
-                )
-            }
-        } else {
+            // Empty state when nothing is currently loaded/playing
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = ArcluneTheme.spacing.large),
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                PlayerTopBar(
+                    queueInfo = null,
+                    onNavigateBack = onNavigateBack
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(ArcluneTheme.spacing.large),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyState(
+                        icon = Icons.Outlined.GraphicEq,
+                        title = "No Track Playing",
+                        description = "Select a track from your library to start listening."
+                    )
+                }
+            }
+        } else {
+            // 1. Atmospheric Ambient Background Treatment
+            AtmosphericBackground(artworkUri = song.artworkUri)
+
+            // 2. Main Player Foreground Content
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
-
-                ArcluneArtwork(
-                    artworkUri = song.artworkUri,
-                    contentDescription = "${song.title} artwork",
-                    shape = RoundedCornerShape(ArcluneTheme.cornerRadius.large),
-                    iconSize = 64.dp,
-                    modifier = Modifier
-                        .fillMaxWidth(0.85f)
-                        .aspectRatio(1f)
+                // Top Bar
+                PlayerTopBar(
+                    queueInfo = queueInfo,
+                    onNavigateBack = onNavigateBack
                 )
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = song.title,
-                        style = MaterialTheme.typography.displayLarge,
-                        color = ArcluneTheme.colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
+                // Large Artwork with dynamic scale and swipe gesture
+                ArtworkPresentation(
+                    song = song,
+                    isPlaying = playbackState.isPlaying,
+                    onSwipeNext = onSkipNext,
+                    onSwipePrevious = onSkipPrevious,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
 
-                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
+                // Track Title, Artist, Album & Format Pill
+                TrackMetadataSection(
+                    title = song.title,
+                    artist = song.artist,
+                    album = song.album
+                )
 
-                    Text(
-                        text = song.artist,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = ArcluneTheme.colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-
-                    if (song.album.isNotBlank() && song.album != "Unknown Album") {
-                        Text(
-                            text = song.album,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ArcluneTheme.colors.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
 
                 // Progress Slider & Timestamps
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    val duration = if (playbackState.durationMs > 0) playbackState.durationMs else 1L
-                    val position = playbackState.currentPositionMs.coerceIn(0L, duration)
+                SeekScrubber(
+                    currentPositionMs = playbackState.currentPositionMs,
+                    durationMs = playbackState.durationMs,
+                    onSeekTo = onSeekTo
+                )
 
-                    Slider(
-                        value = position.toFloat(),
-                        onValueChange = { newPosition ->
-                            viewModel.playbackController.seekTo(newPosition.toLong())
-                        },
-                        valueRange = 0f..duration.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = ArcluneTheme.colors.accent,
-                            activeTrackColor = ArcluneTheme.colors.accent,
-                            inactiveTrackColor = ArcluneTheme.colors.secondaryBg
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = TimeUtils.formatDuration(position),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ArcluneTheme.colors.textMuted
-                        )
-                        Text(
-                            text = TimeUtils.formatDuration(duration),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ArcluneTheme.colors.textMuted
-                        )
-                    }
-                }
-
-                // Playback Control Buttons
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = ArcluneTheme.spacing.large),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Shuffle Button
-                    val isShuffleOn = playbackState.shuffleState == ShuffleState.ON
-                    IconButton(onClick = viewModel.playbackController::toggleShuffle) {
-                        Icon(
-                            imageVector = Icons.Outlined.Shuffle,
-                            contentDescription = "Shuffle",
-                            tint = if (isShuffleOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted
-                        )
-                    }
-
-                    // Previous Button
-                    IconButton(onClick = viewModel.playbackController::skipPrevious) {
-                        Icon(
-                            imageVector = Icons.Outlined.SkipPrevious,
-                            contentDescription = "Previous",
-                            tint = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-
-                    // Play/Pause Button
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(ArcluneTheme.colors.accent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        IconButton(
-                            onClick = {
-                                if (playbackState.isPlaying) {
-                                    viewModel.playbackController.pause()
-                                } else {
-                                    viewModel.playbackController.resume()
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (playbackState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                tint = Color.Black,
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-                    }
-
-                    // Next Button
-                    IconButton(onClick = viewModel.playbackController::skipNext) {
-                        Icon(
-                            imageVector = Icons.Outlined.SkipNext,
-                            contentDescription = "Next",
-                            tint = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-
-                    // Repeat Button
-                    val isRepeatOn = playbackState.repeatMode != RepeatMode.OFF
-                    IconButton(onClick = viewModel.playbackController::cycleRepeatMode) {
-                        Icon(
-                            imageVector = if (playbackState.repeatMode == RepeatMode.REPEAT_ONE) {
-                                Icons.Outlined.RepeatOne
-                            } else {
-                                Icons.Outlined.Repeat
-                            },
-                            contentDescription = "Repeat",
-                            tint = if (isRepeatOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted
-                        )
-                    }
-                }
+                // Playback Control Buttons Row
+                PlaybackControlsRow(
+                    isPlaying = playbackState.isPlaying,
+                    shuffleState = playbackState.shuffleState,
+                    repeatMode = playbackState.repeatMode,
+                    onPlayPause = onPlayPause,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat
+                )
             }
+        }
+    }
+}
+
+/**
+ * Top bar featuring a collapse downward chevron, "NOW PLAYING" header,
+ * and optional queue indicator ("TRACK X OF Y").
+ */
+@Composable
+private fun PlayerTopBar(
+    queueInfo: String?,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        IconButton(
+            onClick = onNavigateBack,
+            modifier = Modifier.semantics { contentDescription = "Collapse player" }
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = ArcluneTheme.colors.textPrimary,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "NOW PLAYING",
+                style = MaterialTheme.typography.labelSmall,
+                color = ArcluneTheme.colors.textMuted,
+                letterSpacing = 1.8.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            if (!queueInfo.isNullOrBlank()) {
+                Text(
+                    text = queueInfo,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = ArcluneTheme.colors.accent,
+                    letterSpacing = 1.0.sp
+                )
+            }
+        }
+
+        IconButton(
+            onClick = { /* Reserved for future actions */ },
+            modifier = Modifier.semantics { contentDescription = "More options" }
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.MoreVert,
+                contentDescription = null,
+                tint = ArcluneTheme.colors.textSecondary,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Atmospheric background that renders a blurred artwork glow layered with
+ * a deep twilight radial glow and a vertical darkening vignette for contrast.
+ */
+@Composable
+private fun AtmosphericBackground(
+    artworkUri: android.net.Uri?,
+    modifier: Modifier = Modifier
+) {
+    val primaryBg = ArcluneTheme.colors.primaryBg
+    val deepTwilight = ArcluneTheme.colors.deepTwilight
+    val accent = ArcluneTheme.colors.accent
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Subtle blurred artwork in the background
+        if (artworkUri != null) {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(artworkUri)
+                    .crossfade(300)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.18f)
+                    .blur(radius = 70.dp)
+            )
+        }
+
+        // Deep twilight and accent radial gradient centered behind artwork
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        deepTwilight.copy(alpha = 0.35f),
+                        accent.copy(alpha = 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width / 2f, size.height * 0.35f),
+                    radius = size.width * 0.90f
+                )
+            )
+        }
+
+        // Vertical gradient overlay ensuring WCAG AAA contrast for text and controls
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.45f to primaryBg.copy(alpha = 0.45f),
+                        0.80f to primaryBg.copy(alpha = 0.92f),
+                        1.0f to primaryBg
+                    )
+                )
+        )
+    }
+}
+
+/**
+ * Large Album Artwork presentation with:
+ * - Rounded corners & subtle border stroke
+ * - Playback-state scale animation (1.0f when playing, 0.93f when paused)
+ * - Horizontal swipe gestures for skip next / previous
+ */
+@Composable
+private fun ArtworkPresentation(
+    song: com.arclune.domain.model.Song,
+    isPlaying: Boolean,
+    onSwipeNext: () -> Unit,
+    onSwipePrevious: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    val animatedDragOffset by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "artworkDragOffset"
+    )
+
+    val artworkScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.93f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "artworkScale"
+    )
+
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 72.dp.toPx() }
+
+    Box(
+        modifier = modifier
+            .padding(horizontal = ArcluneTheme.spacing.large),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.84f)
+                .aspectRatio(1f)
+                .graphicsLayer {
+                    translationX = animatedDragOffset
+                    scaleX = artworkScale
+                    scaleY = artworkScale
+                    shadowElevation = 24.dp.toPx()
+                    shape = RoundedCornerShape(20.dp)
+                    clip = true
+                }
+                .border(
+                    BorderStroke(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(20.dp)
+                )
+                .pointerInput(song.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (dragOffsetX < -swipeThresholdPx) {
+                                onSwipeNext()
+                            } else if (dragOffsetX > swipeThresholdPx) {
+                                onSwipePrevious()
+                            }
+                            dragOffsetX = 0f
+                        },
+                        onDragCancel = {
+                            dragOffsetX = 0f
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragOffsetX = (dragOffsetX + dragAmount).coerceIn(-180f, 180f)
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            ArcluneArtwork(
+                artworkUri = song.artworkUri,
+                contentDescription = "${song.title} artwork",
+                shape = RoundedCornerShape(20.dp),
+                iconSize = 72.dp,
+                targetSize = 1024,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/**
+ * Track metadata section: title, artist, album, and local audio format badge.
+ */
+@Composable
+private fun TrackMetadataSection(
+    title: String,
+    artist: String,
+    album: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = ArcluneTheme.spacing.large)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = 0.5.sp
+            ),
+            color = ArcluneTheme.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
+
+        Text(
+            text = artist,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Normal
+            ),
+            color = ArcluneTheme.colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+
+        if (album.isNotBlank() && album != "Unknown Album") {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = album,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Light
+                ),
+                color = ArcluneTheme.colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+
+        // Subtle format tag
+        Surface(
+            shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
+            color = ArcluneTheme.colors.secondaryBg.copy(alpha = 0.7f),
+            border = BorderStroke(0.5.dp, ArcluneTheme.colors.border)
+        ) {
+            Text(
+                text = "LOCAL AUDIO • LOSSLESS",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                color = ArcluneTheme.colors.textMuted,
+                letterSpacing = 1.0.sp,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Interactive Seek Scrubber with non-jumping drag tracking and duration formatting.
+ */
+@Composable
+private fun SeekScrubber(
+    currentPositionMs: Long,
+    durationMs: Long,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isDragging by remember { mutableStateOf(false) }
+    var dragPositionMs by remember { mutableFloatStateOf(0f) }
+
+    val duration = if (durationMs > 0) durationMs else 1L
+    val activePosition = if (isDragging) dragPositionMs.toLong() else currentPositionMs
+    val safePosition = activePosition.coerceIn(0L, duration)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = ArcluneTheme.spacing.large)
+    ) {
+        Slider(
+            value = safePosition.toFloat(),
+            onValueChange = { newPosition ->
+                isDragging = true
+                dragPositionMs = newPosition
+            },
+            onValueChangeFinished = {
+                onSeekTo(dragPositionMs.toLong())
+                isDragging = false
+            },
+            valueRange = 0f..duration.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = ArcluneTheme.colors.accent,
+                activeTrackColor = ArcluneTheme.colors.accent,
+                inactiveTrackColor = ArcluneTheme.colors.secondaryBg
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    contentDescription = "Playback position, ${TimeUtils.formatDuration(safePosition)} of ${TimeUtils.formatDuration(duration)}"
+                }
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = TimeUtils.formatDuration(safePosition),
+                style = MaterialTheme.typography.labelSmall,
+                color = ArcluneTheme.colors.textMuted
+            )
+            Text(
+                text = TimeUtils.formatDuration(duration),
+                style = MaterialTheme.typography.labelSmall,
+                color = ArcluneTheme.colors.textMuted
+            )
+        }
+    }
+}
+
+/**
+ * Playback controls row: Shuffle, Previous, Hero Play/Pause, Next, Repeat.
+ */
+@Composable
+private fun PlaybackControlsRow(
+    isPlaying: Boolean,
+    shuffleState: ShuffleState,
+    repeatMode: RepeatMode,
+    onPlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = ArcluneTheme.spacing.large,
+                end = ArcluneTheme.spacing.large,
+                bottom = ArcluneTheme.spacing.medium
+            ),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Shuffle Button
+        val isShuffleOn = shuffleState == ShuffleState.ON
+        IconButton(
+            onClick = onToggleShuffle,
+            modifier = Modifier.semantics {
+                contentDescription = if (isShuffleOn) "Shuffle enabled" else "Shuffle disabled"
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Shuffle,
+                contentDescription = null,
+                tint = if (isShuffleOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        // Previous Button
+        IconButton(
+            onClick = onSkipPrevious,
+            modifier = Modifier.semantics {
+                contentDescription = "Previous track"
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.SkipPrevious,
+                contentDescription = null,
+                tint = ArcluneTheme.colors.textPrimary,
+                modifier = Modifier.size(34.dp)
+            )
+        }
+
+        // Hero Play/Pause Button
+        Box(
+            modifier = Modifier
+                .size(68.dp)
+                .clip(CircleShape)
+                .background(ArcluneTheme.colors.accent)
+                .clickable(
+                    onClick = onPlayPause,
+                    role = Role.Button
+                )
+                .semantics {
+                    contentDescription = if (isPlaying) "Pause" else "Play"
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedContent(
+                targetState = isPlaying,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(150))
+                },
+                label = "playPauseHeroIcon"
+            ) { playing ->
+                Icon(
+                    imageVector = if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.Black,
+                    modifier = Modifier.size(38.dp)
+                )
+            }
+        }
+
+        // Next Button
+        IconButton(
+            onClick = onSkipNext,
+            modifier = Modifier.semantics {
+                contentDescription = "Next track"
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.SkipNext,
+                contentDescription = null,
+                tint = ArcluneTheme.colors.textPrimary,
+                modifier = Modifier.size(34.dp)
+            )
+        }
+
+        // Repeat Button
+        val isRepeatOn = repeatMode != RepeatMode.OFF
+        val repeatIcon = if (repeatMode == RepeatMode.REPEAT_ONE) {
+            Icons.Outlined.RepeatOne
+        } else {
+            Icons.Outlined.Repeat
+        }
+        val repeatDesc = when (repeatMode) {
+            RepeatMode.OFF -> "Repeat off"
+            RepeatMode.REPEAT_ALL -> "Repeat all"
+            RepeatMode.REPEAT_ONE -> "Repeat one"
+        }
+
+        IconButton(
+            onClick = onCycleRepeat,
+            modifier = Modifier.semantics {
+                contentDescription = repeatDesc
+            }
+        ) {
+            Icon(
+                imageVector = repeatIcon,
+                contentDescription = null,
+                tint = if (isRepeatOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
+                modifier = Modifier.size(24.dp)
+            )
         }
     }
 }

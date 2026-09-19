@@ -27,14 +27,19 @@ fun ArcluneArtwork(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(ArcluneTheme.cornerRadius.small),
-    iconSize: Dp = 24.dp
+    iconSize: Dp = 24.dp,
+    targetSize: Int? = 240
 ) {
     if (artworkUri != null) {
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
                 .data(artworkUri)
                 .crossfade(150)
-                .size(240) // Limit decoded thumbnail resolution for smooth scrolling performance
+                .apply {
+                    if (targetSize != null) {
+                        size(targetSize)
+                    }
+                }
                 .build(),
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
