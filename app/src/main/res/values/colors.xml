@@ -1,0 +1,12 @@
+<resources>
+    <!-- Brand colors extracted from ARCLUNE Master Design Sheet -->
+    <color name="arclune_primary_bg">#101010</color>
+    <color name="arclune_secondary_bg">#1C1C1D</color>
+    <color name="arclune_elevated_surface">#262528</color>
+    <color name="arclune_accent">#00A7D4</color>
+    <color name="arclune_deep_twilight">#006D8A</color>
+    <color name="arclune_text_primary">#FFFFFF</color>
+    <color name="arclune_text_secondary">#858385</color>
+    <color name="arclune_text_muted">#505050</color>
+    <color name="arclune_border">#27272F</color>
+</resources>

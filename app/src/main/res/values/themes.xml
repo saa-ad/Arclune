@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Arclune" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/arclune_primary_bg</item>
+        <item name="android:navigationBarColor">@color/arclune_primary_bg</item>
+        <item name="android:windowBackground">@color/arclune_primary_bg</item>
+    </style>
+</resources>

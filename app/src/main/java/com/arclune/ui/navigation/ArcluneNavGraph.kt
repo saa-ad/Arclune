@@ -1,0 +1,150 @@
+package com.arclune.ui.navigation
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.arclune.ui.discover.DiscoverScreen
+import com.arclune.ui.discover.DiscoverViewModel
+import com.arclune.ui.downloads.DownloadsScreen
+import com.arclune.ui.downloads.DownloadsViewModel
+import com.arclune.ui.home.HomeScreen
+import com.arclune.ui.home.HomeViewModel
+import com.arclune.ui.library.LibraryScreen
+import com.arclune.ui.library.LibraryViewModel
+import com.arclune.ui.player.PlayerScreen
+import com.arclune.ui.search.SearchScreen
+import com.arclune.ui.search.SearchViewModel
+import com.arclune.ui.settings.SettingsScreen
+import com.arclune.ui.settings.SettingsViewModel
+import com.arclune.ui.theme.ArcluneTheme
+
+@Composable
+fun ArcluneNavGraph(
+    navController: NavHostController = rememberNavController()
+) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    val showBottomBar = currentRoute in Screen.bottomNavItems.map { it.route }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = ArcluneTheme.colors.primaryBg,
+        bottomBar = {
+            if (showBottomBar) {
+                NavigationBar(
+                    containerColor = ArcluneTheme.colors.secondaryBg,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.height(ArcluneTheme.dimensions.bottomBarHeight)
+                ) {
+                    Screen.bottomNavItems.forEach { screen ->
+                        val selected = currentRoute == screen.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(screen.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = {
+                                screen.icon?.let { icon ->
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = screen.title
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = screen.title,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = ArcluneTheme.colors.accent,
+                                unselectedIconColor = ArcluneTheme.colors.textMuted,
+                                selectedTextColor = ArcluneTheme.colors.accent,
+                                unselectedTextColor = ArcluneTheme.colors.textMuted,
+                                indicatorColor = Color.Transparent
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = Screen.Home.route,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(Screen.Home.route) {
+                val viewModel: HomeViewModel = hiltViewModel()
+                HomeScreen(
+                    viewModel = viewModel,
+                    onNavigateToSearch = { navController.navigate(Screen.Search.route) },
+                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+                )
+            }
+            composable(Screen.Library.route) {
+                val viewModel: LibraryViewModel = hiltViewModel()
+                LibraryScreen(
+                    viewModel = viewModel,
+                    onNavigateToSearch = { navController.navigate(Screen.Search.route) }
+                )
+            }
+            composable(Screen.Discover.route) {
+                val viewModel: DiscoverViewModel = hiltViewModel()
+                DiscoverScreen(viewModel = viewModel)
+            }
+            composable(Screen.Downloads.route) {
+                val viewModel: DownloadsViewModel = hiltViewModel()
+                DownloadsScreen(viewModel = viewModel)
+            }
+            composable(Screen.Player.route) {
+                PlayerScreen(
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+            composable(Screen.Search.route) {
+                val viewModel: SearchViewModel = hiltViewModel()
+                SearchScreen(
+                    viewModel = viewModel,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+            composable(Screen.Settings.route) {
+                val viewModel: SettingsViewModel = hiltViewModel()
+                SettingsScreen(
+                    viewModel = viewModel,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+package com.arclune.domain.repository
+
+import com.arclune.core.model.MediaId
+import com.arclune.domain.model.Album
+import com.arclune.domain.model.Artist
+import com.arclune.domain.model.Playlist
+import com.arclune.domain.model.Song
+import kotlinx.coroutines.flow.Flow
+
+interface MusicRepository {
+    fun getSongs(): Flow<List<Song>>
+    fun getAlbums(): Flow<List<Album>>
+    fun getArtists(): Flow<List<Artist>>
+    fun getPlaylists(): Flow<List<Playlist>>
+    fun getFavoriteSongIds(): Flow<Set<MediaId>>
+    fun getRecentlyPlayedSongs(): Flow<List<Song>>
+    fun searchSongs(query: String): Flow<List<Song>>
+
+    suspend fun toggleFavorite(songId: MediaId): Boolean
+    suspend fun createPlaylist(name: String): Long
+    suspend fun addSongToPlaylist(playlistId: Long, songId: MediaId)
+    suspend fun removeSongFromPlaylist(playlistId: Long, songId: MediaId)
+    suspend fun recordRecentlyPlayed(songId: MediaId)
+}
