@@ -1,19 +1,58 @@
 package com.arclune.ui.discover
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.arclune.core.util.TimeUtils
+import com.arclune.domain.model.DiscoveryItem
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
 
@@ -23,6 +62,8 @@ fun DiscoverScreen(
     viewModel: DiscoverViewModel,
     modifier: Modifier = Modifier
 ) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = ArcluneTheme.colors.primaryBg,
@@ -47,11 +88,230 @@ fun DiscoverScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            EmptyState(
-                icon = Icons.Outlined.Explore,
-                title = "Online Discovery",
-                description = "Authorized online music discovery will be available in Phase 8."
+            // Search input
+            OutlinedTextField(
+                value = uiState.query,
+                onValueChange = viewModel::onQueryChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+                placeholder = {
+                    Text(
+                        text = "Search online catalog",
+                        color = ArcluneTheme.colors.textMuted,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = ArcluneTheme.colors.textMuted
+                    )
+                },
+                trailingIcon = {
+                    if (uiState.query.isNotBlank()) {
+                        IconButton(onClick = { viewModel.clearSearch() }) {
+                            Text("✕", color = ArcluneTheme.colors.textMuted)
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { viewModel.search() }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = ArcluneTheme.colors.secondaryBg,
+                    unfocusedContainerColor = ArcluneTheme.colors.secondaryBg,
+                    focusedBorderColor = ArcluneTheme.colors.accent,
+                    unfocusedBorderColor = ArcluneTheme.colors.border,
+                    focusedTextColor = ArcluneTheme.colors.textPrimary,
+                    unfocusedTextColor = ArcluneTheme.colors.textPrimary,
+                    cursorColor = ArcluneTheme.colors.accent
+                ),
+                shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium)
             )
+
+            // Provider badge
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ArcluneTheme.spacing.medium),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "Authorized catalog • iTunes Search",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = ArcluneTheme.colors.textMuted,
+                    letterSpacing = 0.8.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+
+            // States
+            when {
+                uiState.isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(
+                                color = ArcluneTheme.colors.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                            Text(
+                                text = "Searching \"${uiState.query.trim()}\"…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ArcluneTheme.colors.textMuted
+                            )
+                        }
+                    }
+                }
+
+                uiState.errorMessage != null -> {
+                    EmptyState(
+                        icon = if (uiState.isOffline) Icons.Outlined.WifiOff else Icons.Outlined.Explore,
+                        title = if (uiState.isOffline) "Offline" else "Something went wrong",
+                        description = uiState.errorMessage ?: "Please try again.",
+                        actionLabel = "Retry",
+                        onAction = viewModel::retry
+                    )
+                }
+
+                uiState.isEmpty -> {
+                    EmptyState(
+                        icon = Icons.Outlined.MusicNote,
+                        title = "No results for \"${uiState.query.trim()}\"",
+                        description = "Try a different term. Results are from an authorized online provider and are not yet in your local library."
+                    )
+                }
+
+                uiState.isSuccess -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        items(items = uiState.items, key = { "${it.provider}:${it.providerItemId}" }) { item ->
+                            DiscoveryItemRow(item = item)
+                        }
+                    }
+                }
+
+                uiState.isInitial -> {
+                    EmptyState(
+                        icon = Icons.Outlined.Explore,
+                        title = "Discover Music",
+                        description = "Search an authorized online catalog. Results are online previews — your local library remains fully offline. Tap search to begin.",
+                        actionLabel = null
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryItemRow(
+    item: DiscoveryItem,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Artwork with Coil, fallback to placeholder
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(ArcluneTheme.colors.secondaryBg),
+            contentAlignment = Alignment.Center
+        ) {
+            if (item.artworkUrl != null) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(item.artworkUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "${item.title} artwork",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    loading = {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    error = {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.MusicNote,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = ArcluneTheme.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = item.artist + if (!item.album.isNullOrBlank()) " • ${item.album}" else "",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ArcluneTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Online badge
+                Surface(
+                    shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
+                    color = ArcluneTheme.colors.secondaryBg,
+                    border = BorderStroke(0.5.dp, ArcluneTheme.colors.border)
+                ) {
+                    Text(
+                        text = "ONLINE • ${item.provider.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp),
+                        color = ArcluneTheme.colors.textMuted,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                if (item.durationMs > 0) {
+                    Text(
+                        text = TimeUtils.formatDuration(item.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ArcluneTheme.colors.textMuted
+                    )
+                }
+            }
         }
     }
 }
