@@ -8,6 +8,8 @@ import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.LyricsRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
+import com.arclune.domain.visualizer.VisualizerController
+import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
 import com.google.common.truth.Truth.assertThat
@@ -64,13 +66,21 @@ class LyricsViewModelTest {
         LyricsLine(10_000L, "Verse 2")
     )
 
+    private fun fakeVisualizerController() = object : VisualizerController {
+        private val _state = MutableStateFlow(VisualizerState())
+        override val visualizerState = _state
+        override fun attach(sessionId: Int) {}
+        override fun setPlaying(isPlaying: Boolean) {}
+        override fun release() {}
+    }
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         fakeController = FakeLyricsPlaybackController()
         fakeLyricsRepo = FakeLyricsRepository()
         val useCase = GetLyricsUseCase(fakeLyricsRepo)
-        viewModel = MainPlayerViewModel(fakeController, QueueManager(), useCase)
+        viewModel = MainPlayerViewModel(fakeController, QueueManager(), useCase, fakeVisualizerController())
     }
 
     @After

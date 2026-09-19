@@ -87,9 +87,11 @@ import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
+import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
+import com.arclune.ui.visualizer.VisualizerCanvas
 
 
 /**
@@ -104,11 +106,13 @@ fun PlayerScreen(
 ) {
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
     val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
+    val visualizerState by viewModel.visualizerState.collectAsStateWithLifecycle()
     val queueInfo = viewModel.getQueuePositionInfo()
 
     PlayerContent(
         playbackState = playbackState,
         lyricsUiState = lyricsUiState,
+        visualizerState = visualizerState,
         queueInfo = queueInfo,
         onPlayPause = {
             if (playbackState.isPlaying) {
@@ -132,6 +136,7 @@ fun PlayerScreen(
 fun PlayerContent(
     playbackState: PlaybackState,
     lyricsUiState: LyricsUiState = LyricsUiState.Empty,
+    visualizerState: VisualizerState = VisualizerState(),
     queueInfo: String? = null,
     onPlayPause: () -> Unit = {},
     onSkipNext: () -> Unit = {},
@@ -218,6 +223,15 @@ fun PlayerContent(
                     currentPositionMs = playbackState.currentPositionMs,
                     durationMs = playbackState.durationMs,
                     onSeekTo = onSeekTo
+                )
+
+                // Real-time FFT visualizer — additive Phase 6, 38dp, atmospheric
+                VisualizerCanvas(
+                    bands = visualizerState.bands,
+                    isActive = visualizerState.isActive && playbackState.isPlaying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ArcluneTheme.spacing.large)
                 )
 
                 Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))

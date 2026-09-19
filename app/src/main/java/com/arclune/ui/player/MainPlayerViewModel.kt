@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.arclune.domain.lyrics.LyricsSynchronizer
 import com.arclune.domain.model.Song
 import com.arclune.domain.usecase.GetLyricsUseCase
+import com.arclune.domain.visualizer.VisualizerController
+import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -19,7 +21,8 @@ import javax.inject.Inject
 class MainPlayerViewModel @Inject constructor(
     val playbackController: PlaybackController,
     private val queueManager: QueueManager,
-    private val getLyricsUseCase: GetLyricsUseCase
+    private val getLyricsUseCase: GetLyricsUseCase,
+    private val visualizerController: VisualizerController
 ) : ViewModel() {
 
     // ── Lyrics state ──────────────────────────────────────────────────────────
@@ -35,8 +38,26 @@ class MainPlayerViewModel @Inject constructor(
     private var currentLyrics: List<com.arclune.domain.model.LyricsLine> = emptyList()
     private var lyricsLoadJob: Job? = null
 
+    // ── Visualizer state (Phase 6) ────────────────────────────────────────────
+    val visualizerState: StateFlow<VisualizerState> = visualizerController.visualizerState
+
     init {
         observePlaybackForLyrics()
+        observeVisualizerSession()
+    }
+
+    private fun observeVisualizerSession() {
+        viewModelScope.launch {
+            playbackController.playbackState.collect { state ->
+                visualizerController.attach(state.audioSessionId)
+                visualizerController.setPlaying(state.isPlaying && state.audioSessionId != 0)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        visualizerController.release()
+        super.onCleared()
     }
 
     /**

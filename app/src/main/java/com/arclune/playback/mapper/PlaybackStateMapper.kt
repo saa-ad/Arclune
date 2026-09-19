@@ -28,6 +28,11 @@ object PlaybackStateMapper {
         }
 
         val shuffleState = if (player.shuffleModeEnabled) ShuffleState.ON else ShuffleState.OFF
+        val audioSessionId = try {
+            (player as? androidx.media3.exoplayer.ExoPlayer)?.audioSessionId ?: 0
+        } catch (_: Exception) {
+            0
+        }
 
         return PlaybackState(
             currentSong = currentSong,
@@ -37,7 +42,7 @@ object PlaybackStateMapper {
             repeatMode = repeatMode,
             shuffleState = shuffleState,
             isBuffering = isBuffering,
-            audioSessionId = 0
+            audioSessionId = if (audioSessionId != android.media.AudioManager.ERROR) audioSessionId else 0
         )
     }
 }

@@ -25,6 +25,8 @@ import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
 import com.arclune.domain.model.SongSource
+import com.arclune.domain.visualizer.VisualizerController
+import com.arclune.domain.visualizer.VisualizerState
 
 /** Returns a no-op [GetLyricsUseCase] backed by a repository that always returns empty lyrics. */
 private fun fakeLyricsUseCase() = GetLyricsUseCase(
@@ -34,6 +36,14 @@ private fun fakeLyricsUseCase() = GetLyricsUseCase(
         override suspend fun setLyricsOffsetMs(songId: String, offsetMs: Long) {}
     }
 )
+
+private fun fakeVisualizerController() = object : VisualizerController {
+    private val _state = MutableStateFlow(VisualizerState())
+    override val visualizerState = _state
+    override fun attach(sessionId: Int) {}
+    override fun setPlaying(isPlaying: Boolean) {}
+    override fun release() {}
+}
 
 
 class MainPlayerViewModelTest {
@@ -79,7 +89,8 @@ class MainPlayerViewModelTest {
         viewModel = MainPlayerViewModel(
             playbackController = fakePlaybackController,
             queueManager = queueManager,
-            getLyricsUseCase = fakeLyricsUseCase()
+            getLyricsUseCase = fakeLyricsUseCase(),
+            visualizerController = fakeVisualizerController()
         )
     }
 
