@@ -2,22 +2,47 @@ package com.arclune.ui.library
 
 import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
-import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 
 enum class LibraryTab(val title: String) {
     SONGS("Songs"),
     ALBUMS("Albums"),
-    ARTISTS("Artists"),
-    PLAYLISTS("Playlists")
+    ARTISTS("Artists")
+}
+
+enum class SongSortOption(val displayName: String) {
+    TITLE("Title"),
+    ARTIST("Artist"),
+    ALBUM("Album"),
+    DURATION("Duration"),
+    DATE_ADDED("Recently Added")
+}
+
+sealed interface LibraryContentState {
+    data object Loading : LibraryContentState
+    data object PermissionRequired : LibraryContentState
+    data object PermissionDenied : LibraryContentState
+    data object Empty : LibraryContentState
+    data class Loaded(
+        val songs: List<Song>,
+        val albums: List<Album>,
+        val artists: List<Artist>
+    ) : LibraryContentState
+    data class Error(val message: String) : LibraryContentState
 }
 
 data class LibraryUiState(
     val selectedTab: LibraryTab = LibraryTab.SONGS,
-    val songs: List<Song> = emptyList(),
-    val albums: List<Album> = emptyList(),
-    val artists: List<Artist> = emptyList(),
-    val playlists: List<Playlist> = emptyList(),
-    val isLoading: Boolean = false,
-    val hasPermission: Boolean = false
-)
+    val sortOption: SongSortOption = SongSortOption.TITLE,
+    val contentState: LibraryContentState = LibraryContentState.Loading,
+    val isRefreshing: Boolean = false
+) {
+    val songs: List<Song>
+        get() = (contentState as? LibraryContentState.Loaded)?.songs.orEmpty()
+
+    val albums: List<Album>
+        get() = (contentState as? LibraryContentState.Loaded)?.albums.orEmpty()
+
+    val artists: List<Artist>
+        get() = (contentState as? LibraryContentState.Loaded)?.artists.orEmpty()
+}

@@ -108,7 +108,8 @@ fun ArcluneNavGraph(
                 HomeScreen(
                     viewModel = viewModel,
                     onNavigateToSearch = { navController.navigate(Screen.Search.route) },
-                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                    onNavigateToLibrary = { navController.navigate(Screen.Library.route) }
                 )
             }
             composable(Screen.Library.route) {

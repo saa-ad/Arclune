@@ -1,18 +1,33 @@
 package com.arclune.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,12 +37,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arclune.domain.model.Album
+import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
+import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -36,9 +58,14 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateToSearch: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
+    onNavigateToLibrary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.loadHomeData()
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -75,27 +102,221 @@ fun HomeScreen(
             )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = ArcluneTheme.spacing.medium)
-        ) {
-            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+        if (uiState.isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    color = ArcluneTheme.colors.accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+        } else if (!uiState.hasPermission) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                EmptyState(
+                    icon = Icons.Outlined.LibraryMusic,
+                    title = "Offline Music Library",
+                    description = "Grant audio storage permissions in the Library tab to scan and play your device tracks.",
+                    actionLabel = "Open Library",
+                    onAction = onNavigateToLibrary
+                )
+            }
+        } else if (uiState.totalSongs == 0) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                EmptyState(
+                    icon = Icons.Outlined.MusicNote,
+                    title = "No local music found",
+                    description = "Add audio files to your device storage to view them in ARCLUNE.",
+                    actionLabel = "Open Library",
+                    onAction = onNavigateToLibrary
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
+            ) {
+                item {
+                    LibrarySummaryCard(
+                        totalSongs = uiState.totalSongs,
+                        totalAlbums = uiState.totalAlbums,
+                        totalArtists = uiState.totalArtists,
+                        onClick = onNavigateToLibrary,
+                        modifier = Modifier.padding(
+                            horizontal = ArcluneTheme.spacing.medium,
+                            vertical = ArcluneTheme.spacing.small
+                        )
+                    )
+                }
 
-            Text(
-                text = "Recently Played",
-                style = MaterialTheme.typography.titleLarge,
-                color = ArcluneTheme.colors.textPrimary
+                if (uiState.albums.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+                        Text(
+                            text = "Albums",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ArcluneTheme.colors.textPrimary,
+                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium)
+                        )
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                        AlbumsHorizontalRow(
+                            albums = uiState.albums,
+                            onAlbumClick = onNavigateToLibrary
+                        )
+                    }
+                }
+
+                if (uiState.recentlyAddedSongs.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+                        Text(
+                            text = "Recently Added",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ArcluneTheme.colors.textPrimary,
+                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium)
+                        )
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                    }
+
+                    items(
+                        items = uiState.recentlyAddedSongs,
+                        key = { it.id.value }
+                    ) { song ->
+                        SongItemRow(song = song)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibrarySummaryCard(
+    totalSongs: Int,
+    totalAlbums: Int,
+    totalArtists: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(ArcluneTheme.cornerRadius.medium))
+            .background(ArcluneTheme.colors.secondaryBg)
+            .border(
+                width = 1.dp,
+                color = ArcluneTheme.colors.border,
+                shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium)
             )
+            .clickable(onClick = onClick)
+            .padding(ArcluneTheme.spacing.medium)
+    ) {
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Local Library",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ArcluneTheme.colors.textPrimary
+                )
+                Text(
+                    text = "View all",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArcluneTheme.colors.accent
+                )
+            }
 
             Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
 
-            if (uiState.recentlyPlayed.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Outlined.MusicNote,
-                    title = "No recent music",
-                    description = "Your recently played tracks will appear here in future phases."
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.large)
+            ) {
+                StatItem(icon = Icons.Outlined.MusicNote, label = "$totalSongs Tracks")
+                StatItem(icon = Icons.Outlined.Album, label = "$totalAlbums Albums")
+                StatItem(icon = Icons.Outlined.Person, label = "$totalArtists Artists")
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.extraSmall)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ArcluneTheme.colors.deepTwilight,
+            modifier = Modifier.size(ArcluneTheme.dimensions.iconSmall)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = ArcluneTheme.colors.textSecondary
+        )
+    }
+}
+
+@Composable
+private fun AlbumsHorizontalRow(
+    albums: List<Album>,
+    onAlbumClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = ArcluneTheme.spacing.medium),
+        horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.medium)
+    ) {
+        albums.forEach { album ->
+            Column(
+                modifier = Modifier
+                    .width(120.dp)
+                    .clickable(onClick = onAlbumClick)
+            ) {
+                ArcluneArtwork(
+                    artworkUri = album.artworkUri,
+                    contentDescription = album.title,
+                    modifier = Modifier.size(120.dp)
+                )
+                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
+                Text(
+                    text = album.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ArcluneTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = album.artist,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArcluneTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
