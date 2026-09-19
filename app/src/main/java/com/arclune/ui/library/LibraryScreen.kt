@@ -209,7 +209,8 @@ fun LibraryScreen(
                             SongsTabContent(
                                 songs = state.songs,
                                 currentSort = uiState.sortOption,
-                                onSortSelected = viewModel::setSortOption
+                                onSortSelected = viewModel::setSortOption,
+                                onSongClick = viewModel::playSong
                             )
                         }
 
@@ -235,7 +236,8 @@ fun LibraryScreen(
 private fun SongsTabContent(
     songs: List<com.arclune.domain.model.Song>,
     currentSort: SongSortOption,
-    onSortSelected: (SongSortOption) -> Unit
+    onSortSelected: (SongSortOption) -> Unit,
+    onSongClick: (com.arclune.domain.model.Song) -> Unit = {}
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -285,7 +287,10 @@ private fun SongsTabContent(
                 items = songs,
                 key = { it.id.value }
             ) { song ->
-                SongItemRow(song = song)
+                SongItemRow(
+                    song = song,
+                    onClick = { onSongClick(song) }
+                )
             }
         }
     }

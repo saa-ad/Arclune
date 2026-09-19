@@ -90,6 +90,11 @@ dependencies {
     // Coil Image Loading (Local artwork)
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // AndroidX Media3 (Playback & MediaSession)
+    val media3Version = "1.5.1"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
+
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

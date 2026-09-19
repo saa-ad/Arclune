@@ -1,7 +1,9 @@
 package com.arclune.ui.navigation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +45,9 @@ import com.arclune.ui.theme.ArcluneTheme
 fun ArcluneNavGraph(
     navController: NavHostController = rememberNavController()
 ) {
+    val playerViewModel: com.arclune.ui.player.MainPlayerViewModel = hiltViewModel()
+    val playbackState by playerViewModel.playbackController.playbackState.collectAsStateWithLifecycle()
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
@@ -52,47 +57,71 @@ fun ArcluneNavGraph(
         modifier = Modifier.fillMaxSize(),
         containerColor = ArcluneTheme.colors.primaryBg,
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    containerColor = ArcluneTheme.colors.secondaryBg,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.height(ArcluneTheme.dimensions.bottomBarHeight)
-                ) {
-                    Screen.bottomNavItems.forEach { screen ->
-                        val selected = currentRoute == screen.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
+            Column {
+                if (playbackState.currentSong != null && currentRoute != Screen.Player.route) {
+                    com.arclune.ui.components.MiniPlayer(
+                        title = playbackState.currentSong?.title,
+                        artist = playbackState.currentSong?.artist,
+                        artworkUri = playbackState.currentSong?.artworkUri,
+                        isPlaying = playbackState.isPlaying,
+                        onPlayPauseClick = {
+                            if (playbackState.isPlaying) {
+                                playerViewModel.playbackController.pause()
+                            } else {
+                                playerViewModel.playbackController.resume()
+                            }
+                        },
+                        onSkipNextClick = {
+                            playerViewModel.playbackController.skipNext()
+                        },
+                        onClick = {
+                            navController.navigate(Screen.Player.route)
+                        }
+                    )
+                }
+
+                if (showBottomBar) {
+                    NavigationBar(
+                        containerColor = ArcluneTheme.colors.secondaryBg,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.height(ArcluneTheme.dimensions.bottomBarHeight)
+                    ) {
+                        Screen.bottomNavItems.forEach { screen ->
+                            val selected = currentRoute == screen.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(screen.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                screen.icon?.let { icon ->
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = screen.title
+                                },
+                                icon = {
+                                    screen.icon?.let { icon ->
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = screen.title
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = screen.title,
+                                        style = MaterialTheme.typography.labelMedium
                                     )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = screen.title,
-                                    style = MaterialTheme.typography.labelMedium
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = ArcluneTheme.colors.accent,
+                                    unselectedIconColor = ArcluneTheme.colors.textMuted,
+                                    selectedTextColor = ArcluneTheme.colors.accent,
+                                    unselectedTextColor = ArcluneTheme.colors.textMuted,
+                                    indicatorColor = Color.Transparent
                                 )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = ArcluneTheme.colors.accent,
-                                unselectedIconColor = ArcluneTheme.colors.textMuted,
-                                selectedTextColor = ArcluneTheme.colors.accent,
-                                unselectedTextColor = ArcluneTheme.colors.textMuted,
-                                indicatorColor = Color.Transparent
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -129,6 +158,7 @@ fun ArcluneNavGraph(
             }
             composable(Screen.Player.route) {
                 PlayerScreen(
+                    viewModel = playerViewModel,
                     onNavigateBack = { navController.popBackStack() }
                 )
             }

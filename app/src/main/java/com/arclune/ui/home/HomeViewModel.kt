@@ -3,6 +3,7 @@ package com.arclune.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.platform.PermissionManager
+import com.arclune.domain.model.Song
 import com.arclune.domain.usecase.GetAlbumsUseCase
 import com.arclune.domain.usecase.GetArtistsUseCase
 import com.arclune.domain.usecase.GetSongsUseCase
@@ -20,11 +21,18 @@ class HomeViewModel @Inject constructor(
     private val getSongsUseCase: GetSongsUseCase,
     private val getAlbumsUseCase: GetAlbumsUseCase,
     private val getArtistsUseCase: GetArtistsUseCase,
-    private val permissionManager: PermissionManager
+    private val permissionManager: PermissionManager,
+    private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    fun playSong(song: Song) {
+        viewModelScope.launch {
+            playSongUseCase(song, _uiState.value.recentlyAddedSongs)
+        }
+    }
 
     init {
         loadHomeData()

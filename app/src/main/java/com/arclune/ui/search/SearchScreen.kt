@@ -136,7 +136,10 @@ fun SearchScreen(
                         items = uiState.results,
                         key = { it.id.value }
                     ) { song ->
-                        SongItemRow(song = song)
+                        SongItemRow(
+                            song = song,
+                            onClick = { viewModel.playSong(song) }
+                        )
                     }
                 }
             }

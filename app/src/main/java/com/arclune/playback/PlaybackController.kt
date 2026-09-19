@@ -8,6 +8,7 @@ interface PlaybackController {
     val playbackState: StateFlow<PlaybackState>
 
     suspend fun play(song: Song)
+    suspend fun playQueue(songs: List<Song>, startIndex: Int = 0)
     fun pause()
     fun resume()
     fun seekTo(positionMs: Long)

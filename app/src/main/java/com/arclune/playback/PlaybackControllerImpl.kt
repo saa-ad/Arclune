@@ -1,0 +1,237 @@
+package com.arclune.playback
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.core.content.ContextCompat
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.arclune.core.common.ArcluneDispatchers
+import com.arclune.core.common.Dispatcher
+import com.arclune.domain.model.PlaybackState
+import com.arclune.domain.model.Song
+import com.arclune.playback.mapper.PlaybackStateMapper
+import com.arclune.playback.mapper.SongMediaItemMapper
+import com.arclune.playback.queue.QueueManager
+import com.arclune.playback.service.ArclunePlaybackService
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+@UnstableApi
+@Singleton
+class PlaybackControllerImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val queueManager: QueueManager,
+    @Dispatcher(ArcluneDispatchers.Main) private val mainDispatcher: CoroutineDispatcher
+) : PlaybackController {
+
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val _playbackState = MutableStateFlow(PlaybackState())
+    override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+
+    private var mediaController: MediaController? = null
+    private val controllerMutex = Mutex()
+    private var progressTickerJob: Job? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            updateStateFromPlayer(player)
+
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                val mediaId = player.currentMediaItem?.mediaId
+                val matchedSong = mediaId?.let { queueManager.getSongByMediaId(it) }
+                if (mediaId != null) {
+                    val index = queueManager.findSongIndexById(mediaId)
+                    if (index >= 0) {
+                        queueManager.setCurrentIndex(index)
+                    }
+                }
+                _playbackState.update { it.copy(currentSong = matchedSong ?: queueManager.currentSong) }
+            }
+
+            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
+                if (player.isPlaying) {
+                    startProgressTicker(player)
+                } else {
+                    stopProgressTicker()
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _playbackState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false
+                )
+            }
+            if (mediaController?.hasNextMediaItem() == true) {
+                mediaController?.seekToNextMediaItem()
+                mediaController?.prepare()
+                mediaController?.play()
+            }
+        }
+    }
+
+    private suspend fun getController(): MediaController = controllerMutex.withLock {
+        mediaController?.let { return it }
+
+        suspendCancellableCoroutine { continuation ->
+            val sessionToken = SessionToken(
+                context,
+                ComponentName(context, ArclunePlaybackService::class.java)
+            )
+            val controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
+            controllerFuture.addListener(
+                {
+                    try {
+                        val controller = controllerFuture.get()
+                        mediaController = controller
+                        controller.addListener(playerListener)
+                        updateStateFromPlayer(controller)
+                        continuation.resume(controller)
+                    } catch (e: Exception) {
+                        continuation.resumeWithException(e)
+                    }
+                },
+                ContextCompat.getMainExecutor(context)
+            )
+        }
+    }
+
+    private fun updateStateFromPlayer(player: Player) {
+        val currentSong = queueManager.currentSong
+        _playbackState.value = PlaybackStateMapper.map(player, currentSong)
+    }
+
+    private fun startProgressTicker(player: Player) {
+        progressTickerJob?.cancel()
+        progressTickerJob = scope.launch {
+            while (isActive && player.isPlaying) {
+                _playbackState.update {
+                    it.copy(
+                        currentPositionMs = player.currentPosition.coerceAtLeast(0L),
+                        durationMs = if (player.duration > 0) player.duration else it.durationMs
+                    )
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun stopProgressTicker() {
+        progressTickerJob?.cancel()
+        progressTickerJob = null
+    }
+
+    override suspend fun play(song: Song) {
+        playQueue(listOf(song), 0)
+    }
+
+    override suspend fun playQueue(songs: List<Song>, startIndex: Int) {
+        if (songs.isEmpty()) return
+        withContext(mainDispatcher) {
+            val controller = getController()
+            val safeStartIndex = startIndex.coerceIn(0, songs.lastIndex)
+            queueManager.setQueue(songs, safeStartIndex)
+
+            val mediaItems = songs.map { SongMediaItemMapper.toMediaItem(it) }
+            controller.setMediaItems(mediaItems, safeStartIndex, 0L)
+            controller.prepare()
+            controller.play()
+
+            _playbackState.update {
+                it.copy(
+                    currentSong = songs[safeStartIndex],
+                    isPlaying = true
+                )
+            }
+        }
+    }
+
+    override fun pause() {
+        scope.launch {
+            mediaController?.pause()
+        }
+    }
+
+    override fun resume() {
+        scope.launch {
+            mediaController?.play()
+        }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        scope.launch {
+            val controller = mediaController ?: return@launch
+            controller.seekTo(positionMs.coerceAtLeast(0L))
+            _playbackState.update { it.copy(currentPositionMs = positionMs) }
+        }
+    }
+
+    override fun skipNext() {
+        scope.launch {
+            val controller = mediaController ?: return@launch
+            if (controller.hasNextMediaItem()) {
+                controller.seekToNextMediaItem()
+            } else if (controller.repeatMode == Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0) {
+                controller.seekTo(0, 0L)
+            }
+        }
+    }
+
+    override fun skipPrevious() {
+        scope.launch {
+            val controller = mediaController ?: return@launch
+            if (controller.currentPosition > 3000L) {
+                controller.seekTo(0L)
+            } else if (controller.hasPreviousMediaItem()) {
+                controller.seekToPreviousMediaItem()
+            } else {
+                controller.seekTo(0L)
+            }
+        }
+    }
+
+    override fun toggleShuffle() {
+        scope.launch {
+            val controller = mediaController ?: return@launch
+            controller.shuffleModeEnabled = !controller.shuffleModeEnabled
+            updateStateFromPlayer(controller)
+        }
+    }
+
+    override fun cycleRepeatMode() {
+        scope.launch {
+            val controller = mediaController ?: return@launch
+            val nextMode = when (controller.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
+                else -> Player.REPEAT_MODE_OFF
+            }
+            controller.repeatMode = nextMode
+            updateStateFromPlayer(controller)
+        }
+    }
+}

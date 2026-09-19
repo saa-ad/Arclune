@@ -196,7 +196,10 @@ fun HomeScreen(
                         items = uiState.recentlyAddedSongs,
                         key = { it.id.value }
                     ) { song ->
-                        SongItemRow(song = song)
+                        SongItemRow(
+                            song = song,
+                            onClick = { viewModel.playSong(song) }
+                        )
                     }
                 }
             }

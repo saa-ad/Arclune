@@ -23,11 +23,19 @@ class LibraryViewModel @Inject constructor(
     private val getAlbumsUseCase: GetAlbumsUseCase,
     private val getArtistsUseCase: GetArtistsUseCase,
     private val localMusicSource: LocalMusicSource,
-    val permissionManager: PermissionManager
+    val permissionManager: PermissionManager,
+    private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
+
+    fun playSong(song: Song) {
+        viewModelScope.launch {
+            val songs = (uiState.value.contentState as? LibraryContentState.Loaded)?.songs ?: listOf(song)
+            playSongUseCase(song, songs)
+        }
+    }
 
     init {
         checkPermissionAndLoad()

@@ -22,11 +22,18 @@ data class SearchUiState(
 
 @HiltViewModel
 class SearchViewModel @Inject constructor(
-    private val searchSongsUseCase: SearchSongsUseCase
+    private val searchSongsUseCase: SearchSongsUseCase,
+    private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+
+    fun playSong(song: Song) {
+        viewModelScope.launch {
+            playSongUseCase(song, _uiState.value.results)
+        }
+    }
 
     private var searchJob: Job? = null
 
