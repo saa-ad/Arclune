@@ -6,6 +6,7 @@ import com.arclune.core.platform.PermissionManager
 import com.arclune.domain.model.Song
 import com.arclune.domain.usecase.GetAlbumsUseCase
 import com.arclune.domain.usecase.GetArtistsUseCase
+import com.arclune.domain.usecase.GetRecentlyPlayedUseCase
 import com.arclune.domain.usecase.GetSongsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,7 @@ class HomeViewModel @Inject constructor(
     private val getSongsUseCase: GetSongsUseCase,
     private val getAlbumsUseCase: GetAlbumsUseCase,
     private val getArtistsUseCase: GetArtistsUseCase,
+    private val getRecentlyPlayedUseCase: GetRecentlyPlayedUseCase,
     private val permissionManager: PermissionManager,
     private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase
 ) : ViewModel() {
@@ -51,6 +53,7 @@ class HomeViewModel @Inject constructor(
                 val songs = getSongsUseCase().first()
                 val albums = getAlbumsUseCase().first()
                 val artists = getArtistsUseCase().first()
+                val recentlyPlayed = try { getRecentlyPlayedUseCase().first() } catch (_: Exception) { emptyList() }
 
                 val recentlyAdded = songs.sortedByDescending { it.dateAdded }.take(5)
                 val topAlbums = albums.take(6)
@@ -63,6 +66,7 @@ class HomeViewModel @Inject constructor(
                         totalAlbums = albums.size,
                         totalArtists = artists.size,
                         recentlyAddedSongs = recentlyAdded,
+                        recentlyPlayed = recentlyPlayed,
                         albums = topAlbums
                     )
                 }

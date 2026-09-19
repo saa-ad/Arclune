@@ -15,6 +15,11 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     data object Player : Screen("player", "Player")
     data object Settings : Screen("settings", "Settings")
     data object Search : Screen("search", "Search")
+    data object Favorites : Screen("favorites", "Favorites")
+    data object Playlists : Screen("playlists", "Playlists")
+    data object PlaylistDetail : Screen("playlist_detail/{playlistId}", "Playlist") {
+        fun routeFor(id: Long) = "playlist_detail/$id"
+    }
 
     companion object {
         val bottomNavItems = listOf(Home, Library, Discover, Downloads)

@@ -22,9 +22,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +61,8 @@ fun HomeScreen(
     onNavigateToSearch: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToLibrary: () -> Unit = {},
+    onNavigateToFavorites: () -> Unit = {},
+    onNavigateToPlaylists: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -163,6 +167,38 @@ fun HomeScreen(
                     )
                 }
 
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+                        horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small)
+                    ) {
+                        androidx.compose.material3.Card(
+                            modifier = Modifier.weight(1f).clickable(onClick = onNavigateToFavorites),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+                        ) {
+                            Column(Modifier.padding(ArcluneTheme.spacing.medium)) {
+                                Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = ArcluneTheme.colors.accent, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.height(ArcluneTheme.spacing.extraSmall))
+                                Text("Favorites", style = MaterialTheme.typography.titleSmall, color = ArcluneTheme.colors.textPrimary)
+                                Text("Your loved tracks", style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
+                            }
+                        }
+                        androidx.compose.material3.Card(
+                            modifier = Modifier.weight(1f).clickable(onClick = onNavigateToPlaylists),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+                        ) {
+                            Column(Modifier.padding(ArcluneTheme.spacing.medium)) {
+                                Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = ArcluneTheme.colors.deepTwilight, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.height(ArcluneTheme.spacing.extraSmall))
+                                Text("Playlists", style = MaterialTheme.typography.titleSmall, color = ArcluneTheme.colors.textPrimary)
+                                Text("Personal mixes", style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
+                            }
+                        }
+                    }
+                }
+
                 if (uiState.albums.isNotEmpty()) {
                     item {
                         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
@@ -195,6 +231,28 @@ fun HomeScreen(
                     items(
                         items = uiState.recentlyAddedSongs,
                         key = { it.id.value }
+                    ) { song ->
+                        SongItemRow(
+                            song = song,
+                            onClick = { viewModel.playSong(song) }
+                        )
+                    }
+                }
+
+                if (uiState.recentlyPlayed.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+                        Text(
+                            text = "Recently Played",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ArcluneTheme.colors.textPrimary,
+                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium)
+                        )
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                    }
+                    items(
+                        items = uiState.recentlyPlayed,
+                        key = { "history_${it.id.value}" }
                     ) { song ->
                         SongItemRow(
                             song = song,

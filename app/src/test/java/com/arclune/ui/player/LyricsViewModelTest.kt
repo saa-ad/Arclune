@@ -7,7 +7,11 @@ import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.LyricsRepository
+import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
+import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
+import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
+import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
@@ -18,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -74,13 +79,44 @@ class LyricsViewModelTest {
         override fun release() {}
     }
 
+    private fun fakeMusicRepoForHistory() = object : MusicRepository {
+        override fun getSongs() = flowOf(emptyList<com.arclune.domain.model.Song>())
+        override fun getAlbums() = flowOf(emptyList<com.arclune.domain.model.Album>())
+        override fun getArtists() = flowOf(emptyList<com.arclune.domain.model.Artist>())
+        override fun getPlaylists() = flowOf(emptyList<com.arclune.domain.model.Playlist>())
+        override fun getPlaylistsWithCounts() = flowOf(emptyList<com.arclune.domain.model.Playlist>())
+        override fun getFavoriteSongIds() = flowOf(emptySet<com.arclune.core.model.MediaId>())
+        override fun getRecentlyPlayedSongs() = flowOf(emptyList<com.arclune.domain.model.Song>())
+        override fun searchSongs(query: String) = flowOf(emptyList<com.arclune.domain.model.Song>())
+        override fun getPlaylistSongs(playlistId: Long) = flowOf(emptyList<com.arclune.domain.model.Song>())
+        override suspend fun isFavorite(songId: com.arclune.core.model.MediaId) = false
+        override fun observeIsFavorite(songId: com.arclune.core.model.MediaId) = flowOf(false)
+        override suspend fun toggleFavorite(songId: com.arclune.core.model.MediaId) = false
+        override suspend fun createPlaylist(name: String) = 0L
+        override suspend fun renamePlaylist(playlistId: Long, newName: String) {}
+        override suspend fun deletePlaylist(playlistId: Long) {}
+        override suspend fun addSongToPlaylist(playlistId: Long, songId: com.arclune.core.model.MediaId) {}
+        override suspend fun removeSongFromPlaylist(playlistId: Long, songId: com.arclune.core.model.MediaId) {}
+        override suspend fun recordRecentlyPlayed(songId: com.arclune.core.model.MediaId) {}
+        override suspend fun clearHistory() {}
+    }
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         fakeController = FakeLyricsPlaybackController()
         fakeLyricsRepo = FakeLyricsRepository()
         val useCase = GetLyricsUseCase(fakeLyricsRepo)
-        viewModel = MainPlayerViewModel(fakeController, QueueManager(), useCase, fakeVisualizerController())
+        val fakeRepo = fakeMusicRepoForHistory()
+        viewModel = MainPlayerViewModel(
+            fakeController,
+            QueueManager(),
+            useCase,
+            fakeVisualizerController(),
+            RecordPlaybackHistoryUseCase(fakeRepo),
+            ToggleFavoriteUseCase(fakeRepo),
+            ObserveIsFavoriteUseCase(fakeRepo)
+        )
     }
 
     @After

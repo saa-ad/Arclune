@@ -2,9 +2,13 @@ package com.arclune.ui.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.arclune.core.model.MediaId
 import com.arclune.domain.lyrics.LyricsSynchronizer
 import com.arclune.domain.model.Song
 import com.arclune.domain.usecase.GetLyricsUseCase
+import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
+import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
+import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
@@ -22,7 +26,10 @@ class MainPlayerViewModel @Inject constructor(
     val playbackController: PlaybackController,
     private val queueManager: QueueManager,
     private val getLyricsUseCase: GetLyricsUseCase,
-    private val visualizerController: VisualizerController
+    private val visualizerController: VisualizerController,
+    private val recordHistoryUseCase: RecordPlaybackHistoryUseCase,
+    private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
+    private val observeIsFavoriteUseCase: ObserveIsFavoriteUseCase
 ) : ViewModel() {
 
     // ── Lyrics state ──────────────────────────────────────────────────────────
@@ -41,9 +48,45 @@ class MainPlayerViewModel @Inject constructor(
     // ── Visualizer state (Phase 6) ────────────────────────────────────────────
     val visualizerState: StateFlow<VisualizerState> = visualizerController.visualizerState
 
+    // ── Favorite state (Phase 7) ──────────────────────────────────────────────
+    private val _isCurrentFavorite = MutableStateFlow(false)
+    val isCurrentFavorite: StateFlow<Boolean> = _isCurrentFavorite.asStateFlow()
+    private var favoriteObserveJob: Job? = null
+
     init {
         observePlaybackForLyrics()
         observeVisualizerSession()
+        observePlaybackHistory()
+        observeCurrentFavorite()
+    }
+
+    private fun observeCurrentFavorite() {
+        viewModelScope.launch {
+            playbackController.playbackState.collect { state ->
+                val id = state.currentSong?.id
+                favoriteObserveJob?.cancel()
+                if (id == null) {
+                    _isCurrentFavorite.value = false
+                } else {
+                    favoriteObserveJob = launch {
+                        try {
+                            observeIsFavoriteUseCase(id).collect { fav ->
+                                _isCurrentFavorite.value = fav
+                            }
+                        } catch (_: Exception) {
+                            _isCurrentFavorite.value = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleFavorite() {
+        val song = playbackController.playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            try { toggleFavoriteUseCase(song.id) } catch (_: Exception) {}
+        }
     }
 
     private fun observeVisualizerSession() {
@@ -51,6 +94,31 @@ class MainPlayerViewModel @Inject constructor(
             playbackController.playbackState.collect { state ->
                 visualizerController.attach(state.audioSessionId)
                 visualizerController.setPlaying(state.isPlaying && state.audioSessionId != 0)
+            }
+        }
+    }
+
+    /**
+     * Records listening history on meaningful playback: when a new song starts
+     * playing. Not on every 500 ms ticker. `lastRecordedId` prevents duplicate
+     * writes for the same song until a different song plays.
+     */
+    private fun observePlaybackHistory() {
+        viewModelScope.launch {
+            var lastRecordedId: String? = null
+            playbackController.playbackState.collect { state ->
+                val song = state.currentSong
+                val id = song?.id?.value
+                if (song != null && state.isPlaying && id != null && id != lastRecordedId) {
+                    lastRecordedId = id
+                    // Fire-and-forget, never block playback
+                    launch {
+                        try { recordHistoryUseCase(MediaId(id)) } catch (_: Exception) {}
+                    }
+                }
+                if (song == null) lastRecordedId = null
+                // Also handle song change while paused: reset so next play records
+                // We keep lastRecordedId; if same song is played again after different song, it will record.
             }
         }
     }

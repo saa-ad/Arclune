@@ -2,6 +2,7 @@ package com.arclune.ui.library
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,9 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +60,8 @@ import com.arclune.ui.theme.ArcluneTheme
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onNavigateToSearch: () -> Unit = {},
+    onNavigateToFavorites: () -> Unit = {},
+    onNavigateToPlaylists: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -111,6 +116,32 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            // Personal library entry points — additive, not replacing tabs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+                horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small)
+            ) {
+                androidx.compose.material3.Card(
+                    modifier = Modifier.weight(1f).clickable(onClick = onNavigateToFavorites),
+                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+                ) {
+                    Column(Modifier.padding(ArcluneTheme.spacing.small)) {
+                        Icon(Icons.Outlined.Favorite, contentDescription = null, tint = ArcluneTheme.colors.accent, modifier = Modifier.size(16.dp))
+                        Text("Favorites", style = MaterialTheme.typography.labelMedium, color = ArcluneTheme.colors.textPrimary)
+                    }
+                }
+                androidx.compose.material3.Card(
+                    modifier = Modifier.weight(1f).clickable(onClick = onNavigateToPlaylists),
+                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+                ) {
+                    Column(Modifier.padding(ArcluneTheme.spacing.small)) {
+                        Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = ArcluneTheme.colors.deepTwilight, modifier = Modifier.size(16.dp))
+                        Text("Playlists", style = MaterialTheme.typography.labelMedium, color = ArcluneTheme.colors.textPrimary)
+                    }
+                }
+            }
             TabRow(
                 selectedTabIndex = uiState.selectedTab.ordinal,
                 containerColor = ArcluneTheme.colors.primaryBg,

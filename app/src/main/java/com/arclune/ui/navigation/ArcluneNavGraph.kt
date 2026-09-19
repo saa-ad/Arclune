@@ -36,11 +36,14 @@ import com.arclune.ui.discover.DiscoverScreen
 import com.arclune.ui.discover.DiscoverViewModel
 import com.arclune.ui.downloads.DownloadsScreen
 import com.arclune.ui.downloads.DownloadsViewModel
+import com.arclune.ui.favorites.FavoritesScreen
 import com.arclune.ui.home.HomeScreen
 import com.arclune.ui.home.HomeViewModel
 import com.arclune.ui.library.LibraryScreen
 import com.arclune.ui.library.LibraryViewModel
 import com.arclune.ui.player.PlayerScreen
+import com.arclune.ui.playlists.PlaylistDetailScreen
+import com.arclune.ui.playlists.PlaylistsScreen
 import com.arclune.ui.search.SearchScreen
 import com.arclune.ui.search.SearchViewModel
 import com.arclune.ui.settings.SettingsScreen
@@ -144,14 +147,18 @@ fun ArcluneNavGraph(
                     viewModel = viewModel,
                     onNavigateToSearch = { navController.navigate(Screen.Search.route) },
                     onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                    onNavigateToLibrary = { navController.navigate(Screen.Library.route) }
+                    onNavigateToLibrary = { navController.navigate(Screen.Library.route) },
+                    onNavigateToFavorites = { navController.navigate(Screen.Favorites.route) },
+                    onNavigateToPlaylists = { navController.navigate(Screen.Playlists.route) }
                 )
             }
             composable(Screen.Library.route) {
                 val viewModel: LibraryViewModel = hiltViewModel()
                 LibraryScreen(
                     viewModel = viewModel,
-                    onNavigateToSearch = { navController.navigate(Screen.Search.route) }
+                    onNavigateToSearch = { navController.navigate(Screen.Search.route) },
+                    onNavigateToFavorites = { navController.navigate(Screen.Favorites.route) },
+                    onNavigateToPlaylists = { navController.navigate(Screen.Playlists.route) }
                 )
             }
             composable(Screen.Discover.route) {
@@ -207,6 +214,21 @@ fun ArcluneNavGraph(
                     viewModel = viewModel,
                     onNavigateBack = { navController.popBackStack() }
                 )
+            }
+            composable(Screen.Favorites.route) {
+                val vm: com.arclune.ui.favorites.FavoritesViewModel = hiltViewModel()
+                FavoritesScreen(viewModel = vm, onNavigateBack = { navController.popBackStack() })
+            }
+            composable(Screen.Playlists.route) {
+                val vm: com.arclune.ui.playlists.PlaylistsViewModel = hiltViewModel()
+                PlaylistsScreen(viewModel = vm, onPlaylistClick = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) })
+            }
+            composable(
+                route = Screen.PlaylistDetail.route,
+                arguments = listOf(androidx.navigation.navArgument("playlistId") { type = androidx.navigation.NavType.LongType })
+            ) { backStackEntry ->
+                val vm: com.arclune.ui.playlists.PlaylistDetailViewModel = hiltViewModel()
+                PlaylistDetailScreen(viewModel = vm, onBack = { navController.popBackStack() })
             }
         }
     }

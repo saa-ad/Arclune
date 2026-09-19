@@ -2,21 +2,31 @@ package com.arclune.data.repository
 
 import android.net.Uri
 import com.arclune.core.model.MediaId
+import com.arclune.data.db.FavoriteDao
+import com.arclune.data.db.HistoryDao
+import com.arclune.data.db.PlaylistDao
+import com.arclune.data.db.PlaylistSongDao
 import com.arclune.data.sources.LocalMusicSource
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
+import org.mockito.kotlin.whenever
 
 class MusicRepositoryTest {
 
     private val dummyUri: Uri = Mockito.mock(Uri::class.java)
     private lateinit var localMusicSource: LocalMusicSource
     private lateinit var repository: MusicRepositoryImpl
+    private lateinit var favoriteDao: FavoriteDao
+    private lateinit var playlistDao: PlaylistDao
+    private lateinit var playlistSongDao: PlaylistSongDao
+    private lateinit var historyDao: HistoryDao
 
     private lateinit var testSongs: List<Song>
 
@@ -55,7 +65,17 @@ class MusicRepositoryTest {
             )
         )
         localMusicSource = LocalMusicSource(testSongs)
-        repository = MusicRepositoryImpl(localMusicSource)
+        favoriteDao = Mockito.mock(FavoriteDao::class.java)
+        playlistDao = Mockito.mock(PlaylistDao::class.java)
+        playlistSongDao = Mockito.mock(PlaylistSongDao::class.java)
+        historyDao = Mockito.mock(HistoryDao::class.java)
+
+        // Default stubs for empty state
+        whenever(favoriteDao.observeFavoriteIds()).thenReturn(flowOf(emptyList()))
+        whenever(historyDao.observeRecentSongIds(50)).thenReturn(flowOf(emptyList()))
+        whenever(playlistDao.observePlaylists()).thenReturn(flowOf(emptyList()))
+
+        repository = MusicRepositoryImpl(localMusicSource, favoriteDao, playlistDao, playlistSongDao, historyDao)
     }
 
     @Test
@@ -93,6 +113,8 @@ class MusicRepositoryTest {
     fun getFavoritesAndHistory_emitEmptyDefaultsInPhase2() = runTest {
         assertThat(repository.getFavoriteSongIds().first()).isEmpty()
         assertThat(repository.getRecentlyPlayedSongs().first()).isEmpty()
-        assertThat(repository.toggleFavorite(MediaId("1"))).isFalse()
+        // toggleFavorite with mocked DAO isFavorite=false will insert and return true
+        whenever(favoriteDao.isFavorite("1")).thenReturn(false)
+        assertThat(repository.toggleFavorite(MediaId("1"))).isTrue()
     }
 }

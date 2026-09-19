@@ -92,6 +92,8 @@ import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.visualizer.VisualizerCanvas
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 
 
 /**
@@ -107,13 +109,16 @@ fun PlayerScreen(
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
     val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
     val visualizerState by viewModel.visualizerState.collectAsStateWithLifecycle()
+    val isFavorite by viewModel.isCurrentFavorite.collectAsStateWithLifecycle()
     val queueInfo = viewModel.getQueuePositionInfo()
 
     PlayerContent(
         playbackState = playbackState,
         lyricsUiState = lyricsUiState,
         visualizerState = visualizerState,
+        isFavorite = isFavorite,
         queueInfo = queueInfo,
+        onToggleFavorite = viewModel::toggleFavorite,
         onPlayPause = {
             if (playbackState.isPlaying) {
                 viewModel.playbackController.pause()
@@ -137,7 +142,9 @@ fun PlayerContent(
     playbackState: PlaybackState,
     lyricsUiState: LyricsUiState = LyricsUiState.Empty,
     visualizerState: VisualizerState = VisualizerState(),
+    isFavorite: Boolean = false,
     queueInfo: String? = null,
+    onToggleFavorite: () -> Unit = {},
     onPlayPause: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     onSkipPrevious: () -> Unit = {},
@@ -195,6 +202,8 @@ fun PlayerContent(
                 // Top Bar
                 PlayerTopBar(
                     queueInfo = queueInfo,
+                    isFavorite = isFavorite,
+                    onToggleFavorite = onToggleFavorite,
                     onNavigateBack = onNavigateBack
                 )
 
@@ -271,6 +280,8 @@ fun PlayerContent(
 @Composable
 private fun PlayerTopBar(
     queueInfo: String?,
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -314,16 +325,29 @@ private fun PlayerTopBar(
             }
         }
 
-        IconButton(
-            onClick = { /* Reserved for future actions */ },
-            modifier = Modifier.semantics { contentDescription = "More options" }
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.MoreVert,
-                contentDescription = null,
-                tint = ArcluneTheme.colors.textSecondary,
-                modifier = Modifier.size(24.dp)
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.semantics { contentDescription = if (isFavorite) "Unfavorite" else "Favorite" }
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = null,
+                    tint = if (isFavorite) ArcluneTheme.colors.accent else ArcluneTheme.colors.textSecondary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            IconButton(
+                onClick = { /* Reserved for future actions */ },
+                modifier = Modifier.semantics { contentDescription = "More options" }
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.textSecondary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }

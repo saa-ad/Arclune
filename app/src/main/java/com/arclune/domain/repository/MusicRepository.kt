@@ -12,13 +12,20 @@ interface MusicRepository {
     fun getAlbums(): Flow<List<Album>>
     fun getArtists(): Flow<List<Artist>>
     fun getPlaylists(): Flow<List<Playlist>>
+    fun getPlaylistsWithCounts(): Flow<List<Playlist>>
     fun getFavoriteSongIds(): Flow<Set<MediaId>>
     fun getRecentlyPlayedSongs(): Flow<List<Song>>
     fun searchSongs(query: String): Flow<List<Song>>
+    fun getPlaylistSongs(playlistId: Long): Flow<List<Song>>
 
+    suspend fun isFavorite(songId: MediaId): Boolean
+    fun observeIsFavorite(songId: MediaId): Flow<Boolean>
     suspend fun toggleFavorite(songId: MediaId): Boolean
     suspend fun createPlaylist(name: String): Long
+    suspend fun renamePlaylist(playlistId: Long, newName: String)
+    suspend fun deletePlaylist(playlistId: Long)
     suspend fun addSongToPlaylist(playlistId: Long, songId: MediaId)
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: MediaId)
     suspend fun recordRecentlyPlayed(songId: MediaId)
+    suspend fun clearHistory()
 }
