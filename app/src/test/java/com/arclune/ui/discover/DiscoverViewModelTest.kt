@@ -2,7 +2,11 @@ package com.arclune.ui.discover
 
 import com.arclune.core.common.Result
 import com.arclune.domain.model.DiscoveryItem
+import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.repository.DiscoveryRepository
+import com.arclune.domain.repository.DownloadRepository
+import com.arclune.domain.usecase.EnqueueDownloadUseCase
+import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
@@ -26,16 +30,21 @@ class DiscoverViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var repository: DiscoveryRepository
+    private lateinit var downloadRepository: DownloadRepository
     private lateinit var viewModel: DiscoverViewModel
 
     private val sampleItem = DiscoveryItem("iTunes", "1", "Title", "Artist", "Album", "https://art.jpg", 200000)
+    private val demoItem = DiscoveryItem("Demo", "demo_1", "Demo Download", "Artist", "Album", "https://art.jpg", 200000, "https://example.com/file.mp3")
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         repository = Mockito.mock(DiscoveryRepository::class.java)
+        downloadRepository = Mockito.mock(DownloadRepository::class.java)
         val useCase = SearchDiscoveryUseCase(repository)
-        viewModel = DiscoverViewModel(useCase)
+        val capUseCase = GetDownloadCapabilityUseCase(downloadRepository)
+        val enqueueUseCase = EnqueueDownloadUseCase(downloadRepository)
+        viewModel = DiscoverViewModel(useCase, capUseCase, enqueueUseCase)
     }
 
     @After

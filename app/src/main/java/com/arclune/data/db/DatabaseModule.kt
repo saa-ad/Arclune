@@ -2,6 +2,7 @@ package com.arclune.data.db
 
 import android.content.Context
 import androidx.room.Room
+import androidx.work.WorkManager
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -23,7 +24,7 @@ object DatabaseModule {
             ArcluneDatabase::class.java,
             "arclune.db"
         )
-            .fallbackToDestructiveMigrationOnDowngrade()
+            .addMigrations(ArcluneDatabase.MIGRATION_1_2)
             .build()
     }
 
@@ -38,4 +39,12 @@ object DatabaseModule {
 
     @Provides
     fun provideHistoryDao(db: ArcluneDatabase): HistoryDao = db.historyDao()
+
+    @Provides
+    fun provideDownloadDao(db: ArcluneDatabase): DownloadDao = db.downloadDao()
+
+    @Provides
+    @Singleton
+    fun provideWorkManager(@ApplicationContext context: Context): WorkManager =
+        WorkManager.getInstance(context)
 }

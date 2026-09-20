@@ -1,23 +1,67 @@
 package com.arclune.ui.downloads
 
 import androidx.lifecycle.ViewModel
-import com.arclune.domain.model.DownloadState
-import com.arclune.domain.model.Song
+import androidx.lifecycle.viewModelScope
+import com.arclune.domain.model.Download
+import com.arclune.domain.usecase.CancelDownloadUseCase
+import com.arclune.domain.usecase.ObserveDownloadsUseCase
+import com.arclune.domain.usecase.RemoveDownloadUseCase
+import com.arclune.domain.usecase.RetryDownloadUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class DownloadUiState(
-    val downloadedSongs: List<Song> = emptyList(),
-    val activeDownloads: List<DownloadState> = emptyList(),
-    val totalStorageBytes: Long = 0L
+    val downloads: List<Download> = emptyList(),
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null
 )
 
 @HiltViewModel
-class DownloadsViewModel @Inject constructor() : ViewModel() {
+class DownloadsViewModel @Inject constructor(
+    private val observeDownloadsUseCase: ObserveDownloadsUseCase,
+    private val cancelDownloadUseCase: CancelDownloadUseCase,
+    private val retryDownloadUseCase: RetryDownloadUseCase,
+    private val removeDownloadUseCase: RemoveDownloadUseCase
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DownloadUiState())
     val uiState: StateFlow<DownloadUiState> = _uiState.asStateFlow()
+
+    init {
+        observeDownloads()
+    }
+
+    private fun observeDownloads() {
+        viewModelScope.launch {
+            observeDownloadsUseCase()
+                .catch { e -> _uiState.update { it.copy(isLoading = false, errorMessage = e.message) } }
+                .collect { list ->
+                    _uiState.update { it.copy(isLoading = false, downloads = list, errorMessage = null) }
+                }
+        }
+    }
+
+    fun cancel(id: Long) {
+        viewModelScope.launch {
+            try { cancelDownloadUseCase(id) } catch (_: Exception) {}
+        }
+    }
+
+    fun retry(id: Long) {
+        viewModelScope.launch {
+            try { retryDownloadUseCase(id) } catch (_: Exception) {}
+        }
+    }
+
+    fun remove(id: Long) {
+        viewModelScope.launch {
+            try { removeDownloadUseCase(id) } catch (_: Exception) {}
+        }
+    }
 }

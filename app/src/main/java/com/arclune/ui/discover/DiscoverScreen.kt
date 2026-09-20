@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
@@ -196,7 +197,14 @@ fun DiscoverScreen(
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         items(items = uiState.items, key = { "${it.provider}:${it.providerItemId}" }) { item ->
-                            DiscoveryItemRow(item = item)
+                            val isDownloadable = uiState.downloadableIds.contains(item.providerItemId)
+                            val isEnqueued = uiState.enqueuedIds.contains(item.providerItemId)
+                            DiscoveryItemRow(
+                                item = item,
+                                isDownloadable = isDownloadable,
+                                isEnqueued = isEnqueued,
+                                onDownloadClick = { viewModel.enqueue(item) }
+                            )
                         }
                     }
                 }
@@ -217,6 +225,9 @@ fun DiscoverScreen(
 @Composable
 private fun DiscoveryItemRow(
     item: DiscoveryItem,
+    isDownloadable: Boolean = false,
+    isEnqueued: Boolean = false,
+    onDownloadClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -309,6 +320,30 @@ private fun DiscoveryItemRow(
                         text = TimeUtils.formatDuration(item.durationMs),
                         style = MaterialTheme.typography.labelSmall,
                         color = ArcluneTheme.colors.textMuted
+                    )
+                }
+            }
+        }
+
+        // Download affordance — only if authorized
+        if (isDownloadable) {
+            if (isEnqueued) {
+                Text(
+                    text = "Queued",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArcluneTheme.colors.accent,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            } else {
+                IconButton(
+                    onClick = onDownloadClick,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = "Download ${item.title}",
+                        tint = ArcluneTheme.colors.accent,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

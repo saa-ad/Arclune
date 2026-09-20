@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.common.Result
 import com.arclune.domain.model.DiscoveryItem
+import com.arclune.domain.model.DownloadCapability
+import com.arclune.domain.usecase.EnqueueDownloadUseCase
+import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -21,7 +24,9 @@ data class DiscoverUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val isOffline: Boolean = false,
-    val hasSearched: Boolean = false
+    val hasSearched: Boolean = false,
+    val downloadableIds: Set<String> = emptySet(),
+    val enqueuedIds: Set<String> = emptySet()
 ) {
     val isInitial: Boolean get() = !hasSearched && !isLoading && errorMessage == null
     val isEmpty: Boolean get() = hasSearched && !isLoading && items.isEmpty() && errorMessage == null
@@ -30,7 +35,9 @@ data class DiscoverUiState(
 
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
-    private val searchDiscoveryUseCase: SearchDiscoveryUseCase
+    private val searchDiscoveryUseCase: SearchDiscoveryUseCase,
+    private val getDownloadCapabilityUseCase: GetDownloadCapabilityUseCase,
+    private val enqueueDownloadUseCase: EnqueueDownloadUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DiscoverUiState())
@@ -97,6 +104,19 @@ class DiscoverViewModel @Inject constructor(
                             isOffline = false
                         )
                     }
+                    // Compute download capabilities for each item (authorized vs not)
+                    launch {
+                        val downloadable = mutableSetOf<String>()
+                        for (item in items) {
+                            try {
+                                val cap = getDownloadCapabilityUseCase(item)
+                                if (cap is DownloadCapability.Downloadable) {
+                                    downloadable.add(item.providerItemId)
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        _uiState.update { it.copy(downloadableIds = downloadable) }
+                    }
                 }
                 is Result.Error -> {
                     val isOffline = result.exception is IOException
@@ -128,5 +148,22 @@ class DiscoverViewModel @Inject constructor(
 
     fun retry() {
         search(currentQuery)
+    }
+
+    fun isDownloadable(item: DiscoveryItem): Boolean =
+        _uiState.value.downloadableIds.contains(item.providerItemId)
+
+    fun isEnqueued(item: DiscoveryItem): Boolean =
+        _uiState.value.enqueuedIds.contains(item.providerItemId)
+
+    fun enqueue(item: DiscoveryItem) {
+        viewModelScope.launch {
+            try {
+                val capability = getDownloadCapabilityUseCase(item)
+                if (capability is DownloadCapability.NotDownloadable) return@launch
+                enqueueDownloadUseCase(item)
+                _uiState.update { it.copy(enqueuedIds = it.enqueuedIds + item.providerItemId) }
+            } catch (_: Exception) {}
+        }
     }
 }
