@@ -5,18 +5,21 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.arclune.core.model.MediaId
 import com.arclune.data.db.ArcluneDatabase
+import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.data.repository.MusicRepositoryImpl
 import com.arclune.data.sources.LocalMusicSource
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
@@ -51,7 +54,10 @@ class PersonalLibraryUseCaseTest {
             Song(MediaId("2"), "B", "Art", "Alb", 1000, SongSource.DEVICE, dummyUri)
         )
         val local = LocalMusicSource(songs)
-        repo = MusicRepositoryImpl(local, db.favoriteDao(), db.playlistDao(), db.playlistSongDao(), db.historyDao())
+        val downloadedMediaDataSource = Mockito.mock(DownloadedMediaDataSource::class.java)
+        whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(emptyList()))
+        runTest { whenever(downloadedMediaDataSource.getDownloadedSongs()).thenReturn(emptyList()) }
+        repo = MusicRepositoryImpl(local, downloadedMediaDataSource, db.favoriteDao(), db.playlistDao(), db.playlistSongDao(), db.historyDao())
 
         toggleFav = ToggleFavoriteUseCase(repo)
         observeFav = ObserveIsFavoriteUseCase(repo)

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -107,6 +108,7 @@ fun DownloadsScreen(
                     items(items = uiState.downloads, key = { it.id }) { download ->
                         DownloadItemCard(
                             download = download,
+                            onPlay = { viewModel.playDownload(download.id) },
                             onCancel = { viewModel.cancel(download.id) },
                             onRetry = { viewModel.retry(download.id) },
                             onRemove = { viewModel.remove(download.id) }
@@ -121,6 +123,7 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadItemCard(
     download: Download,
+    onPlay: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onRemove: () -> Unit,
@@ -170,7 +173,7 @@ private fun DownloadItemCard(
                             DownloadStatus.QUEUED -> "Queued • ${download.provider}"
                             DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}% • ${download.provider}" else "Downloading • ${download.provider}"
                             DownloadStatus.PAUSED -> "Paused • ${download.provider}"
-                            DownloadStatus.COMPLETED -> "Downloaded • ${download.provider}"
+                            DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
                             DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
                             DownloadStatus.CANCELLED -> "Cancelled"
                         },
@@ -214,6 +217,16 @@ private fun DownloadItemCard(
                         TextButton(onClick = onRemove) { Text("Remove", color = ArcluneTheme.colors.textMuted) }
                     }
                     DownloadStatus.COMPLETED -> {
+                        TextButton(onClick = onPlay) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = "Play",
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Play", color = ArcluneTheme.colors.accent)
+                        }
                         TextButton(onClick = onRemove) { Text("Remove", color = ArcluneTheme.colors.textMuted) }
                     }
                     DownloadStatus.CANCELLED -> {

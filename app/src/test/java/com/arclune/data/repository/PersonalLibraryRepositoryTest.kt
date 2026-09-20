@@ -5,17 +5,21 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.arclune.core.model.MediaId
 import com.arclune.data.db.ArcluneDatabase
+import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.data.sources.LocalMusicSource
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
@@ -26,6 +30,7 @@ class PersonalLibraryRepositoryTest {
     private lateinit var repository: MusicRepositoryImpl
     private lateinit var localSource: LocalMusicSource
     private lateinit var songs: List<Song>
+    private lateinit var downloadedMediaDataSource: DownloadedMediaDataSource
 
     @Before
     fun setUp() {
@@ -40,8 +45,12 @@ class PersonalLibraryRepositoryTest {
             Song(MediaId("3"), "C", "Art", "Alb", 1000, SongSource.DEVICE, dummyUri)
         )
         localSource = LocalMusicSource(songs)
+        downloadedMediaDataSource = Mockito.mock(DownloadedMediaDataSource::class.java)
+        whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(emptyList()))
+        runTest { whenever(downloadedMediaDataSource.getDownloadedSongs()).thenReturn(emptyList()) }
         repository = MusicRepositoryImpl(
             localSource,
+            downloadedMediaDataSource,
             db.favoriteDao(),
             db.playlistDao(),
             db.playlistSongDao(),

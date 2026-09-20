@@ -2,9 +2,11 @@ package com.arclune.ui.downloads
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.domain.model.Download
 import com.arclune.domain.usecase.CancelDownloadUseCase
 import com.arclune.domain.usecase.ObserveDownloadsUseCase
+import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.RetryDownloadUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,7 +29,9 @@ class DownloadsViewModel @Inject constructor(
     private val observeDownloadsUseCase: ObserveDownloadsUseCase,
     private val cancelDownloadUseCase: CancelDownloadUseCase,
     private val retryDownloadUseCase: RetryDownloadUseCase,
-    private val removeDownloadUseCase: RemoveDownloadUseCase
+    private val removeDownloadUseCase: RemoveDownloadUseCase,
+    private val downloadedMediaDataSource: DownloadedMediaDataSource,
+    private val playSongUseCase: PlaySongUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DownloadUiState())
@@ -62,6 +66,33 @@ class DownloadsViewModel @Inject constructor(
     fun remove(id: Long) {
         viewModelScope.launch {
             try { removeDownloadUseCase(id) } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Plays a completed downloaded song through the existing playback architecture.
+     *
+     * Resolves the download record to a [com.arclune.domain.model.Song] via
+     * [DownloadedMediaDataSource], then delegates to [PlaySongUseCase] which feeds
+     * the Song into the existing [com.arclune.playback.PlaybackController] →
+     * MediaController → ArclunePlaybackService → ExoPlayer chain.
+     *
+     * Only COMPLETED downloads with a valid file on disk are resolved; all other
+     * statuses are silently ignored (the UI guards against calling this for
+     * non-completed items).
+     *
+     * The queue is set to all currently valid completed downloads so that
+     * next/previous navigation works within the download collection.
+     */
+    fun playDownload(downloadId: Long) {
+        viewModelScope.launch {
+            try {
+                val allDownloaded = downloadedMediaDataSource.getDownloadedSongs()
+                if (allDownloaded.isEmpty()) return@launch
+                val targetId = DownloadedMediaDataSource.songIdForDownload(downloadId)
+                val targetSong = allDownloaded.firstOrNull { it.id == targetId } ?: return@launch
+                playSongUseCase(targetSong, allDownloaded)
+            } catch (_: Exception) {}
         }
     }
 }

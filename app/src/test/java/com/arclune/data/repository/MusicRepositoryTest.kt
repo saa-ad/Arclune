@@ -6,6 +6,7 @@ import com.arclune.data.db.FavoriteDao
 import com.arclune.data.db.HistoryDao
 import com.arclune.data.db.PlaylistDao
 import com.arclune.data.db.PlaylistSongDao
+import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.data.sources.LocalMusicSource
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
@@ -22,6 +23,7 @@ class MusicRepositoryTest {
 
     private val dummyUri: Uri = Mockito.mock(Uri::class.java)
     private lateinit var localMusicSource: LocalMusicSource
+    private lateinit var downloadedMediaDataSource: DownloadedMediaDataSource
     private lateinit var repository: MusicRepositoryImpl
     private lateinit var favoriteDao: FavoriteDao
     private lateinit var playlistDao: PlaylistDao
@@ -65,6 +67,7 @@ class MusicRepositoryTest {
             )
         )
         localMusicSource = LocalMusicSource(testSongs)
+        downloadedMediaDataSource = Mockito.mock(DownloadedMediaDataSource::class.java)
         favoriteDao = Mockito.mock(FavoriteDao::class.java)
         playlistDao = Mockito.mock(PlaylistDao::class.java)
         playlistSongDao = Mockito.mock(PlaylistSongDao::class.java)
@@ -74,8 +77,10 @@ class MusicRepositoryTest {
         whenever(favoriteDao.observeFavoriteIds()).thenReturn(flowOf(emptyList()))
         whenever(historyDao.observeRecentSongIds(50)).thenReturn(flowOf(emptyList()))
         whenever(playlistDao.observePlaylists()).thenReturn(flowOf(emptyList()))
+        // Phase 10: default stub — no downloaded songs, so existing tests see only device songs
+        whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(emptyList()))
 
-        repository = MusicRepositoryImpl(localMusicSource, favoriteDao, playlistDao, playlistSongDao, historyDao)
+        repository = MusicRepositoryImpl(localMusicSource, downloadedMediaDataSource, favoriteDao, playlistDao, playlistSongDao, historyDao)
     }
 
     @Test

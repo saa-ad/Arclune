@@ -1,10 +1,12 @@
 package com.arclune.ui.downloads
 
+import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.domain.model.Download
 import com.arclune.domain.model.DownloadStatus
 import com.arclune.domain.repository.DownloadRepository
 import com.arclune.domain.usecase.CancelDownloadUseCase
 import com.arclune.domain.usecase.ObserveDownloadsUseCase
+import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.RetryDownloadUseCase
 import com.google.common.truth.Truth.assertThat
@@ -30,6 +32,8 @@ class DownloadsViewModelTest {
     private lateinit var repository: DownloadRepository
     private lateinit var viewModel: DownloadsViewModel
     private lateinit var flow: MutableStateFlow<List<Download>>
+    private lateinit var downloadedMediaDataSource: DownloadedMediaDataSource
+    private lateinit var playSongUseCase: PlaySongUseCase
 
     private val sampleDownload = Download(
         id = 1L,
@@ -45,6 +49,8 @@ class DownloadsViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         repository = Mockito.mock(DownloadRepository::class.java)
+        downloadedMediaDataSource = Mockito.mock(DownloadedMediaDataSource::class.java)
+        playSongUseCase = Mockito.mock(PlaySongUseCase::class.java)
         flow = MutableStateFlow(emptyList())
         whenever(repository.observeDownloads()).thenReturn(flow)
 
@@ -52,7 +58,9 @@ class DownloadsViewModelTest {
             ObserveDownloadsUseCase(repository),
             CancelDownloadUseCase(repository),
             RetryDownloadUseCase(repository),
-            RemoveDownloadUseCase(repository)
+            RemoveDownloadUseCase(repository),
+            downloadedMediaDataSource,
+            playSongUseCase
         )
     }
 
