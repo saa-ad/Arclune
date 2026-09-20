@@ -3,9 +3,8 @@ package com.arclune.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.platform.PermissionManager
+import com.arclune.data.sources.LocalMusicSource
 import com.arclune.domain.model.Song
-import com.arclune.domain.usecase.GetAlbumsUseCase
-import com.arclune.domain.usecase.GetArtistsUseCase
 import com.arclune.domain.usecase.GetRecentlyPlayedUseCase
 import com.arclune.domain.usecase.GetSongsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -20,8 +19,6 @@ import javax.inject.Inject
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val getSongsUseCase: GetSongsUseCase,
-    private val getAlbumsUseCase: GetAlbumsUseCase,
-    private val getArtistsUseCase: GetArtistsUseCase,
     private val getRecentlyPlayedUseCase: GetRecentlyPlayedUseCase,
     private val permissionManager: PermissionManager,
     private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase
@@ -51,8 +48,8 @@ class HomeViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, hasPermission = true) }
             try {
                 val songs = getSongsUseCase().first()
-                val albums = getAlbumsUseCase().first()
-                val artists = getArtistsUseCase().first()
+                val albums = LocalMusicSource.deriveAlbums(songs)
+                val artists = LocalMusicSource.deriveArtists(songs)
                 val recentlyPlayed = try { getRecentlyPlayedUseCase().first() } catch (_: Exception) { emptyList() }
 
                 val recentlyAdded = songs.sortedByDescending { it.dateAdded }.take(5)

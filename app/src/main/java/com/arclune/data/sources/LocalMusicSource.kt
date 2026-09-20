@@ -58,9 +58,9 @@ class LocalMusicSource internal constructor(
             if (query.isBlank()) return emptyList()
             val normalized = query.trim().lowercase()
             return songs.filter { song ->
-                song.title.lowercase().contains(normalized) ||
-                    song.artist.lowercase().contains(normalized) ||
-                    song.album.lowercase().contains(normalized)
+                song.title.contains(normalized, ignoreCase = true) ||
+                    song.artist.contains(normalized, ignoreCase = true) ||
+                    song.album.contains(normalized, ignoreCase = true)
             }
         }
 
