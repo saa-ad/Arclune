@@ -187,7 +187,7 @@ class DownloadRepositoryImpl @Inject constructor(
         val status = try { DownloadStatus.valueOf(status) } catch (_: Exception) { DownloadStatus.QUEUED }
         // Detect missing file for completed: if file disappeared, treat as FAILED state for UI
         val fileExists = if (status == DownloadStatus.COMPLETED) {
-            destinationPath?.let { File(it).exists() } ?: false
+            destinationPath?.let { File(it).isFile } ?: false
         } else true
         val effectiveStatus = if (status == DownloadStatus.COMPLETED && !fileExists) DownloadStatus.FAILED else status
         val effectiveError = if (effectiveStatus == DownloadStatus.FAILED && fileExists == false) "File missing" else errorMessage

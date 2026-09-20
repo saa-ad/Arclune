@@ -192,4 +192,48 @@ class DownloadWorkerTest {
         // File should not exist as completed
         e?.destinationPath?.let { assertThat(File(it).exists()).isFalse() }
     }
+
+    @Test
+    fun failedFinalRename_doesNotMarkDownloadCompleted() = runTest {
+        val content = "rename failure".toByteArray()
+        server.enqueue(MockResponse().setBody(String(content)).setResponseCode(200))
+
+        val url = server.url("/rename-failure.mp3").toString()
+        val destination = File(context.filesDir, "downloads/rename-failure.mp3")
+        destination.mkdirs()
+        File(destination, "existing-child").writeText("keep")
+        val entity = DownloadEntity(
+            provider = "Demo",
+            providerItemId = "rename_failure",
+            title = "Rename Failure",
+            artist = "Artist",
+            sourceUrl = url,
+            destinationPath = destination.absolutePath,
+            status = DownloadStatus.QUEUED.name,
+            progress = 0,
+            totalBytes = null,
+            downloadedBytes = 0L
+        )
+        val id = db.downloadDao().insert(entity)
+
+        val worker = TestListenableWorkerBuilder<DownloadWorker>(context)
+            .setInputData(workDataOf(DownloadWorker.KEY_DOWNLOAD_ID to id))
+            .setWorkerFactory(object : androidx.work.WorkerFactory() {
+                override fun createWorker(
+                    appContext: Context,
+                    workerClassName: String,
+                    workerParameters: androidx.work.WorkerParameters
+                ): ListenableWorker? {
+                    return DownloadWorker(appContext, workerParameters, db.downloadDao(), okHttpClient)
+                }
+            })
+            .build()
+
+        val result = worker.doWork()
+
+        assertThat(result).isEqualTo(ListenableWorker.Result.failure())
+        assertThat(db.downloadDao().getById(id)?.status).isEqualTo(DownloadStatus.FAILED.name)
+        assertThat(File(destination.absolutePath + ".tmp").exists()).isFalse()
+        assertThat(File(destination, "existing-child").exists()).isTrue()
+    }
 }

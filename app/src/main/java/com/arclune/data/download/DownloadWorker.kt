@@ -119,9 +119,14 @@ class DownloadWorker @AssistedInject constructor(
             }
 
             // Success: move temp to final
-            if (tempFile.exists()) {
-                if (finalFile.exists()) finalFile.delete()
-                tempFile.renameTo(finalFile)
+            if (!tempFile.exists()) {
+                throw IOException("Downloaded file was not written")
+            }
+            if (finalFile.exists() && !finalFile.delete()) {
+                throw IOException("Existing destination could not be replaced")
+            }
+            if (!tempFile.renameTo(finalFile) || !finalFile.isFile) {
+                throw IOException("Downloaded file could not be finalized")
             }
 
             downloadDao.updateCompleted(

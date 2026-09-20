@@ -192,6 +192,28 @@ class DownloadRepositoryTest {
     }
 
     @Test
+    fun observeDownloads_filtersDirectoryForCompleted() = runTest {
+        whenever(mockAuthorizedSource.getCapability(demoItem)).thenReturn(
+            DownloadCapability.Downloadable("https://example.com/file.mp3", "demo.mp3")
+        )
+        val id = repository.enqueue(demoItem)
+        val path = db.downloadDao().getById(id)!!.destinationPath!!
+        File(path).mkdirs()
+        db.downloadDao().updateCompleted(
+            id,
+            DownloadStatus.COMPLETED.name,
+            path,
+            1000L,
+            System.currentTimeMillis()
+        )
+
+        val download = repository.observeDownload(id).first()
+
+        assertThat(download?.status).isEqualTo(DownloadStatus.FAILED)
+        assertThat(download?.errorMessage).isEqualTo("File missing")
+    }
+
+    @Test
     fun getDownloadCapability_delegates() = runTest {
         whenever(mockAuthorizedSource.getCapability(demoItem)).thenReturn(
             DownloadCapability.Downloadable("https://example.com/file.mp3", "demo.mp3")
