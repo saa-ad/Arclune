@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,24 +55,24 @@ fun SongItemRow(
         isDownloaded -> "Downloaded"
         else -> null
     }
+    val backgroundColor = when {
+        isMissing -> ArcluneTheme.colors.error.copy(alpha = 0.12f)
+        isPlaying -> ArcluneTheme.colors.accent.copy(alpha = 0.12f)
+        isSelected -> ArcluneTheme.colors.elevatedSurface
+        else -> androidx.compose.ui.graphics.Color.Transparent
+    }
+    val borderModifier = if (isPlaying) {
+        Modifier.border(1.dp, ArcluneTheme.colors.accent.copy(alpha = 0.45f), rowShape)
+    } else if (isMissing) {
+        Modifier.border(1.dp, ArcluneTheme.colors.error.copy(alpha = 0.45f), rowShape)
+    } else {
+        Modifier
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                color = when {
-                    isPlaying -> ArcluneTheme.colors.accent.copy(alpha = 0.12f)
-                    isSelected -> ArcluneTheme.colors.elevatedSurface
-                    else -> androidx.compose.ui.graphics.Color.Transparent
-                },
-                shape = rowShape
-            )
-            .then(
-                if (isPlaying) {
-                    Modifier.border(1.dp, ArcluneTheme.colors.accent.copy(alpha = 0.45f), rowShape)
-                } else {
-                    Modifier
-                }
-            )
+            .background(color = backgroundColor, shape = rowShape)
+            .then(borderModifier)
             .clickable(onClick = onClick)
             .semantics {
                 if (stateText != null) stateDescription = stateText

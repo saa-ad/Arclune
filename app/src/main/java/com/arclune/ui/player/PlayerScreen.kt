@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -77,6 +78,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,6 +89,7 @@ import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
+import com.arclune.domain.visualizer.VisualizerMode
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
@@ -109,6 +112,7 @@ fun PlayerScreen(
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
     val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
     val visualizerState by viewModel.visualizerState.collectAsStateWithLifecycle()
+    val visualizerMode by viewModel.visualizerMode.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isCurrentFavorite.collectAsStateWithLifecycle()
     val queueInfo = viewModel.getQueuePositionInfo()
 
@@ -116,6 +120,7 @@ fun PlayerScreen(
         playbackState = playbackState,
         lyricsUiState = lyricsUiState,
         visualizerState = visualizerState,
+        visualizerMode = visualizerMode,
         isFavorite = isFavorite,
         queueInfo = queueInfo,
         onToggleFavorite = viewModel::toggleFavorite,
@@ -142,6 +147,7 @@ fun PlayerContent(
     playbackState: PlaybackState,
     lyricsUiState: LyricsUiState = LyricsUiState.Empty,
     visualizerState: VisualizerState = VisualizerState(),
+    visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
     isFavorite: Boolean = false,
     queueInfo: String? = null,
     onToggleFavorite: () -> Unit = {},
@@ -155,6 +161,8 @@ fun PlayerContent(
     modifier: Modifier = Modifier
 ) {
     val song = playbackState.currentSong
+    val adaptiveLayout = ArcluneTheme.adaptiveLayout
+    val artworkWidthFraction = adaptiveLayout.artworkWidthFraction
 
     Box(
         modifier = modifier
@@ -204,8 +212,11 @@ fun PlayerContent(
                     queueInfo = queueInfo,
                     isFavorite = isFavorite,
                     onToggleFavorite = onToggleFavorite,
-                    onNavigateBack = onNavigateBack
+                    onNavigateBack = onNavigateBack,
+                    horizontalPadding = adaptiveLayout.horizontalPadding
                 )
+
+                val artworkWidthFraction = adaptiveLayout.artworkWidthFraction
 
                 // Large Artwork with dynamic scale and swipe gesture
                 ArtworkPresentation(
@@ -215,7 +226,7 @@ fun PlayerContent(
                     onSwipePrevious = onSkipPrevious,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxWidth(artworkWidthFraction)
                 )
 
                 // Track Title, Artist, Album & Format Pill
@@ -238,9 +249,10 @@ fun PlayerContent(
                 VisualizerCanvas(
                     bands = visualizerState.bands,
                     isActive = visualizerState.isActive && playbackState.isPlaying,
+                    mode = visualizerMode,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = ArcluneTheme.spacing.large)
+                        .padding(horizontal = adaptiveLayout.horizontalPadding)
                 )
 
                 Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
@@ -252,6 +264,7 @@ fun PlayerContent(
                         songId = song.id.value,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = adaptiveLayout.horizontalPadding)
                             .height(104.dp)
                     )
                 }
@@ -265,7 +278,8 @@ fun PlayerContent(
                     onSkipPrevious = onSkipPrevious,
                     onSkipNext = onSkipNext,
                     onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat
+                    onCycleRepeat = onCycleRepeat,
+                    horizontalPadding = adaptiveLayout.horizontalPadding
                 )
 
             }
@@ -283,12 +297,13 @@ private fun PlayerTopBar(
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
     onNavigateBack: () -> Unit,
+    horizontalPadding: Dp = ArcluneTheme.spacing.medium,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+            .padding(horizontal = horizontalPadding, vertical = ArcluneTheme.spacing.small),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -418,6 +433,7 @@ private fun AtmosphericBackground(
  * - Rounded corners & subtle border stroke
  * - Playback-state scale animation (1.0f when playing, 0.93f when paused)
  * - Horizontal swipe gestures for skip next / previous
+ * - Respects reduced-motion accessibility preference
  */
 @Composable
 private fun ArtworkPresentation(
@@ -437,12 +453,20 @@ private fun ArtworkPresentation(
         label = "artworkDragOffset"
     )
 
-    val artworkScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1.0f else 0.93f,
-        animationSpec = spring(
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+    val artworkScaleAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> = if (isReducedMotion) {
+        // No animation when reduced motion is enabled
+        androidx.compose.animation.core.tween(0)
+    } else {
+        spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessLow
-        ),
+        )
+    }
+
+    val artworkScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1.0f else 0.93f,
+        animationSpec = artworkScaleAnimationSpec,
         label = "artworkScale"
     )
 
@@ -658,14 +682,15 @@ private fun PlaybackControlsRow(
     onSkipNext: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    horizontalPadding: Dp = ArcluneTheme.spacing.large,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                start = ArcluneTheme.spacing.large,
-                end = ArcluneTheme.spacing.large,
+                start = horizontalPadding,
+                end = horizontalPadding,
                 bottom = ArcluneTheme.spacing.medium
             ),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -703,6 +728,14 @@ private fun PlaybackControlsRow(
         }
 
         // Hero Play/Pause Button
+        // Read reduced-motion state in composable scope for AnimatedContent transitionSpec
+        val isReducedMotion = ArcluneTheme.isReducedMotion
+        val playPauseTransitionSpec = if (isReducedMotion) {
+            fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+        } else {
+            fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(150))
+        }
+
         Box(
             modifier = Modifier
                 .size(68.dp)
@@ -719,9 +752,7 @@ private fun PlaybackControlsRow(
         ) {
             AnimatedContent(
                 targetState = isPlaying,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(150))
-                },
+                transitionSpec = { playPauseTransitionSpec },
                 label = "playPauseHeroIcon"
             ) { playing ->
                 Icon(

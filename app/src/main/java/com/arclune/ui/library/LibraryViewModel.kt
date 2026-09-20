@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.platform.PermissionManager
 import com.arclune.data.sources.LocalMusicSource
+import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
+import com.arclune.domain.usecase.GetPlaylistsUseCase
 import com.arclune.domain.usecase.GetSongsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,7 @@ import javax.inject.Inject
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val getSongsUseCase: GetSongsUseCase,
+    private val getPlaylistsUseCase: GetPlaylistsUseCase,
     private val localMusicSource: LocalMusicSource,
     val permissionManager: PermissionManager,
     private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase
@@ -66,6 +69,7 @@ class LibraryViewModel @Inject constructor(
                 val songs = getSongsUseCase().first()
                 val albums = LocalMusicSource.deriveAlbums(songs)
                 val artists = LocalMusicSource.deriveArtists(songs)
+                val playlists = getPlaylistsUseCase().first()
 
                 if (songs.isEmpty()) {
                     _uiState.update {
@@ -81,7 +85,8 @@ class LibraryViewModel @Inject constructor(
                             contentState = LibraryContentState.Loaded(
                                 songs = sortedSongs,
                                 albums = albums,
-                                artists = artists
+                                artists = artists,
+                                playlists = playlists
                             ),
                             isRefreshing = false
                         )

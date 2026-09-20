@@ -2,6 +2,8 @@ package com.arclune.ui.library
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -46,12 +50,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arclune.core.model.MediaId
+import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.AlbumItemRow
 import com.arclune.ui.components.ArtistItemRow
 import com.arclune.ui.components.EmptyState
+import com.arclune.ui.components.PlaylistItemRow
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
 
@@ -59,9 +69,11 @@ import com.arclune.ui.theme.ArcluneTheme
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
+    currentPlayingSongId: String?,
+    isPlaying: Boolean,
     onNavigateToSearch: () -> Unit = {},
     onNavigateToFavorites: () -> Unit = {},
-    onNavigateToPlaylists: () -> Unit = {},
+    onPlaylistClick: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -111,35 +123,32 @@ fun LibraryScreen(
             )
         }
     ) { innerPadding ->
+        val adaptiveLayout = ArcluneTheme.adaptiveLayout
+        val contentModifier = Modifier
+            .fillMaxWidth()
+            .let { if (adaptiveLayout.contentMaxWidth != Dp.Unspecified) it.widthIn(max = adaptiveLayout.contentMaxWidth) else it }
+
         Column(
-            modifier = Modifier
+            modifier = contentModifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .padding(horizontal = adaptiveLayout.horizontalPadding)
         ) {
-            // Personal library entry points — additive, not replacing tabs
-            Row(
+            // Personal library entry points — Favorites stays as a card, Playlists is now a tab
+            androidx.compose.material3.Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
-                horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small)
+                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small)
+                    .clickable(onClick = onNavigateToFavorites),
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
             ) {
-                androidx.compose.material3.Card(
-                    modifier = Modifier.weight(1f).clickable(onClick = onNavigateToFavorites),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+                Row(
+                    modifier = Modifier.padding(ArcluneTheme.spacing.medium),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.padding(ArcluneTheme.spacing.small)) {
-                        Icon(Icons.Outlined.Favorite, contentDescription = null, tint = ArcluneTheme.colors.accent, modifier = Modifier.size(16.dp))
-                        Text("Favorites", style = MaterialTheme.typography.labelMedium, color = ArcluneTheme.colors.textPrimary)
-                    }
-                }
-                androidx.compose.material3.Card(
-                    modifier = Modifier.weight(1f).clickable(onClick = onNavigateToPlaylists),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
-                ) {
-                    Column(Modifier.padding(ArcluneTheme.spacing.small)) {
-                        Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = ArcluneTheme.colors.deepTwilight, modifier = Modifier.size(16.dp))
-                        Text("Playlists", style = MaterialTheme.typography.labelMedium, color = ArcluneTheme.colors.textPrimary)
-                    }
+                    Icon(Icons.Outlined.Favorite, contentDescription = null, tint = ArcluneTheme.colors.accent, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
+                    Text("Favorites", style = MaterialTheme.typography.labelLarge, color = ArcluneTheme.colors.textPrimary)
                 }
             }
             TabRow(
@@ -171,6 +180,15 @@ fun LibraryScreen(
                     )
                 }
             }
+
+            // Divider line
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ArcluneTheme.spacing.medium)
+                    .height(1.dp)
+                    .background(ArcluneTheme.colors.border)
+            )
 
             when (val state = uiState.contentState) {
                 is LibraryContentState.Loading -> {
@@ -241,7 +259,9 @@ fun LibraryScreen(
                                 songs = state.songs,
                                 currentSort = uiState.sortOption,
                                 onSortSelected = viewModel::setSortOption,
-                                onSongClick = viewModel::playSong
+                                onSongClick = viewModel::playSong,
+                                currentPlayingSongId = currentPlayingSongId,
+                                isPlaying = isPlaying
                             )
                         }
 
@@ -256,6 +276,13 @@ fun LibraryScreen(
                                 artists = state.artists
                             )
                         }
+
+                        LibraryTab.PLAYLISTS -> {
+                            PlaylistsTabContent(
+                                playlists = state.playlists,
+                                onPlaylistClick = onPlaylistClick
+                            )
+                        }
                     }
                 }
             }
@@ -268,7 +295,9 @@ private fun SongsTabContent(
     songs: List<com.arclune.domain.model.Song>,
     currentSort: SongSortOption,
     onSortSelected: (SongSortOption) -> Unit,
-    onSongClick: (com.arclune.domain.model.Song) -> Unit = {}
+    onSongClick: (com.arclune.domain.model.Song) -> Unit = {},
+    currentPlayingSongId: String?,
+    isPlaying: Boolean
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -320,7 +349,9 @@ private fun SongsTabContent(
             ) { song ->
                 SongItemRow(
                     song = song,
-                    onClick = { onSongClick(song) }
+                    onClick = { onSongClick(song) },
+                    isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                    isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
                 )
             }
         }
@@ -372,6 +403,35 @@ private fun ArtistsTabContent(
                 key = { it.id.value }
             ) { artist ->
                 ArtistItemRow(artist = artist)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsTabContent(
+    playlists: List<com.arclune.domain.model.Playlist>,
+    onPlaylistClick: (Long) -> Unit = {}
+) {
+    if (playlists.isEmpty()) {
+        EmptyState(
+            icon = Icons.Outlined.QueueMusic,
+            title = "No playlists",
+            description = "Create playlists from the Playlists screen to organize your tracks.",
+        )
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
+        ) {
+            items(
+                items = playlists,
+                key = { it.id }
+            ) { playlist ->
+                PlaylistItemRow(
+                    playlist = playlist,
+                    onClick = { onPlaylistClick(playlist.id) }
+                )
             }
         }
     }

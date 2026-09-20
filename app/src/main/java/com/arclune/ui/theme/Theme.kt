@@ -1,6 +1,7 @@
 package com.arclune.ui.theme
 
 import android.app.Activity
+import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -12,7 +13,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 data class ArcluneColors(
@@ -58,6 +62,8 @@ private val LightArcluneColors = ArcluneColors(
 )
 
 private val LocalArcluneColors = staticCompositionLocalOf { DarkArcluneColors }
+
+private val LocalReducedMotion = staticCompositionLocalOf { false }
 
 private val DarkMaterialColorScheme = darkColorScheme(
     primary = ArcluneAccent,
@@ -115,6 +121,16 @@ object ArcluneTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalArcluneDimensions.current
+
+    val adaptiveLayout: ArcluneAdaptiveLayout
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneAdaptiveLayout.current
+
+    val isReducedMotion: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalReducedMotion.current
 }
 
 @Composable
@@ -129,6 +145,21 @@ fun ArcluneTheme(
     val materialScheme = if (darkTheme) DarkMaterialColorScheme else LightMaterialColorScheme
 
     val view = LocalView.current
+    val configuration = LocalConfiguration.current
+    val windowWidth = configuration.screenWidthDp.dp
+    val adaptiveLayout = ArcluneAdaptiveLayout.create(windowWidth)
+
+    // Detect system reduced-motion preference (animation scale = 0 means animations off)
+    // Use reflection to access animatorDurationScale since it's not directly exposed in Configuration
+    val isReducedMotion: Boolean = try {
+        val field = configuration.javaClass.getDeclaredField("animatorDurationScale")
+        field.isAccessible = true
+        val scale = field.getFloat(configuration)
+        scale == 0f
+    } catch (_: Exception) {
+        false
+    }
+
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
@@ -147,7 +178,9 @@ fun ArcluneTheme(
         LocalArcluneColors provides colors,
         LocalArcluneSpacing provides spacing,
         LocalArcluneCornerRadius provides cornerRadius,
-        LocalArcluneDimensions provides dimensions
+        LocalArcluneDimensions provides dimensions,
+        LocalArcluneAdaptiveLayout provides adaptiveLayout,
+        LocalReducedMotion provides isReducedMotion
     ) {
         MaterialTheme(
             colorScheme = materialScheme,

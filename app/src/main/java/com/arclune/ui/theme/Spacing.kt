@@ -37,6 +37,80 @@ data class ArcluneDimensions(
     val iconHero: Dp = 48.dp
 )
 
+@Immutable
+data class ArcluneAdaptiveLayout(
+    val contentMaxWidth: Dp,
+    val horizontalPadding: Dp,
+    val artworkWidthFraction: Float,
+    val isTablet: Boolean,
+    val isLargePhone: Boolean,
+    val isLandscape: Boolean
+) {
+    companion object {
+        fun create(windowWidth: Dp): ArcluneAdaptiveLayout {
+            val isLandscape = windowWidth > 600.dp // Approximate landscape detection
+            val widthDp = windowWidth.value
+
+            return when {
+                widthDp >= 840 && !isLandscape -> {
+                    // Tablet portrait: max content width ~600dp, generous padding, smaller artwork fraction
+                    ArcluneAdaptiveLayout(
+                        contentMaxWidth = 600.dp,
+                        horizontalPadding = 32.dp,
+                        artworkWidthFraction = 0.65f,
+                        isTablet = true,
+                        isLargePhone = false,
+                        isLandscape = false
+                    )
+                }
+                widthDp >= 600 && !isLandscape -> {
+                    // Large phone / small tablet: max content width ~480dp
+                    ArcluneAdaptiveLayout(
+                        contentMaxWidth = 480.dp,
+                        horizontalPadding = 24.dp,
+                        artworkWidthFraction = 0.75f,
+                        isTablet = false,
+                        isLargePhone = true,
+                        isLandscape = false
+                    )
+                }
+                isLandscape -> {
+                    // Phone landscape: constrained height, full width with moderate padding
+                    ArcluneAdaptiveLayout(
+                        contentMaxWidth = Dp.Unspecified,
+                        horizontalPadding = 16.dp,
+                        artworkWidthFraction = 0.7f,
+                        isTablet = false,
+                        isLargePhone = false,
+                        isLandscape = true
+                    )
+                }
+                else -> {
+                    // Small/Normal phone: current behavior
+                    ArcluneAdaptiveLayout(
+                        contentMaxWidth = Dp.Unspecified,
+                        horizontalPadding = 16.dp,
+                        artworkWidthFraction = 0.84f,
+                        isTablet = false,
+                        isLargePhone = false,
+                        isLandscape = false
+                    )
+                }
+            }
+        }
+    }
+}
+
 val LocalArcluneSpacing = staticCompositionLocalOf { ArcluneSpacing() }
 val LocalArcluneCornerRadius = staticCompositionLocalOf { ArcluneCornerRadius() }
 val LocalArcluneDimensions = staticCompositionLocalOf { ArcluneDimensions() }
+val LocalArcluneAdaptiveLayout = staticCompositionLocalOf { 
+    ArcluneAdaptiveLayout(
+        contentMaxWidth = Dp.Unspecified,
+        horizontalPadding = 16.dp,
+        artworkWidthFraction = 0.84f,
+        isTablet = false,
+        isLargePhone = false,
+        isLandscape = false
+    )
+}

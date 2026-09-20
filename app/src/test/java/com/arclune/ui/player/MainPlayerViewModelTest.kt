@@ -14,6 +14,7 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,12 +27,13 @@ import org.junit.Test
 import org.mockito.Mockito
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.MusicRepository
+import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
 import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
+import com.arclune.domain.visualizer.VisualizerMode
 import com.arclune.domain.visualizer.VisualizerState
-import kotlinx.coroutines.flow.flowOf
 
 /** Returns a no-op [GetLyricsUseCase] backed by a repository that always returns empty lyrics. */
 private fun fakeLyricsUseCase() = GetLyricsUseCase(
@@ -122,6 +124,18 @@ private fun fakeObserveIsFavoriteUseCase() = ObserveIsFavoriteUseCase(
     }
 )
 
+private fun fakeSettingsRepository() = object : SettingsRepository {
+    private val _isDarkTheme = MutableStateFlow(true)
+    private val _visualizerModeIndex = MutableStateFlow(0)
+    private val _visualizerSensitivity = MutableStateFlow(1.0f)
+    override val isDarkTheme: kotlinx.coroutines.flow.Flow<Boolean> = _isDarkTheme
+    override val visualizerModeIndex: kotlinx.coroutines.flow.Flow<Int> = _visualizerModeIndex
+    override val visualizerSensitivity: kotlinx.coroutines.flow.Flow<Float> = _visualizerSensitivity
+    override suspend fun setDarkTheme(isDark: Boolean) { _isDarkTheme.value = isDark }
+    override suspend fun setVisualizerModeIndex(index: Int) { _visualizerModeIndex.value = index }
+    override suspend fun setVisualizerSensitivity(sensitivity: Float) { _visualizerSensitivity.value = sensitivity }
+}
+
 
 class MainPlayerViewModelTest {
 
@@ -170,7 +184,8 @@ class MainPlayerViewModelTest {
             visualizerController = fakeVisualizerController(),
             recordHistoryUseCase = fakeRecordHistoryUseCase(),
             toggleFavoriteUseCase = fakeToggleFavoriteUseCase(),
-            observeIsFavoriteUseCase = fakeObserveIsFavoriteUseCase()
+            observeIsFavoriteUseCase = fakeObserveIsFavoriteUseCase(),
+            settingsRepository = fakeSettingsRepository()
         )
     }
 

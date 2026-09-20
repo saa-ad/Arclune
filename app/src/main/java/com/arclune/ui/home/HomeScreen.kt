@@ -46,9 +46,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arclune.domain.model.Album
+import com.arclune.core.model.MediaId
+import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.components.SongItemRow
@@ -58,6 +64,8 @@ import com.arclune.ui.theme.ArcluneTheme
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    currentPlayingSongId: String?,
+    isPlaying: Boolean,
     onNavigateToSearch: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToLibrary: () -> Unit = {},
@@ -106,6 +114,11 @@ fun HomeScreen(
             )
         }
     ) { innerPadding ->
+        val adaptiveLayout = ArcluneTheme.adaptiveLayout
+        val contentModifier = Modifier
+            .fillMaxWidth()
+            .let { if (adaptiveLayout.contentMaxWidth != Dp.Unspecified) it.widthIn(max = adaptiveLayout.contentMaxWidth) else it }
+
         if (uiState.isLoading) {
             Box(
                 modifier = Modifier
@@ -149,9 +162,10 @@ fun HomeScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier
+                modifier = contentModifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .padding(horizontal = adaptiveLayout.horizontalPadding),
                 contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
             ) {
                 item {
@@ -161,7 +175,7 @@ fun HomeScreen(
                         totalArtists = uiState.totalArtists,
                         onClick = onNavigateToLibrary,
                         modifier = Modifier.padding(
-                            horizontal = ArcluneTheme.spacing.medium,
+                            horizontal = adaptiveLayout.horizontalPadding,
                             vertical = ArcluneTheme.spacing.small
                         )
                     )
@@ -171,7 +185,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+                            .padding(horizontal = adaptiveLayout.horizontalPadding, vertical = ArcluneTheme.spacing.small),
                         horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small)
                     ) {
                         androidx.compose.material3.Card(
@@ -206,7 +220,7 @@ fun HomeScreen(
                             text = "Albums",
                             style = MaterialTheme.typography.titleLarge,
                             color = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium)
+                            modifier = Modifier.padding(horizontal = adaptiveLayout.horizontalPadding)
                         )
                         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                         AlbumsHorizontalRow(
@@ -223,7 +237,7 @@ fun HomeScreen(
                             text = "Recently Added",
                             style = MaterialTheme.typography.titleLarge,
                             color = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium)
+                            modifier = Modifier.padding(horizontal = adaptiveLayout.horizontalPadding)
                         )
                         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                     }
@@ -234,7 +248,9 @@ fun HomeScreen(
                     ) { song ->
                         SongItemRow(
                             song = song,
-                            onClick = { viewModel.playSong(song) }
+                            onClick = { viewModel.playSong(song) },
+                            isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                            isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
                         )
                     }
                 }
@@ -246,7 +262,7 @@ fun HomeScreen(
                             text = "Recently Played",
                             style = MaterialTheme.typography.titleLarge,
                             color = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium)
+                            modifier = Modifier.padding(horizontal = adaptiveLayout.horizontalPadding)
                         )
                         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                     }
@@ -256,7 +272,9 @@ fun HomeScreen(
                     ) { song ->
                         SongItemRow(
                             song = song,
-                            onClick = { viewModel.playSong(song) }
+                            onClick = { viewModel.playSong(song) },
+                            isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                            isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
                         )
                     }
                 }

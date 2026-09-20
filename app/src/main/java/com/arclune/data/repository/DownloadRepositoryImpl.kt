@@ -126,6 +126,18 @@ class DownloadRepositoryImpl @Inject constructor(
         downloadDao.updateStatus(id, DownloadStatus.CANCELLED.name, System.currentTimeMillis())
     }
 
+    override suspend fun pause(id: Long) = withContext(ioDispatcher) {
+        val entity = downloadDao.getById(id) ?: return@withContext
+        if (entity.status != DownloadStatus.DOWNLOADING.name &&
+            entity.status != DownloadStatus.QUEUED.name
+        ) return@withContext
+
+        downloadDao.updateStatus(id, DownloadStatus.PAUSED.name, System.currentTimeMillis())
+        workManager.cancelUniqueWork(workName(id))
+        entity.destinationPath?.let { File("$it.tmp").delete() }
+        Unit
+    }
+
     override suspend fun retry(id: Long) = withContext(ioDispatcher) {
         val entity = downloadDao.getById(id) ?: return@withContext
         if (entity.status != DownloadStatus.FAILED.name && entity.status != DownloadStatus.CANCELLED.name && entity.status != DownloadStatus.PAUSED.name) {

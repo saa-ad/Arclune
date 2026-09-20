@@ -1,6 +1,7 @@
 package com.arclune.data.repository
 
 import com.arclune.domain.repository.MusicRepository
+import com.arclune.domain.repository.SettingsRepository
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -16,4 +17,10 @@ abstract class RepositoryModule {
     abstract fun bindMusicRepository(
         impl: MusicRepositoryImpl
     ): MusicRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSettingsRepository(
+        impl: SettingsRepositoryImpl
+    ): SettingsRepository
 }

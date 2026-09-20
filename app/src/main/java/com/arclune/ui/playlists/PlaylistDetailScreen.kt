@@ -1,12 +1,12 @@
 package com.arclune.ui.playlists
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -31,8 +31,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arclune.core.model.MediaId
+import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
@@ -41,6 +45,8 @@ import com.arclune.ui.theme.ArcluneTheme
 @Composable
 fun PlaylistDetailScreen(
     viewModel: PlaylistDetailViewModel,
+    currentPlayingSongId: String?,
+    isPlaying: Boolean,
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -71,6 +77,11 @@ fun PlaylistDetailScreen(
             )
         }
     ) { innerPadding ->
+        val adaptiveLayout = ArcluneTheme.adaptiveLayout
+        val contentModifier = Modifier
+            .fillMaxWidth()
+            .let { if (adaptiveLayout.contentMaxWidth != Dp.Unspecified) it.widthIn(max = adaptiveLayout.contentMaxWidth) else it }
+
         when {
             uiState.isLoading -> {
                 Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
@@ -87,9 +98,22 @@ fun PlaylistDetailScreen(
                 }
             }
             else -> {
-                LazyColumn(Modifier.fillMaxSize().padding(innerPadding), contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)) {
+                LazyColumn(
+                    modifier = contentModifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(horizontal = adaptiveLayout.horizontalPadding),
+                    contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
+                ) {
                     items(items = uiState.songs, key = { it.id.value }) { song ->
-                        SongItemRow(song = song, onClick = { viewModel.playSong(song) }, showRemove = true, onRemove = { viewModel.removeSong(song.id) })
+                        SongItemRow(
+                            song = song,
+                            onClick = { viewModel.playSong(song) },
+                            showRemove = true,
+                            onRemove = { viewModel.removeSong(song.id) },
+                            isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                            isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
+                        )
                     }
                 }
             }
@@ -105,15 +129,12 @@ fun PlaylistDetailScreen(
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                             items(available, key = { it.id.value }) { song ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.addSong(song.id); }
-                                        .padding(vertical = 8.dp)
-                                ) {
-                                    Text(song.title, color = ArcluneTheme.colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
-                                    Text(song.artist, color = ArcluneTheme.colors.textMuted, style = MaterialTheme.typography.labelSmall)
-                                }
+                                SongItemRow(
+                                    song = song,
+                                    onClick = { viewModel.addSong(song.id); },
+                                    isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                                    isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
+                                )
                             }
                         }
                     }

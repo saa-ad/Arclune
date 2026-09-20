@@ -5,11 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.arclune.core.model.MediaId
 import com.arclune.domain.lyrics.LyricsSynchronizer
 import com.arclune.domain.model.Song
+import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
 import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
+import com.arclune.domain.visualizer.VisualizerMode
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
@@ -18,6 +20,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -29,7 +33,8 @@ class MainPlayerViewModel @Inject constructor(
     private val visualizerController: VisualizerController,
     private val recordHistoryUseCase: RecordPlaybackHistoryUseCase,
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
-    private val observeIsFavoriteUseCase: ObserveIsFavoriteUseCase
+    private val observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     // ── Lyrics state ──────────────────────────────────────────────────────────
@@ -47,18 +52,28 @@ class MainPlayerViewModel @Inject constructor(
 
     // ── Visualizer state (Phase 6) ────────────────────────────────────────────
     val visualizerState: StateFlow<VisualizerState> = visualizerController.visualizerState
-
-    // ── Favorite state (Phase 7) ──────────────────────────────────────────────
-    private val _isCurrentFavorite = MutableStateFlow(false)
-    val isCurrentFavorite: StateFlow<Boolean> = _isCurrentFavorite.asStateFlow()
-    private var favoriteObserveJob: Job? = null
+    private val _visualizerMode = MutableStateFlow(VisualizerMode.SPECTRUM_BARS)
+    val visualizerMode: StateFlow<VisualizerMode> = _visualizerMode
 
     init {
+        // Observe visualizer mode from settings
+        viewModelScope.launch {
+            settingsRepository.visualizerModeIndex
+                .map { VisualizerMode.fromIndex(it) }
+                .collect { _visualizerMode.value = it }
+        }
+
+        // ── Favorite state (Phase 7) ──────────────────────────────────────────────
         observePlaybackForLyrics()
         observeVisualizerSession()
         observePlaybackHistory()
         observeCurrentFavorite()
     }
+
+    // ── Favorite state (Phase 7) ──────────────────────────────────────────────
+    private val _isCurrentFavorite = MutableStateFlow(false)
+    val isCurrentFavorite: StateFlow<Boolean> = _isCurrentFavorite.asStateFlow()
+    private var favoriteObserveJob: Job? = null
 
     private fun observeCurrentFavorite() {
         viewModelScope.launch {

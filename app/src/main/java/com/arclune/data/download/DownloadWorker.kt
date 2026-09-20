@@ -119,6 +119,9 @@ class DownloadWorker @AssistedInject constructor(
             }
 
             // Success: move temp to final
+            if (downloadDao.getById(downloadId)?.status == DownloadStatus.PAUSED.name) {
+                throw CancellationException("Download paused")
+            }
             if (!tempFile.exists()) {
                 throw IOException("Downloaded file was not written")
             }
@@ -139,10 +142,12 @@ class DownloadWorker @AssistedInject constructor(
             return Result.success()
 
         } catch (e: CancellationException) {
-            // Cleanup partial file, mark cancelled
+            // Cleanup partial file; a pause request owns the PAUSED state.
             tempFile.delete()
             try {
-                downloadDao.updateStatus(downloadId, DownloadStatus.CANCELLED.name, System.currentTimeMillis())
+                if (downloadDao.getById(downloadId)?.status != DownloadStatus.PAUSED.name) {
+                    downloadDao.updateStatus(downloadId, DownloadStatus.CANCELLED.name, System.currentTimeMillis())
+                }
             } catch (_: Exception) {}
             return Result.failure()
         } catch (e: IOException) {

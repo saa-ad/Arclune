@@ -1,11 +1,8 @@
 package com.arclune.ui.navigation
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +29,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.arclune.domain.model.Song
 import com.arclune.ui.discover.DiscoverScreen
 import com.arclune.ui.discover.DiscoverViewModel
 import com.arclune.ui.downloads.DownloadsScreen
@@ -48,6 +46,7 @@ import com.arclune.ui.search.SearchScreen
 import com.arclune.ui.search.SearchViewModel
 import com.arclune.ui.settings.SettingsScreen
 import com.arclune.ui.settings.SettingsViewModel
+import com.arclune.ui.settings.AboutScreen
 import com.arclune.ui.theme.ArcluneTheme
 
 @Composable
@@ -56,6 +55,10 @@ fun ArcluneNavGraph(
 ) {
     val playerViewModel: com.arclune.ui.player.MainPlayerViewModel = hiltViewModel()
     val playbackState by playerViewModel.playbackController.playbackState.collectAsStateWithLifecycle()
+
+    // Current playing song ID for SongItemRow state wiring across all surfaces
+    val currentPlayingSongId = playbackState.currentSong?.id?.value
+    val isPlaying = playbackState.isPlaying
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -145,6 +148,8 @@ fun ArcluneNavGraph(
                 val viewModel: HomeViewModel = hiltViewModel()
                 HomeScreen(
                     viewModel = viewModel,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
                     onNavigateToSearch = { navController.navigate(Screen.Search.route) },
                     onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                     onNavigateToLibrary = { navController.navigate(Screen.Library.route) },
@@ -156,9 +161,11 @@ fun ArcluneNavGraph(
                 val viewModel: LibraryViewModel = hiltViewModel()
                 LibraryScreen(
                     viewModel = viewModel,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
                     onNavigateToSearch = { navController.navigate(Screen.Search.route) },
                     onNavigateToFavorites = { navController.navigate(Screen.Favorites.route) },
-                    onNavigateToPlaylists = { navController.navigate(Screen.Playlists.route) }
+                    onPlaylistClick = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) }
                 )
             }
             composable(Screen.Discover.route) {
@@ -171,30 +178,10 @@ fun ArcluneNavGraph(
             }
             composable(
                 route = Screen.Player.route,
-                enterTransition = {
-                    slideInVertically(
-                        initialOffsetY = { fullHeight -> fullHeight },
-                        animationSpec = tween(350, easing = FastOutSlowInEasing)
-                    ) + fadeIn(animationSpec = tween(300))
-                },
-                exitTransition = {
-                    slideOutVertically(
-                        targetOffsetY = { fullHeight -> fullHeight },
-                        animationSpec = tween(300, easing = FastOutSlowInEasing)
-                    ) + fadeOut(animationSpec = tween(200))
-                },
-                popEnterTransition = {
-                    slideInVertically(
-                        initialOffsetY = { fullHeight -> fullHeight },
-                        animationSpec = tween(350, easing = FastOutSlowInEasing)
-                    ) + fadeIn(animationSpec = tween(300))
-                },
-                popExitTransition = {
-                    slideOutVertically(
-                        targetOffsetY = { fullHeight -> fullHeight },
-                        animationSpec = tween(300, easing = FastOutSlowInEasing)
-                    ) + fadeOut(animationSpec = tween(200))
-                }
+                enterTransition = { fadeIn(animationSpec = tween(300)) },
+                exitTransition = { fadeOut(animationSpec = tween(200)) },
+                popEnterTransition = { fadeIn(animationSpec = tween(300)) },
+                popExitTransition = { fadeOut(animationSpec = tween(200)) }
             ) {
                 PlayerScreen(
                     viewModel = playerViewModel,
@@ -205,6 +192,8 @@ fun ArcluneNavGraph(
                 val viewModel: SearchViewModel = hiltViewModel()
                 SearchScreen(
                     viewModel = viewModel,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
@@ -212,12 +201,24 @@ fun ArcluneNavGraph(
                 val viewModel: SettingsViewModel = hiltViewModel()
                 SettingsScreen(
                     viewModel = viewModel,
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToAbout = { navController.navigate(Screen.About.route) }
+                )
+            }
+            composable(Screen.About.route) {
+                AboutScreen(
+                    viewModel = hiltViewModel(),
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
             composable(Screen.Favorites.route) {
                 val vm: com.arclune.ui.favorites.FavoritesViewModel = hiltViewModel()
-                FavoritesScreen(viewModel = vm, onNavigateBack = { navController.popBackStack() })
+                FavoritesScreen(
+                    viewModel = vm,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
+                    onNavigateBack = { navController.popBackStack() }
+                )
             }
             composable(Screen.Playlists.route) {
                 val vm: com.arclune.ui.playlists.PlaylistsViewModel = hiltViewModel()
@@ -228,7 +229,12 @@ fun ArcluneNavGraph(
                 arguments = listOf(androidx.navigation.navArgument("playlistId") { type = androidx.navigation.NavType.LongType })
             ) { backStackEntry ->
                 val vm: com.arclune.ui.playlists.PlaylistDetailViewModel = hiltViewModel()
-                PlaylistDetailScreen(viewModel = vm, onBack = { navController.popBackStack() })
+                PlaylistDetailScreen(
+                    viewModel = vm,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
+                    onBack = { navController.popBackStack() }
+                )
             }
         }
     }

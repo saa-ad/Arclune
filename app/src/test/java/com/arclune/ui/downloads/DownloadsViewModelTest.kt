@@ -6,6 +6,7 @@ import com.arclune.domain.model.DownloadStatus
 import com.arclune.domain.repository.DownloadRepository
 import com.arclune.domain.usecase.CancelDownloadUseCase
 import com.arclune.domain.usecase.ObserveDownloadsUseCase
+import com.arclune.domain.usecase.PauseDownloadUseCase
 import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.RetryDownloadUseCase
@@ -56,6 +57,7 @@ class DownloadsViewModelTest {
 
         viewModel = DownloadsViewModel(
             ObserveDownloadsUseCase(repository),
+            PauseDownloadUseCase(repository),
             CancelDownloadUseCase(repository),
             RetryDownloadUseCase(repository),
             RemoveDownloadUseCase(repository),

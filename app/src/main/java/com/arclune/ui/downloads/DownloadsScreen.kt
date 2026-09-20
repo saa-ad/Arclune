@@ -109,6 +109,7 @@ fun DownloadsScreen(
                         DownloadItemCard(
                             download = download,
                             onPlay = { viewModel.playDownload(download.id) },
+                            onPause = { viewModel.pause(download.id) },
                             onCancel = { viewModel.cancel(download.id) },
                             onRetry = { viewModel.retry(download.id) },
                             onRemove = { viewModel.remove(download.id) }
@@ -124,6 +125,7 @@ fun DownloadsScreen(
 private fun DownloadItemCard(
     download: Download,
     onPlay: () -> Unit,
+    onPause: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onRemove: () -> Unit,
@@ -210,11 +212,12 @@ private fun DownloadItemCard(
                         TextButton(onClick = onCancel) { Text("Cancel", color = ArcluneTheme.colors.textMuted) }
                     }
                     DownloadStatus.DOWNLOADING -> {
+                        TextButton(onClick = onPause) { Text("Pause", color = ArcluneTheme.colors.accent) }
                         TextButton(onClick = onCancel) { Text("Cancel", color = ArcluneTheme.colors.textMuted) }
                     }
                     DownloadStatus.FAILED -> {
                         TextButton(onClick = onRetry) { Text("Retry", color = ArcluneTheme.colors.accent) }
-                        TextButton(onClick = onRemove) { Text("Remove", color = ArcluneTheme.colors.textMuted) }
+                        TextButton(onClick = onRemove) { Text("Delete", color = ArcluneTheme.colors.textMuted) }
                     }
                     DownloadStatus.COMPLETED -> {
                         TextButton(onClick = onPlay) {
@@ -227,11 +230,11 @@ private fun DownloadItemCard(
                             Spacer(Modifier.width(4.dp))
                             Text("Play", color = ArcluneTheme.colors.accent)
                         }
-                        TextButton(onClick = onRemove) { Text("Remove", color = ArcluneTheme.colors.textMuted) }
+                        TextButton(onClick = onRemove) { Text("Delete", color = ArcluneTheme.colors.textMuted) }
                     }
                     DownloadStatus.CANCELLED -> {
                         TextButton(onClick = onRetry) { Text("Retry", color = ArcluneTheme.colors.accent) }
-                        TextButton(onClick = onRemove) { Text("Remove", color = ArcluneTheme.colors.textMuted) }
+                        TextButton(onClick = onRemove) { Text("Delete", color = ArcluneTheme.colors.textMuted) }
                     }
                     DownloadStatus.PAUSED -> {
                         TextButton(onClick = onRetry) { Text("Resume", color = ArcluneTheme.colors.accent) }

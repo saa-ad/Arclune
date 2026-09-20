@@ -7,6 +7,7 @@ import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.LyricsRepository
 import com.arclune.domain.repository.MusicRepository
+import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
 import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
@@ -95,6 +96,18 @@ class PlaybackHistoryViewModelTest {
         override fun release() {}
     }
 
+    private fun fakeSettingsRepository() = object : SettingsRepository {
+    private val _isDarkTheme = MutableStateFlow(true)
+    private val _visualizerModeIndex = MutableStateFlow(0)
+    private val _visualizerSensitivity = MutableStateFlow(1.0f)
+    override val isDarkTheme: kotlinx.coroutines.flow.Flow<Boolean> = _isDarkTheme
+    override val visualizerModeIndex: kotlinx.coroutines.flow.Flow<Int> = _visualizerModeIndex
+    override val visualizerSensitivity: kotlinx.coroutines.flow.Flow<Float> = _visualizerSensitivity
+    override suspend fun setDarkTheme(isDark: Boolean) { _isDarkTheme.value = isDark }
+    override suspend fun setVisualizerModeIndex(index: Int) { _visualizerModeIndex.value = index }
+    override suspend fun setVisualizerSensitivity(sensitivity: Float) { _visualizerSensitivity.value = sensitivity }
+}
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
@@ -107,7 +120,8 @@ class PlaybackHistoryViewModelTest {
             fakeVisualizer(),
             RecordPlaybackHistoryUseCase(historyRepo),
             ToggleFavoriteUseCase(historyRepo),
-            ObserveIsFavoriteUseCase(historyRepo)
+            ObserveIsFavoriteUseCase(historyRepo),
+            fakeSettingsRepository()
         )
     }
 

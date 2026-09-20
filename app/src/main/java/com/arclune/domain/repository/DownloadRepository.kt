@@ -10,6 +10,7 @@ interface DownloadRepository {
     fun observeDownload(id: Long): Flow<Download?>
     suspend fun getDownloadCapability(item: DiscoveryItem): DownloadCapability
     suspend fun enqueue(item: DiscoveryItem): Long
+    suspend fun pause(id: Long)
     suspend fun cancel(id: Long)
     suspend fun retry(id: Long)
     suspend fun remove(id: Long)

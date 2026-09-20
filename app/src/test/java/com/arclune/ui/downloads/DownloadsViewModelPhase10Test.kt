@@ -9,6 +9,7 @@ import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.usecase.CancelDownloadUseCase
 import com.arclune.domain.usecase.ObserveDownloadsUseCase
+import com.arclune.domain.usecase.PauseDownloadUseCase
 import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.RetryDownloadUseCase
@@ -90,6 +91,7 @@ class DownloadsViewModelPhase10Test {
 
         viewModel = DownloadsViewModel(
             observeDownloadsUseCase,
+            PauseDownloadUseCase(Mockito.mock(com.arclune.domain.repository.DownloadRepository::class.java)),
             cancelDownloadUseCase,
             retryDownloadUseCase,
             removeDownloadUseCase,

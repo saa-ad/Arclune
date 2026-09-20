@@ -14,6 +14,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     data object Downloads : Screen("downloads", "Downloads", Icons.Outlined.CloudDownload)
     data object Player : Screen("player", "Player")
     data object Settings : Screen("settings", "Settings")
+    data object About : Screen("about", "About")
     data object Search : Screen("search", "Search")
     data object Favorites : Screen("favorites", "Favorites")
     data object Playlists : Screen("playlists", "Playlists")

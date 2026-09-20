@@ -3,7 +3,9 @@ package com.arclune.ui.favorites
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -19,8 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arclune.core.model.MediaId
+import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
@@ -29,6 +35,8 @@ import com.arclune.ui.theme.ArcluneTheme
 @Composable
 fun FavoritesScreen(
     viewModel: FavoritesViewModel,
+    currentPlayingSongId: String?,
+    isPlaying: Boolean,
     onNavigateBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -44,6 +52,11 @@ fun FavoritesScreen(
             )
         }
     ) { innerPadding ->
+        val adaptiveLayout = ArcluneTheme.adaptiveLayout
+        val contentModifier = Modifier
+            .fillMaxWidth()
+            .let { if (adaptiveLayout.contentMaxWidth != Dp.Unspecified) it.widthIn(max = adaptiveLayout.contentMaxWidth) else it }
+
         when {
             uiState.isLoading -> {
                 Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
@@ -66,11 +79,20 @@ fun FavoritesScreen(
             }
             else -> {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
+                    modifier = contentModifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(horizontal = adaptiveLayout.horizontalPadding),
                     contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
                 ) {
                     items(items = uiState.songs, key = { it.id.value }) { song ->
-                        SongItemRow(song = song, onClick = { viewModel.playSong(song) }, showFavorite = true)
+                        SongItemRow(
+                            song = song,
+                            onClick = { viewModel.playSong(song) },
+                            showFavorite = true,
+                            isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                            isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
+                        )
                     }
                 }
             }

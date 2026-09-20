@@ -6,6 +6,7 @@ import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.domain.model.Download
 import com.arclune.domain.usecase.CancelDownloadUseCase
 import com.arclune.domain.usecase.ObserveDownloadsUseCase
+import com.arclune.domain.usecase.PauseDownloadUseCase
 import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.RetryDownloadUseCase
@@ -27,6 +28,7 @@ data class DownloadUiState(
 @HiltViewModel
 class DownloadsViewModel @Inject constructor(
     private val observeDownloadsUseCase: ObserveDownloadsUseCase,
+    private val pauseDownloadUseCase: PauseDownloadUseCase,
     private val cancelDownloadUseCase: CancelDownloadUseCase,
     private val retryDownloadUseCase: RetryDownloadUseCase,
     private val removeDownloadUseCase: RemoveDownloadUseCase,
@@ -54,6 +56,12 @@ class DownloadsViewModel @Inject constructor(
     fun cancel(id: Long) {
         viewModelScope.launch {
             try { cancelDownloadUseCase(id) } catch (_: Exception) {}
+        }
+    }
+
+    fun pause(id: Long) {
+        viewModelScope.launch {
+            try { pauseDownloadUseCase(id) } catch (_: Exception) {}
         }
     }
 

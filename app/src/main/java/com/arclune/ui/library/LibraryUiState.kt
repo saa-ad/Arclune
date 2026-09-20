@@ -2,12 +2,14 @@ package com.arclune.ui.library
 
 import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
+import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 
 enum class LibraryTab(val title: String) {
     SONGS("Songs"),
     ALBUMS("Albums"),
-    ARTISTS("Artists")
+    ARTISTS("Artists"),
+    PLAYLISTS("Playlists")
 }
 
 enum class SongSortOption(val displayName: String) {
@@ -26,7 +28,8 @@ sealed interface LibraryContentState {
     data class Loaded(
         val songs: List<Song>,
         val albums: List<Album>,
-        val artists: List<Artist>
+        val artists: List<Artist>,
+        val playlists: List<Playlist>
     ) : LibraryContentState
     data class Error(val message: String) : LibraryContentState
 }
@@ -45,4 +48,7 @@ data class LibraryUiState(
 
     val artists: List<Artist>
         get() = (contentState as? LibraryContentState.Loaded)?.artists.orEmpty()
+
+    val playlists: List<Playlist>
+        get() = (contentState as? LibraryContentState.Loaded)?.playlists.orEmpty()
 }
