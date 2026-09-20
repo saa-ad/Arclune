@@ -68,6 +68,13 @@ fun SearchScreen(
                                 color = ArcluneTheme.colors.textMuted
                             )
                         },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = ArcluneTheme.colors.textSecondary
+                            )
+                        },
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent,
@@ -87,6 +94,9 @@ fun SearchScreen(
                                 }
                             }
                         },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                            ArcluneTheme.cornerRadius.medium
+                        ),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

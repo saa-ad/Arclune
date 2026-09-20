@@ -46,7 +46,10 @@ fun MiniPlayer(
             .height(ArcluneTheme.dimensions.miniPlayerHeight)
             .clickable(onClick = onClick),
         color = ArcluneTheme.colors.elevatedSurface,
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+        shape = RoundedCornerShape(
+            topStart = ArcluneTheme.cornerRadius.large,
+            topEnd = ArcluneTheme.cornerRadius.large
+        )
     ) {
         Row(
             modifier = Modifier

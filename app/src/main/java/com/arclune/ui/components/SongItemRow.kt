@@ -1,6 +1,8 @@
 package com.arclune.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -19,9 +22,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.Song
 import com.arclune.ui.theme.ArcluneTheme
@@ -35,12 +42,42 @@ fun SongItemRow(
     isFavorite: Boolean = false,
     onFavoriteToggle: (() -> Unit)? = null,
     showRemove: Boolean = false,
-    onRemove: (() -> Unit)? = null
+    onRemove: (() -> Unit)? = null,
+    isPlaying: Boolean = false,
+    isSelected: Boolean = false,
+    isDownloaded: Boolean = false,
+    isMissing: Boolean = false
 ) {
+    val rowShape = RoundedCornerShape(ArcluneTheme.cornerRadius.small)
+    val stateText = when {
+        isMissing -> "Missing media"
+        isPlaying -> "Playing"
+        isSelected -> "Selected"
+        isDownloaded -> "Downloaded"
+        else -> null
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(
+                color = when {
+                    isPlaying -> ArcluneTheme.colors.accent.copy(alpha = 0.12f)
+                    isSelected -> ArcluneTheme.colors.elevatedSurface
+                    else -> androidx.compose.ui.graphics.Color.Transparent
+                },
+                shape = rowShape
+            )
+            .then(
+                if (isPlaying) {
+                    Modifier.border(1.dp, ArcluneTheme.colors.accent.copy(alpha = 0.45f), rowShape)
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
+            .semantics {
+                if (stateText != null) stateDescription = stateText
+            }
             .padding(
                 horizontal = ArcluneTheme.spacing.medium,
                 vertical = ArcluneTheme.spacing.small
@@ -62,6 +99,7 @@ fun SongItemRow(
                 text = song.title,
                 style = MaterialTheme.typography.titleMedium,
                 color = ArcluneTheme.colors.textPrimary,
+                fontWeight = if (isPlaying) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

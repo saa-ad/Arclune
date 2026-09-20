@@ -27,7 +27,7 @@ fun ArcluneArtwork(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(ArcluneTheme.cornerRadius.small),
-    iconSize: Dp = 24.dp,
+    iconSize: Dp = ArcluneTheme.dimensions.iconMedium,
     targetSize: Int? = 240
 ) {
     if (artworkUri != null) {

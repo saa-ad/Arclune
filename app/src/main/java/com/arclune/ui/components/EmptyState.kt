@@ -9,13 +9,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.dp
 import com.arclune.ui.theme.ArcluneTheme
 
@@ -64,11 +68,15 @@ fun EmptyState(
         if (actionLabel != null && onAction != null) {
             Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
             OutlinedButton(
-                onClick = onAction
+                onClick = onAction,
+                shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = ArcluneTheme.colors.accent
+                ),
+                border = BorderStroke(1.dp, ArcluneTheme.colors.accent)
             ) {
                 Text(
-                    text = actionLabel,
-                    color = ArcluneTheme.colors.accent
+                    text = actionLabel
                 )
             }
         }

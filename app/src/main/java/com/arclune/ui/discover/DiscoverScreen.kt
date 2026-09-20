@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
@@ -113,7 +114,11 @@ fun DiscoverScreen(
                 trailingIcon = {
                     if (uiState.query.isNotBlank()) {
                         IconButton(onClick = { viewModel.clearSearch() }) {
-                            Text("✕", color = ArcluneTheme.colors.textMuted)
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear search",
+                                tint = ArcluneTheme.colors.textMuted
+                            )
                         }
                     }
                 },
@@ -240,7 +245,7 @@ private fun DiscoveryItemRow(
         Box(
             modifier = Modifier
                 .size(56.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(ArcluneTheme.cornerRadius.medium))
                 .background(ArcluneTheme.colors.secondaryBg),
             contentAlignment = Alignment.Center
         ) {

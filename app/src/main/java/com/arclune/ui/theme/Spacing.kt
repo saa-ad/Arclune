@@ -17,10 +17,11 @@ data class ArcluneSpacing(
 
 @Immutable
 data class ArcluneCornerRadius(
-    val small: Dp = 6.dp,
-    val medium: Dp = 12.dp,
-    val large: Dp = 20.dp,
-    val pill: Dp = 100.dp
+    val small: Dp = 4.dp,
+    val medium: Dp = 8.dp,
+    val large: Dp = 12.dp,
+    val extraLarge: Dp = 16.dp,
+    val pill: Dp = 24.dp
 )
 
 @Immutable
