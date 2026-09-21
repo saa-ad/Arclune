@@ -104,6 +104,12 @@ class MainPlayerViewModel @Inject constructor(
         }
     }
 
+    fun setVisualizerMode(mode: VisualizerMode) {
+        viewModelScope.launch {
+            settingsRepository.setVisualizerModeIndex(mode.index)
+        }
+    }
+
     private fun observeVisualizerSession() {
         viewModelScope.launch {
             playbackController.playbackState.collect { state ->

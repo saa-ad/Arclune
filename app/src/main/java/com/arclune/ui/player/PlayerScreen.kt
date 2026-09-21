@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.MoreVert
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +51,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +111,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 fun PlayerScreen(
     viewModel: MainPlayerViewModel,
     onNavigateBack: () -> Unit = {},
+    onVisualizerModeChange: (VisualizerMode) -> Unit = { mode -> viewModel.setVisualizerMode(mode) },
     modifier: Modifier = Modifier
 ) {
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
@@ -137,6 +142,7 @@ fun PlayerScreen(
         onToggleShuffle = viewModel.playbackController::toggleShuffle,
         onCycleRepeat = viewModel.playbackController::cycleRepeatMode,
         onNavigateBack = onNavigateBack,
+        onVisualizerModeChange = onVisualizerModeChange,
         modifier = modifier
     )
 }
@@ -158,6 +164,7 @@ fun PlayerContent(
     onToggleShuffle: () -> Unit = {},
     onCycleRepeat: () -> Unit = {},
     onNavigateBack: () -> Unit = {},
+    onVisualizerModeChange: (VisualizerMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val song = playbackState.currentSong
@@ -213,6 +220,10 @@ fun PlayerContent(
                     isFavorite = isFavorite,
                     onToggleFavorite = onToggleFavorite,
                     onNavigateBack = onNavigateBack,
+                    visualizerMode = visualizerMode,
+                    onVisualizerModeChange = onVisualizerModeChange,
+                    lyricsUiState = lyricsUiState,
+                    onShowLyrics = { /* Lyrics panel is already visible inline */ },
                     horizontalPadding = adaptiveLayout.horizontalPadding
                 )
 
@@ -297,9 +308,14 @@ private fun PlayerTopBar(
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
     onNavigateBack: () -> Unit,
+    visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
+    onVisualizerModeChange: (VisualizerMode) -> Unit = {},
+    lyricsUiState: LyricsUiState = LyricsUiState.Empty,
+    onShowLyrics: () -> Unit = {},
     horizontalPadding: Dp = ArcluneTheme.spacing.medium,
     modifier: Modifier = Modifier
 ) {
+    var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -353,7 +369,7 @@ private fun PlayerTopBar(
                 )
             }
             IconButton(
-                onClick = { /* Reserved for future actions */ },
+                onClick = { expanded = !expanded },
                 modifier = Modifier.semantics { contentDescription = "More options" }
             ) {
                 Icon(
@@ -362,6 +378,66 @@ private fun PlayerTopBar(
                     tint = ArcluneTheme.colors.textSecondary,
                     modifier = Modifier.size(24.dp)
                 )
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.widthIn(200.dp)
+            ) {
+                // Visualizer Mode submenu
+                DropdownMenuItem(
+                    text = { Text("Visualizer Mode", style = MaterialTheme.typography.labelMedium, color = ArcluneTheme.colors.textMuted) },
+                    onClick = { /* no-op, header */ },
+                    enabled = false
+                )
+                VisualizerMode.values().forEach { mode ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                mode.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (mode == visualizerMode) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
+                                fontWeight = if (mode == visualizerMode) FontWeight.Medium else FontWeight.Normal
+                            )
+                        },
+                        onClick = {
+                            onVisualizerModeChange(mode)
+                            expanded = false
+                        },
+                        leadingIcon = {
+                            if (mode == visualizerMode) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = "Selected",
+                                    tint = ArcluneTheme.colors.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    )
+                }
+
+                // Divider
+                androidx.compose.foundation.layout.Spacer(modifier = Modifier.fillMaxWidth().height(8.dp))
+
+                // Lyrics option (only when lyrics are available)
+                if (lyricsUiState !is LyricsUiState.Empty) {
+                    DropdownMenuItem(
+                        text = { Text("View Lyrics", style = MaterialTheme.typography.bodyMedium, color = ArcluneTheme.colors.textPrimary) },
+                        onClick = {
+                            onShowLyrics()
+                            expanded = false
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    )
+                }
             }
         }
     }
