@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,7 +50,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -222,8 +220,6 @@ fun PlayerContent(
                     onNavigateBack = onNavigateBack,
                     visualizerMode = visualizerMode,
                     onVisualizerModeChange = onVisualizerModeChange,
-                    lyricsUiState = lyricsUiState,
-                    onShowLyrics = { /* Lyrics panel is already visible inline */ },
                     horizontalPadding = adaptiveLayout.horizontalPadding
                 )
 
@@ -310,8 +306,6 @@ private fun PlayerTopBar(
     onNavigateBack: () -> Unit,
     visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
     onVisualizerModeChange: (VisualizerMode) -> Unit = {},
-    lyricsUiState: LyricsUiState = LyricsUiState.Empty,
-    onShowLyrics: () -> Unit = {},
     horizontalPadding: Dp = ArcluneTheme.spacing.medium,
     modifier: Modifier = Modifier
 ) {
@@ -368,75 +362,56 @@ private fun PlayerTopBar(
                     modifier = Modifier.size(24.dp)
                 )
             }
-            IconButton(
-                onClick = { expanded = !expanded },
-                modifier = Modifier.semantics { contentDescription = "More options" }
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreVert,
-                    contentDescription = null,
-                    tint = ArcluneTheme.colors.textSecondary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier.widthIn(200.dp)
-            ) {
-                // Visualizer Mode submenu
-                DropdownMenuItem(
-                    text = { Text("Visualizer Mode", style = MaterialTheme.typography.labelMedium, color = ArcluneTheme.colors.textMuted) },
-                    onClick = { /* no-op, header */ },
-                    enabled = false
-                )
-                VisualizerMode.values().forEach { mode ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                mode.displayName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (mode == visualizerMode) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
-                                fontWeight = if (mode == visualizerMode) FontWeight.Medium else FontWeight.Normal
-                            )
-                        },
-                        onClick = {
-                            onVisualizerModeChange(mode)
-                            expanded = false
-                        },
-                        leadingIcon = {
-                            if (mode == visualizerMode) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = "Selected",
-                                    tint = ArcluneTheme.colors.accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+            // More options button anchored in a Box so DropdownMenu has a valid popup anchor.
+            Box {
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.semantics { contentDescription = "More options" }
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = null,
+                        tint = ArcluneTheme.colors.textSecondary,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
-
-                // Divider
-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.fillMaxWidth().height(8.dp))
-
-                // Lyrics option (only when lyrics are available)
-                if (lyricsUiState !is LyricsUiState.Empty) {
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    modifier = Modifier.widthIn(min = 200.dp)
+                ) {
+                    // Visualizer Mode header (non-interactive label)
                     DropdownMenuItem(
-                        text = { Text("View Lyrics", style = MaterialTheme.typography.bodyMedium, color = ArcluneTheme.colors.textPrimary) },
-                        onClick = {
-                            onShowLyrics()
-                            expanded = false
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.GraphicEq,
-                                contentDescription = null,
-                                tint = ArcluneTheme.colors.accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        text = { Text("Visualizer Mode", style = MaterialTheme.typography.labelMedium, color = ArcluneTheme.colors.textMuted) },
+                        onClick = { /* no-op, header */ },
+                        enabled = false
                     )
+                    VisualizerMode.values().forEach { mode ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    mode.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (mode == visualizerMode) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
+                                    fontWeight = if (mode == visualizerMode) FontWeight.Medium else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                onVisualizerModeChange(mode)
+                                expanded = false
+                            },
+                            leadingIcon = {
+                                if (mode == visualizerMode) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = "Selected",
+                                        tint = ArcluneTheme.colors.accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
