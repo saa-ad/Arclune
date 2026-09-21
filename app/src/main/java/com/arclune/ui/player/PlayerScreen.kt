@@ -1,12 +1,15 @@
 package com.arclune.ui.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,12 +30,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -57,9 +67,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -169,6 +176,9 @@ fun PlayerContent(
     val adaptiveLayout = ArcluneTheme.adaptiveLayout
     val artworkWidthFraction = adaptiveLayout.artworkWidthFraction
 
+    // Maximized lyrics state — overlay over entire player
+    var lyricsMaximized by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -203,16 +213,15 @@ fun PlayerContent(
             // 1. Atmospheric Ambient Background Treatment
             AtmosphericBackground(artworkUri = song.artworkUri)
 
-            // 2. Main Player Foreground Content
+            // 2. Main Player — fixed top bar + scrollable content + fixed controls
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Top Bar
+                // Top Bar — always fixed at top, never scrolls
                 PlayerTopBar(
                     queueInfo = queueInfo,
                     isFavorite = isFavorite,
@@ -223,60 +232,77 @@ fun PlayerContent(
                     horizontalPadding = adaptiveLayout.horizontalPadding
                 )
 
-                val artworkWidthFraction = adaptiveLayout.artworkWidthFraction
-
-                // Large Artwork with dynamic scale and swipe gesture
-                ArtworkPresentation(
-                    song = song,
-                    isPlaying = playbackState.isPlaying,
-                    onSwipeNext = onSkipNext,
-                    onSwipePrevious = onSkipPrevious,
+                // Scrollable player content area:
+                // artwork → metadata → seek → visualizer → lyrics
+                val scrollState = rememberScrollState()
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(artworkWidthFraction)
-                )
-
-                // Track Title, Artist, Album & Format Pill
-                TrackMetadataSection(
-                    title = song.title,
-                    artist = song.artist,
-                    album = song.album
-                )
-
-                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
-
-                // Progress Slider & Timestamps
-                SeekScrubber(
-                    currentPositionMs = playbackState.currentPositionMs,
-                    durationMs = playbackState.durationMs,
-                    onSeekTo = onSeekTo
-                )
-
-                // Real-time FFT visualizer — additive Phase 6, 38dp, atmospheric
-                VisualizerCanvas(
-                    bands = visualizerState.bands,
-                    isActive = visualizerState.isActive && playbackState.isPlaying,
-                    mode = visualizerMode,
-                    modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = adaptiveLayout.horizontalPadding)
-                )
+                        .verticalScroll(scrollState),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Large Artwork with dynamic scale and swipe gesture
+                    ArtworkPresentation(
+                        song = song,
+                        isPlaying = playbackState.isPlaying,
+                        onSwipeNext = onSkipNext,
+                        onSwipePrevious = onSkipPrevious,
+                        modifier = Modifier
+                            .fillMaxWidth(artworkWidthFraction)
+                    )
 
-                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
 
-                // Synchronized lyrics panel — hidden when no lyrics are available
-                if (lyricsUiState !is LyricsUiState.Empty) {
-                    LyricsPanel(
-                        lyricsUiState = lyricsUiState,
-                        songId = song.id.value,
+                    // Track Title, Artist, Album & Format Pill
+                    TrackMetadataSection(
+                        title = song.title,
+                        artist = song.artist,
+                        album = song.album,
+                        isPreview = song.source == com.arclune.domain.model.SongSource.PREVIEW
+                    )
+
+                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+
+                    // Progress Slider & Timestamps
+                    SeekScrubber(
+                        currentPositionMs = playbackState.currentPositionMs,
+                        durationMs = playbackState.durationMs,
+                        onSeekTo = onSeekTo
+                    )
+
+                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
+
+                    // Real-time FFT visualizer — 64dp for useful visual space
+                    VisualizerCanvas(
+                        bands = visualizerState.bands,
+                        isActive = visualizerState.isActive && playbackState.isPlaying,
+                        mode = visualizerMode,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(64.dp)
                             .padding(horizontal = adaptiveLayout.horizontalPadding)
-                            .height(104.dp)
                     )
+
+                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+
+                    // Synchronized lyrics panel — hidden when no lyrics are available
+                    if (lyricsUiState !is LyricsUiState.Empty) {
+                        LyricsPanel(
+                            lyricsUiState = lyricsUiState,
+                            songId = song.id.value,
+                            onMaximize = { lyricsMaximized = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = adaptiveLayout.horizontalPadding)
+                                .height(120.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                 }
 
-                // Playback Control Buttons Row
+                // Playback Control Buttons Row — always at the bottom, never scrolls
                 PlaybackControlsRow(
                     isPlaying = playbackState.isPlaying,
                     shuffleState = playbackState.shuffleState,
@@ -288,7 +314,21 @@ fun PlayerContent(
                     onCycleRepeat = onCycleRepeat,
                     horizontalPadding = adaptiveLayout.horizontalPadding
                 )
+            }
 
+            // 3. Maximized lyrics overlay — slides in over the player
+            AnimatedVisibility(
+                visible = lyricsMaximized,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            ) {
+                MaximizedLyricsView(
+                    lyricsUiState = lyricsUiState,
+                    songTitle = song.title,
+                    artist = song.artist,
+                    album = song.album,
+                    onDismiss = { lyricsMaximized = false }
+                )
             }
         }
     }
@@ -586,6 +626,7 @@ private fun TrackMetadataSection(
     title: String,
     artist: String,
     album: String,
+    isPreview: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -641,19 +682,21 @@ private fun TrackMetadataSection(
         // Subtle format tag
         Surface(
             shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
-            color = ArcluneTheme.colors.secondaryBg.copy(alpha = 0.7f),
-            border = BorderStroke(0.5.dp, ArcluneTheme.colors.border)
+            color = if (isPreview) ArcluneTheme.colors.accent.copy(alpha = 0.15f) else ArcluneTheme.colors.secondaryBg.copy(alpha = 0.7f),
+            border = BorderStroke(0.5.dp, if (isPreview) ArcluneTheme.colors.accent.copy(alpha = 0.4f) else ArcluneTheme.colors.border)
         ) {
             Text(
-                text = "LOCAL AUDIO • LOSSLESS",
+                text = if (isPreview) "CATALOG PREVIEW • 30S" else "LOCAL AUDIO • LOSSLESS",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = ArcluneTheme.colors.textMuted,
+                color = if (isPreview) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
                 letterSpacing = 1.0.sp,
+                fontWeight = if (isPreview) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }
     }
 }
+
 
 /**
  * Interactive Seek Scrubber with non-jumping drag tracking and duration formatting.
@@ -866,11 +909,15 @@ private fun PlaybackControlsRow(
  *
  * Called only when [lyricsUiState] is NOT [LyricsUiState.Empty], so the
  * panel never occupies vertical space when no lyrics are available.
+ *
+ * Includes a maximize chevron button that the caller can use to expand lyrics
+ * into the full-screen [MaximizedLyricsView].
  */
 @Composable
 private fun LyricsPanel(
     lyricsUiState: LyricsUiState,
     songId: String,
+    onMaximize: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -897,16 +944,164 @@ private fun LyricsPanel(
             }
 
             is LyricsUiState.Loaded -> {
-                LyricsScrollView(
-                    songId = songId,
-                    lines = lyricsUiState.lines,
-                    activeIndex = lyricsUiState.activeIndex,
-                    modifier = Modifier.fillMaxSize()
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LyricsScrollView(
+                        songId = songId,
+                        lines = lyricsUiState.lines,
+                        activeIndex = lyricsUiState.activeIndex,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Maximize chevron — top-right corner
+                    IconButton(
+                        onClick = onMaximize,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(32.dp)
+                            .semantics { contentDescription = "Maximize lyrics" }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
 
             // Empty is guarded by the caller; handled defensively here
             LyricsUiState.Empty -> Unit
+        }
+    }
+}
+
+/**
+ * Full-screen maximized lyrics overlay.
+ *
+ * Shows only: lyrics (scrollable, synchronized) + artist name + album name.
+ * Uses the existing LyricsScrollView — same sync logic, same activeIndex.
+ * No new playback timer or lyrics engine.
+ *
+ * Follows ARCLUNE typography, spacing, and motion language.
+ */
+@Composable
+private fun MaximizedLyricsView(
+    lyricsUiState: LyricsUiState,
+    songTitle: String,
+    artist: String,
+    album: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ArcluneTheme.colors.primaryBg.copy(alpha = 0.97f))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Header bar: close button + song context
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.semantics { contentDescription = "Close lyrics" }
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = null,
+                        tint = ArcluneTheme.colors.textPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = artist,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = ArcluneTheme.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    if (album.isNotBlank() && album != "Unknown Album") {
+                        Text(
+                            text = album,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                            color = ArcluneTheme.colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                // Spacer to balance the close button width
+                Spacer(modifier = Modifier.size(48.dp))
+            }
+
+            // Divider
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(ArcluneTheme.colors.border.copy(alpha = 0.4f))
+            )
+
+            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+
+            // The lyrics — full height scrollable
+            when (lyricsUiState) {
+                is LyricsUiState.Loaded -> {
+                    LyricsScrollView(
+                        songId = songTitle, // use title as key since we're in maximized mode for same song
+                        lines = lyricsUiState.lines,
+                        activeIndex = lyricsUiState.activeIndex,
+                        isMaximized = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+                is LyricsUiState.Loading -> {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Loading lyrics…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ArcluneTheme.colors.textMuted,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No lyrics available",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ArcluneTheme.colors.textMuted,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -931,6 +1126,7 @@ private fun LyricsScrollView(
     songId: String,
     lines: List<LyricsLine>,
     activeIndex: Int,
+    isMaximized: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -960,7 +1156,8 @@ private fun LyricsScrollView(
         itemsIndexed(lines) { index, line ->
             LyricLineItem(
                 text = line.text,
-                isActive = index == activeIndex
+                isActive = index == activeIndex,
+                isMaximized = isMaximized
             )
         }
     }
@@ -969,11 +1166,14 @@ private fun LyricsScrollView(
 /**
  * A single lyric line rendered with full emphasis when [isActive] and muted
  * when inactive. Uses existing ARCLUNE typography and color tokens throughout.
+ *
+ * In maximized mode, uses larger typography for better legibility.
  */
 @Composable
 private fun LyricLineItem(
     text: String,
     isActive: Boolean,
+    isMaximized: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Text(
@@ -981,12 +1181,12 @@ private fun LyricLineItem(
         style = if (isActive) {
             MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
+                fontSize = if (isMaximized) 18.sp else 14.sp
             )
         } else {
             MaterialTheme.typography.bodySmall.copy(
                 fontWeight = FontWeight.Normal,
-                fontSize = 12.sp
+                fontSize = if (isMaximized) 14.sp else 12.sp
             )
         },
         color = if (isActive) ArcluneTheme.colors.textPrimary else ArcluneTheme.colors.textMuted,
@@ -995,7 +1195,7 @@ private fun LyricLineItem(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
+            .padding(vertical = if (isMaximized) 5.dp else 3.dp)
             .semantics {
                 if (isActive) {
                     contentDescription = "Current lyric: $text"

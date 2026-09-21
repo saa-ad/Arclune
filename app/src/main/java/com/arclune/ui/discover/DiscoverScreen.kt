@@ -24,7 +24,9 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -204,15 +206,19 @@ fun DiscoverScreen(
                         items(items = uiState.items, key = { "${it.provider}:${it.providerItemId}" }) { item ->
                             val isDownloadable = uiState.downloadableIds.contains(item.providerItemId)
                             val isEnqueued = uiState.enqueuedIds.contains(item.providerItemId)
+                            val isPreviewing = uiState.previewingId == item.providerItemId
                             DiscoveryItemRow(
                                 item = item,
                                 isDownloadable = isDownloadable,
                                 isEnqueued = isEnqueued,
-                                onDownloadClick = { viewModel.enqueue(item) }
+                                isPreviewing = isPreviewing,
+                                onDownloadClick = { viewModel.enqueue(item) },
+                                onPreviewClick = { viewModel.togglePreview(item) }
                             )
                         }
                     }
                 }
+
 
                 uiState.isInitial -> {
                     EmptyState(
@@ -232,7 +238,9 @@ private fun DiscoveryItemRow(
     item: DiscoveryItem,
     isDownloadable: Boolean = false,
     isEnqueued: Boolean = false,
+    isPreviewing: Boolean = false,
     onDownloadClick: () -> Unit = {},
+    onPreviewClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -291,7 +299,7 @@ private fun DiscoveryItemRow(
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = ArcluneTheme.colors.textPrimary,
+                color = if (isPreviewing) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -309,14 +317,15 @@ private fun DiscoveryItemRow(
                 // Online badge
                 Surface(
                     shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
-                    color = ArcluneTheme.colors.secondaryBg,
-                    border = BorderStroke(0.5.dp, ArcluneTheme.colors.border)
+                    color = if (isPreviewing) ArcluneTheme.colors.accent.copy(alpha = 0.12f) else ArcluneTheme.colors.secondaryBg,
+                    border = BorderStroke(0.5.dp, if (isPreviewing) ArcluneTheme.colors.accent.copy(alpha = 0.4f) else ArcluneTheme.colors.border)
                 ) {
                     Text(
-                        text = "ONLINE • ${item.provider.uppercase()}",
+                        text = if (isPreviewing) "▶ PREVIEW" else "ONLINE • ${item.provider.uppercase()}",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp),
-                        color = ArcluneTheme.colors.textMuted,
+                        color = if (isPreviewing) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
                         letterSpacing = 0.8.sp,
+                        fontWeight = if (isPreviewing) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -330,26 +339,47 @@ private fun DiscoveryItemRow(
             }
         }
 
-        // Download affordance — only if authorized
-        if (isDownloadable) {
-            if (isEnqueued) {
-                Text(
-                    text = "Queued",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ArcluneTheme.colors.accent,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            } else {
+        // Action buttons — preview (if previewUrl available) and download (if authorized)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            // Preview play/stop button — iTunes 30s authorized preview
+            if (item.previewUrl != null) {
                 IconButton(
-                    onClick = onDownloadClick,
+                    onClick = onPreviewClick,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CloudDownload,
-                        contentDescription = "Download ${item.title}",
-                        tint = ArcluneTheme.colors.accent,
+                        imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                        contentDescription = if (isPreviewing) "Stop preview of ${item.title}" else "Preview ${item.title}",
+                        tint = if (isPreviewing) ArcluneTheme.colors.accent else ArcluneTheme.colors.textSecondary,
                         modifier = Modifier.size(20.dp)
                     )
+                }
+            }
+
+            // Download affordance — only if authorized
+            if (isDownloadable) {
+                if (isEnqueued) {
+                    Text(
+                        text = "Queued",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ArcluneTheme.colors.accent,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                } else {
+                    IconButton(
+                        onClick = onDownloadClick,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudDownload,
+                            contentDescription = "Download ${item.title}",
+                            tint = ArcluneTheme.colors.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

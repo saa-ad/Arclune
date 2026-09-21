@@ -1,13 +1,18 @@
 package com.arclune.ui.discover
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.common.Result
+import com.arclune.core.model.MediaId
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.DownloadCapability
+import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 import com.arclune.domain.usecase.EnqueueDownloadUseCase
 import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
+import com.arclune.playback.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +31,9 @@ data class DiscoverUiState(
     val isOffline: Boolean = false,
     val hasSearched: Boolean = false,
     val downloadableIds: Set<String> = emptySet(),
-    val enqueuedIds: Set<String> = emptySet()
+    val enqueuedIds: Set<String> = emptySet(),
+    /** ID of the item currently being previewed, or null if none. */
+    val previewingId: String? = null
 ) {
     val isInitial: Boolean get() = !hasSearched && !isLoading && errorMessage == null
     val isEmpty: Boolean get() = hasSearched && !isLoading && items.isEmpty() && errorMessage == null
@@ -37,8 +44,12 @@ data class DiscoverUiState(
 class DiscoverViewModel @Inject constructor(
     private val searchDiscoveryUseCase: SearchDiscoveryUseCase,
     private val getDownloadCapabilityUseCase: GetDownloadCapabilityUseCase,
-    private val enqueueDownloadUseCase: EnqueueDownloadUseCase
+    private val enqueueDownloadUseCase: EnqueueDownloadUseCase,
+    private val playbackController: PlaybackController
 ) : ViewModel() {
+
+    // Test hook for URI parsing in JVM unit tests where android.net.Uri is mocked
+    internal var uriParser: (String) -> Uri = { Uri.parse(it) }
 
     private val _uiState = MutableStateFlow(DiscoverUiState())
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
@@ -143,6 +154,7 @@ class DiscoverViewModel @Inject constructor(
     fun clearSearch() {
         searchJob?.cancel()
         currentQuery = ""
+        stopPreview()
         _uiState.update { DiscoverUiState(query = "") }
     }
 
@@ -165,5 +177,64 @@ class DiscoverViewModel @Inject constructor(
                 _uiState.update { it.copy(enqueuedIds = it.enqueuedIds + item.providerItemId) }
             } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * Toggles preview playback for [item].
+     *
+     * - If [item] is already previewing → stops playback and clears preview state.
+     * - Otherwise → creates a transient [Song] from the 30-second iTunes preview URL
+     *   and plays it through the existing [PlaybackController].
+     *
+     * The preview Song uses [SongSource.PREVIEW] and is NEVER inserted into MediaStore,
+     * Room, or the user's personal library. It plays transiently as a catalog preview.
+     */
+    fun togglePreview(item: DiscoveryItem) {
+        val previewUrl = item.previewUrl ?: return
+        val currentlyPreviewing = _uiState.value.previewingId
+
+        if (currentlyPreviewing == item.providerItemId) {
+            stopPreview()
+            return
+        }
+
+        // Build a transient preview Song using the iTunes 30s preview URL
+        val previewSong = Song(
+            id = MediaId("preview:${item.providerItemId}"),
+            title = item.title,
+            artist = item.artist,
+            album = item.album ?: "",
+            durationMs = item.durationMs.takeIf { it > 0 } ?: 30_000L,
+            source = SongSource.PREVIEW,
+            uri = uriParser(previewUrl),
+            artworkUri = item.artworkUrl?.let { uriParser(it) }
+        )
+
+        _uiState.update { it.copy(previewingId = item.providerItemId) }
+
+        viewModelScope.launch {
+            try {
+                playbackController.play(previewSong)
+            } catch (_: Exception) {
+                _uiState.update { it.copy(previewingId = null) }
+            }
+        }
+    }
+
+    /**
+     * Stops any active preview. Safe to call even when no preview is active.
+     * Should be called when leaving the Discover screen to avoid leaving a
+     * stale preview in the playback queue.
+     */
+    fun stopPreview() {
+        if (_uiState.value.previewingId != null) {
+            playbackController.pause()
+            _uiState.update { it.copy(previewingId = null) }
+        }
+    }
+
+    override fun onCleared() {
+        stopPreview()
+        super.onCleared()
     }
 }

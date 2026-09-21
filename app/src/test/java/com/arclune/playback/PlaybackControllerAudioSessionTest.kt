@@ -27,6 +27,7 @@ class PlaybackControllerAudioSessionTest {
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var controller: PlaybackControllerImpl
     private lateinit var queueManager: QueueManager
+    private lateinit var audioSessionBroadcaster: AudioSessionBroadcaster
     private lateinit var mockContext: Context
 
     @Before
@@ -34,7 +35,8 @@ class PlaybackControllerAudioSessionTest {
         Dispatchers.setMain(testDispatcher)
         mockContext = Mockito.mock(Context::class.java)
         queueManager = QueueManager()
-        controller = PlaybackControllerImpl(mockContext, queueManager, testDispatcher)
+        audioSessionBroadcaster = AudioSessionBroadcaster()
+        controller = PlaybackControllerImpl(mockContext, queueManager, audioSessionBroadcaster, testDispatcher)
     }
 
     @After
@@ -146,5 +148,17 @@ class PlaybackControllerAudioSessionTest {
         testDispatcher.scheduler.advanceUntilIdle()
         // Session must still be 555, not reset to 0 by mapper
         assertThat(controller.playbackState.value.audioSessionId).isEqualTo(555)
+    }
+
+    @Test
+    fun audioSessionBroadcaster_propagatesToPlaybackState() {
+        audioSessionBroadcaster.onSessionId(4242)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(controller.playbackState.value.audioSessionId).isEqualTo(4242)
+        assertThat(getCurrentSession()).isEqualTo(4242)
+
+        audioSessionBroadcaster.onSessionId(0)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(controller.playbackState.value.audioSessionId).isEqualTo(0)
     }
 }

@@ -25,12 +25,16 @@ import org.mockito.Mockito
 import org.mockito.kotlin.whenever
 import java.io.IOException
 
+import com.arclune.playback.PlaybackController
+import org.mockito.Mockito.verify
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class DiscoverViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var repository: DiscoveryRepository
     private lateinit var downloadRepository: DownloadRepository
+    private lateinit var playbackController: PlaybackController
     private lateinit var viewModel: DiscoverViewModel
 
     private val sampleItem = DiscoveryItem("iTunes", "1", "Title", "Artist", "Album", "https://art.jpg", 200000)
@@ -41,10 +45,13 @@ class DiscoverViewModelTest {
         Dispatchers.setMain(testDispatcher)
         repository = Mockito.mock(DiscoveryRepository::class.java)
         downloadRepository = Mockito.mock(DownloadRepository::class.java)
+        playbackController = Mockito.mock(PlaybackController::class.java)
         val useCase = SearchDiscoveryUseCase(repository)
         val capUseCase = GetDownloadCapabilityUseCase(downloadRepository)
         val enqueueUseCase = EnqueueDownloadUseCase(downloadRepository)
-        viewModel = DiscoverViewModel(useCase, capUseCase, enqueueUseCase)
+        viewModel = DiscoverViewModel(useCase, capUseCase, enqueueUseCase, playbackController)
+        val mockUri = Mockito.mock(android.net.Uri::class.java)
+        viewModel.uriParser = { mockUri }
     }
 
     @After
@@ -207,5 +214,41 @@ class DiscoverViewModelTest {
         viewModel.retry()
         advanceUntilIdle()
         assertThat(viewModel.uiState.value.isSuccess).isTrue()
+    }
+
+    @Test
+    fun togglePreview_startsPlaybackAndUpdatesPreviewingId() = runTest(testDispatcher) {
+        val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
+        viewModel.togglePreview(previewItem)
+        advanceUntilIdle()
+
+        assertThat(viewModel.uiState.value.previewingId).isEqualTo("123")
+        verify(playbackController).play(org.mockito.kotlin.argThat {
+            title == "Preview Song" && source == com.arclune.domain.model.SongSource.PREVIEW
+        })
+    }
+
+    @Test
+    fun togglePreview_onSameItem_stopsPreview() = runTest(testDispatcher) {
+        val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
+        viewModel.togglePreview(previewItem)
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.previewingId).isEqualTo("123")
+
+        viewModel.togglePreview(previewItem)
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.previewingId).isNull()
+        verify(playbackController).pause()
+    }
+
+    @Test
+    fun stopPreview_whenActive_pausesAndClearsState() = runTest(testDispatcher) {
+        val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
+        viewModel.togglePreview(previewItem)
+        advanceUntilIdle()
+
+        viewModel.stopPreview()
+        assertThat(viewModel.uiState.value.previewingId).isNull()
+        verify(playbackController).pause()
     }
 }

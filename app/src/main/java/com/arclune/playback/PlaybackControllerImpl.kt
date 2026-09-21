@@ -42,6 +42,7 @@ import kotlin.coroutines.resumeWithException
 class PlaybackControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val queueManager: QueueManager,
+    private val audioSessionBroadcaster: AudioSessionBroadcaster,
     @Dispatcher(ArcluneDispatchers.Main) private val mainDispatcher: CoroutineDispatcher
 ) : PlaybackController {
 
@@ -53,6 +54,31 @@ class PlaybackControllerImpl @Inject constructor(
     private val controllerMutex = Mutex()
     private var progressTickerJob: Job? = null
     private var currentAudioSessionId: Int = 0
+
+    init {
+        // Subscribe to the in-process AudioSessionBroadcaster which receives the
+        // real ExoPlayer audio session ID from the service. This is necessary
+        // because MediaController does NOT forward onAudioSessionIdChanged across
+        // the IPC boundary (known Media3 limitation).
+        // Track whether we've seen a valid session from the broadcaster to avoid
+        // treating the initial 0 emission as a session end.
+        var hasSeenValidSession = false
+        scope.launch {
+            audioSessionBroadcaster.audioSessionId.collect { sessionId ->
+                if (sessionId != 0) {
+                    hasSeenValidSession = true
+                    if (sessionId != currentAudioSessionId) {
+                        currentAudioSessionId = sessionId
+                        _playbackState.update { it.copy(audioSessionId = sessionId) }
+                    }
+                } else if (hasSeenValidSession && currentAudioSessionId != 0) {
+                    // Only reset if we've previously seen a valid session and now get 0
+                    currentAudioSessionId = 0
+                    _playbackState.update { it.copy(audioSessionId = 0) }
+                }
+            }
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -85,6 +111,8 @@ class PlaybackControllerImpl @Inject constructor(
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            // Keep this as a secondary fallback; the primary path is AudioSessionBroadcaster.
+            // This fires only if MediaController ever propagates it (not guaranteed via IPC).
             val sanitized = if (audioSessionId != android.media.AudioManager.ERROR) audioSessionId else 0
             if (sanitized == currentAudioSessionId) return
             currentAudioSessionId = sanitized

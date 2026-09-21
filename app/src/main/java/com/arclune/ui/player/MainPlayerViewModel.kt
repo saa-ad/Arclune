@@ -78,14 +78,14 @@ class MainPlayerViewModel @Inject constructor(
     private fun observeCurrentFavorite() {
         viewModelScope.launch {
             playbackController.playbackState.collect { state ->
-                val id = state.currentSong?.id
+                val song = state.currentSong
                 favoriteObserveJob?.cancel()
-                if (id == null) {
+                if (song == null || song.source == com.arclune.domain.model.SongSource.PREVIEW) {
                     _isCurrentFavorite.value = false
                 } else {
                     favoriteObserveJob = launch {
                         try {
-                            observeIsFavoriteUseCase(id).collect { fav ->
+                            observeIsFavoriteUseCase(song.id).collect { fav ->
                                 _isCurrentFavorite.value = fav
                             }
                         } catch (_: Exception) {
@@ -99,6 +99,7 @@ class MainPlayerViewModel @Inject constructor(
 
     fun toggleFavorite() {
         val song = playbackController.playbackState.value.currentSong ?: return
+        if (song.source == com.arclune.domain.model.SongSource.PREVIEW) return
         viewModelScope.launch {
             try { toggleFavoriteUseCase(song.id) } catch (_: Exception) {}
         }
@@ -123,6 +124,7 @@ class MainPlayerViewModel @Inject constructor(
      * Records listening history on meaningful playback: when a new song starts
      * playing. Not on every 500 ms ticker. `lastRecordedId` prevents duplicate
      * writes for the same song until a different song plays.
+     * Transient preview songs are never recorded into history.
      */
     private fun observePlaybackHistory() {
         viewModelScope.launch {
@@ -130,7 +132,7 @@ class MainPlayerViewModel @Inject constructor(
             playbackController.playbackState.collect { state ->
                 val song = state.currentSong
                 val id = song?.id?.value
-                if (song != null && state.isPlaying && id != null && id != lastRecordedId) {
+                if (song != null && song.source != com.arclune.domain.model.SongSource.PREVIEW && state.isPlaying && id != null && id != lastRecordedId) {
                     lastRecordedId = id
                     // Fire-and-forget, never block playback
                     launch {
