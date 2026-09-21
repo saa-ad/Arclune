@@ -55,6 +55,11 @@ class MainPlayerViewModel @Inject constructor(
     private val _visualizerMode = MutableStateFlow(VisualizerMode.SPECTRUM_BARS)
     val visualizerMode: StateFlow<VisualizerMode> = _visualizerMode
 
+    // ── Favorite state (Phase 7) ──────────────────────────────────────────────
+    private val _isCurrentFavorite = MutableStateFlow(false)
+    val isCurrentFavorite: StateFlow<Boolean> = _isCurrentFavorite.asStateFlow()
+    private var favoriteObserveJob: Job? = null
+
     init {
         // Observe visualizer mode from settings
         viewModelScope.launch {
@@ -63,17 +68,12 @@ class MainPlayerViewModel @Inject constructor(
                 .collect { _visualizerMode.value = it }
         }
 
-        // ── Favorite state (Phase 7) ──────────────────────────────────────────────
+        // Observe playback for lyrics, visualizer, history, and favorites
         observePlaybackForLyrics()
         observeVisualizerSession()
         observePlaybackHistory()
         observeCurrentFavorite()
     }
-
-    // ── Favorite state (Phase 7) ──────────────────────────────────────────────
-    private val _isCurrentFavorite = MutableStateFlow(false)
-    val isCurrentFavorite: StateFlow<Boolean> = _isCurrentFavorite.asStateFlow()
-    private var favoriteObserveJob: Job? = null
 
     private fun observeCurrentFavorite() {
         viewModelScope.launch {
