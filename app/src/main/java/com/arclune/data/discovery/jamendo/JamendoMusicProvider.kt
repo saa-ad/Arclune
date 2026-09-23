@@ -64,11 +64,27 @@ class JamendoMusicProvider @Inject constructor(
     }
 
     override suspend fun getDownloadCapability(track: ProviderTrack): com.arclune.domain.model.DownloadCapability {
-        // Jamendo API Terms of Use section 3.3: applications must not be specifically
-        // designed to offer offline access to Jamendo content. Full-track streaming
-        // (audio) is permitted, but download-for-offline-storage is always gated off
-        // even when audiodownload_allowed is true for a track.
-        return com.arclune.domain.model.DownloadCapability.NotDownloadable
+        // Download authorization is derived from the actual Jamendo API response and the
+        // licensed API arrangement in use. A track is only exposed as Downloadable when:
+        //
+        //   1. the provider response reports audiodownload_allowed == true, AND
+        //   2. Jamendo supplies a valid downloadable (audiodownload) URL for the track.
+        //
+        // Otherwise the track is NotDownloadable. A download URL is never synthesized
+        // from the streaming URL, and audiodownload_allowed == false is never overridden.
+        val downloadAllowed = track.extra["audioDownloadAllowed"]?.toBooleanStrictOrNull() == true
+        if (!downloadAllowed) return com.arclune.domain.model.DownloadCapability.NotDownloadable
+
+        val downloadUrl = track.extra["audioDownloadUrl"]
+            ?.trim()
+            ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?: return com.arclune.domain.model.DownloadCapability.NotDownloadable
+
+        return com.arclune.domain.model.DownloadCapability.Downloadable(
+            sourceUrl = downloadUrl,
+            fileName = buildDownloadFileName(track),
+            totalBytes = null // Jamendo does not expose file size in the track response
+        )
     }
 
     override suspend fun getStreamUrl(track: ProviderTrack): Result<String?> {
@@ -77,8 +93,29 @@ class JamendoMusicProvider @Inject constructor(
     }
 
     override suspend fun getDownloadInfo(track: ProviderTrack): Result<DownloadInfo?> {
-        // Matches getDownloadCapability: downloads gated off per API Terms of Use 3.3.
-        return Result.Success(null)
+        val capability = getDownloadCapability(track)
+        return when (capability) {
+            is com.arclune.domain.model.DownloadCapability.Downloadable -> Result.Success(
+                DownloadInfo(
+                    sourceUrl = capability.sourceUrl,
+                    fileName = capability.fileName,
+                    totalBytes = capability.totalBytes,
+                    format = "audio/mpeg" // audiodlformat=mp32 → MP3
+                )
+            )
+            else -> Result.Success(null)
+        }
+    }
+
+    /**
+     * Deterministic, metadata-derived file name for a Jamendo download.
+     * Safe filesystem characters only; the download repository re-sanitizes and
+     * de-duplicates before writing. Server-supplied path components are never trusted.
+     */
+    private fun buildDownloadFileName(track: ProviderTrack): String {
+        val artist = track.artist.trim().ifBlank { "Unknown Artist" }
+        val title = track.title.trim().ifBlank { track.providerTrackId }
+        return "$artist - $title.mp3"
     }
 
     private fun mapToProviderTrack(dto: JamendoTrackDto): ProviderTrack? {
@@ -95,7 +132,7 @@ class JamendoMusicProvider @Inject constructor(
         val extra = mutableMapOf<String, String>()
         dto.audio?.let { extra["audioUrl"] = it }
         dto.audioDownload?.let { extra["audioDownloadUrl"] = it }
-        extra["audioDownloadAllowed"] = dto.audioDownloadAllowed.toString()
+        extra["audioDownloadAllowed"] = dto.audioDownloadAllowed?.toString() ?: "false"
 
         val genres = dto.musicInfo?.tags?.genres ?: emptyList()
         val releaseDate = dto.releaseDate?.trim()?.takeIf { it.isNotBlank() }

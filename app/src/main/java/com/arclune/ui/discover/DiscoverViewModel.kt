@@ -28,30 +28,59 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
 
+/**
+ * Provider filter for the Discover catalog.
+ *
+ * The canonical provider IDs (`jamendo`, `itunes`) remain the source of truth for
+ * matching: [providerId] reuses those exact values. Items are matched
+ * case-insensitively to tolerate legacy casing in stored items (e.g. "iTunes").
+ */
+enum class DiscoverProviderFilter(
+    val label: String,
+    val providerId: String? = null
+) {
+    ALL("All Providers"),
+    JAMENDO("Jamendo", "jamendo"),
+    ITUNES("iTunes", "itunes");
+
+    fun matches(item: DiscoveryItem): Boolean =
+        providerId == null || item.provider.equals(providerId, ignoreCase = true)
+}
+
 data class DiscoverUiState(
     val query: String = "",
+    /** Full composite search result. The provider filter is applied for display. */
     val items: List<DiscoveryItem> = emptyList(),
+    val selectedProvider: DiscoverProviderFilter = DiscoverProviderFilter.ALL,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val isOffline: Boolean = false,
     val hasSearched: Boolean = false,
     val downloadableIds: Set<String> = emptySet(),
     val enqueuedIds: Set<String> = emptySet(),
-    /** ID of the item currently being previewed, or null if none. */
+    /** Composite identity ("provider:providerItemId") of the item currently being previewed. */
     val previewingId: String? = null,
-    /** IDs of items that support full playback (not just preview). */
+    /** Composite identities of items that support full playback (not just preview). */
     val fullPlaybackIds: Set<String> = emptySet(),
-    /** IDs of items that support preview playback. */
+    /** Composite identities of items that support preview playback. */
     val previewPlaybackIds: Set<String> = emptySet(),
-    /** IDs of items that can be persisted as library entries (provider is registered). */
+    /** Composite identities of items that can be persisted as library entries (provider is registered). */
     val saveableIds: Set<String> = emptySet(),
-    /** IDs of items that are saved to the Arclune library. */
+    /** Composite identities of items that are saved to the Arclune library. */
     val savedIds: Set<String> = emptySet(),
 ) {
+    /** Items after applying [selectedProvider]. */
+    val visibleItems: List<DiscoveryItem>
+        get() = if (selectedProvider.providerId == null) items
+            else items.filter(selectedProvider::matches)
+
     val isInitial: Boolean get() = !hasSearched && !isLoading && errorMessage == null
-    val isEmpty: Boolean get() = hasSearched && !isLoading && items.isEmpty() && errorMessage == null
-    val isSuccess: Boolean get() = hasSearched && !isLoading && items.isNotEmpty() && errorMessage == null
+    val isEmpty: Boolean get() = hasSearched && !isLoading && visibleItems.isEmpty() && errorMessage == null
+    val isSuccess: Boolean get() = hasSearched && !isLoading && visibleItems.isNotEmpty() && errorMessage == null
 }
+
+/** Stable composite identity, mirroring [com.arclune.domain.provider.ProviderTrack.stableId]. */
+internal val DiscoveryItem.identityKey: String get() = "$provider:$providerItemId"
 
 @HiltViewModel
 class DiscoverViewModel @Inject constructor(
@@ -76,6 +105,16 @@ class DiscoverViewModel @Inject constructor(
     fun onQueryChange(newQuery: String) {
         _uiState.update { it.copy(query = newQuery, errorMessage = null, isOffline = false) }
         // Do not auto-search on every keystroke; UI will call search() on IME action
+    }
+
+    /**
+     * Changes the provider filter. No new network requests are made — the filter is
+     * applied against the existing composite result set via [DiscoverUiState.visibleItems].
+     */
+    fun onProviderFilterChange(filter: DiscoverProviderFilter) {
+        if (_uiState.value.selectedProvider != filter) {
+            _uiState.update { it.copy(selectedProvider = filter) }
+        }
     }
 
     fun search(query: String = _uiState.value.query) {
@@ -139,28 +178,29 @@ class DiscoverViewModel @Inject constructor(
                         val saveable = mutableSetOf<String>()
                         val saved = mutableSetOf<String>()
                         for (item in items) {
+                            val key = item.identityKey
                             // Save is only offered when a registered provider can actually persist
                             // this item as a library track (see saveTrack).
                             if (providers.any { it.providerId == item.provider }) {
-                                saveable.add(item.providerItemId)
+                                saveable.add(key)
                             }
                             try {
                                 val cap = getDownloadCapabilityUseCase(item)
                                 if (cap is DownloadCapability.Downloadable) {
-                                    downloadable.add(item.providerItemId)
+                                    downloadable.add(key)
                                 }
                             } catch (_: Exception) {}
                             try {
                                 val playbackCap = getPlaybackCapabilityUseCase(item)
                                 when (playbackCap) {
-                                    is PlaybackCapability.FullPlayback -> fullPlayback.add(item.providerItemId)
-                                    is PlaybackCapability.PreviewOnly -> previewPlayback.add(item.providerItemId)
+                                    is PlaybackCapability.FullPlayback -> fullPlayback.add(key)
+                                    is PlaybackCapability.PreviewOnly -> previewPlayback.add(key)
                                     else -> Unit
                                 }
                             } catch (_: Exception) {}
                             try {
                                 val isSaved = savedTrackDataSource.isSaved(item.provider, item.providerItemId)
-                                if (isSaved) saved.add(item.providerItemId)
+                                if (isSaved) saved.add(key)
                             } catch (_: Exception) {}
                         }
                         _uiState.update { it.copy(
@@ -198,7 +238,9 @@ class DiscoverViewModel @Inject constructor(
         searchJob?.cancel()
         currentQuery = ""
         stopPreview()
-        _uiState.update { DiscoverUiState(query = "") }
+        _uiState.update {
+            DiscoverUiState(query = "", selectedProvider = it.selectedProvider)
+        }
     }
 
     fun retry() {
@@ -206,22 +248,22 @@ class DiscoverViewModel @Inject constructor(
     }
 
     fun isDownloadable(item: DiscoveryItem): Boolean =
-        _uiState.value.downloadableIds.contains(item.providerItemId)
+        _uiState.value.downloadableIds.contains(item.identityKey)
 
     fun isEnqueued(item: DiscoveryItem): Boolean =
-        _uiState.value.enqueuedIds.contains(item.providerItemId)
+        _uiState.value.enqueuedIds.contains(item.identityKey)
 
     fun hasFullPlayback(item: DiscoveryItem): Boolean =
-        _uiState.value.fullPlaybackIds.contains(item.providerItemId)
+        _uiState.value.fullPlaybackIds.contains(item.identityKey)
 
     fun hasPreviewPlayback(item: DiscoveryItem): Boolean =
-        _uiState.value.previewPlaybackIds.contains(item.providerItemId)
+        _uiState.value.previewPlaybackIds.contains(item.identityKey)
 
     fun isSaved(item: DiscoveryItem): Boolean =
-        _uiState.value.savedIds.contains(item.providerItemId)
+        _uiState.value.savedIds.contains(item.identityKey)
 
     fun canSave(item: DiscoveryItem): Boolean =
-        _uiState.value.saveableIds.contains(item.providerItemId)
+        _uiState.value.saveableIds.contains(item.identityKey)
 
     fun enqueue(item: DiscoveryItem) {
         viewModelScope.launch {
@@ -229,7 +271,7 @@ class DiscoverViewModel @Inject constructor(
                 val capability = getDownloadCapabilityUseCase(item)
                 if (capability is DownloadCapability.NotDownloadable) return@launch
                 enqueueDownloadUseCase(item)
-                _uiState.update { it.copy(enqueuedIds = it.enqueuedIds + item.providerItemId) }
+                _uiState.update { it.copy(enqueuedIds = it.enqueuedIds + item.identityKey) }
             } catch (_: Exception) {}
         }
     }
@@ -249,7 +291,7 @@ class DiscoverViewModel @Inject constructor(
                         is Result.Success -> {
                             trackResult.data?.let { providerTrack ->
                                 savedTrackDataSource.saveTrack(providerTrack)
-                                _uiState.update { it.copy(savedIds = it.savedIds + item.providerItemId) }
+                                _uiState.update { it.copy(savedIds = it.savedIds + item.identityKey) }
                             }
                         }
                         is Result.Error -> Unit
@@ -267,7 +309,7 @@ class DiscoverViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 savedTrackDataSource.removeTrack(item.provider, item.providerItemId)
-                _uiState.update { it.copy(savedIds = it.savedIds - item.providerItemId) }
+                _uiState.update { it.copy(savedIds = it.savedIds - item.identityKey) }
             } catch (_: Exception) {}
         }
     }
@@ -284,16 +326,17 @@ class DiscoverViewModel @Inject constructor(
      */
     fun togglePreview(item: DiscoveryItem) {
         val previewUrl = item.previewUrl ?: return
+        val key = item.identityKey
         val currentlyPreviewing = _uiState.value.previewingId
 
-        if (currentlyPreviewing == item.providerItemId) {
+        if (currentlyPreviewing == key) {
             stopPreview()
             return
         }
 
         // Build a transient preview Song using the iTunes 30s preview URL
         val previewSong = Song(
-            id = MediaId("preview:${item.providerItemId}"),
+            id = MediaId("preview:${item.provider}:${item.providerItemId}"),
             title = item.title,
             artist = item.artist,
             album = item.album ?: "",
@@ -303,7 +346,7 @@ class DiscoverViewModel @Inject constructor(
             artworkUri = item.artworkUrl?.let { uriParser(it) }
         )
 
-        _uiState.update { it.copy(previewingId = item.providerItemId) }
+        _uiState.update { it.copy(previewingId = key) }
 
         viewModelScope.launch {
             try {
@@ -325,7 +368,7 @@ class DiscoverViewModel @Inject constructor(
                 if (capability !is PlaybackCapability.FullPlayback) return@launch
 
                 val fullSong = Song(
-                    id = MediaId("full:${item.providerItemId}"),
+                    id = MediaId("full:${item.provider}:${item.providerItemId}"),
                     title = item.title,
                     artist = item.artist,
                     album = item.album ?: "",

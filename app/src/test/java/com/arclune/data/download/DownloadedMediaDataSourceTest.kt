@@ -61,6 +61,8 @@ class DownloadedMediaDataSourceTest {
 
     private fun createEntity(
         id: Long = 1L,
+        provider: String = "Demo",
+        providerItemId: String? = null,
         title: String = "Test Song",
         artist: String = "Test Artist",
         album: String? = "Test Album",
@@ -70,8 +72,8 @@ class DownloadedMediaDataSourceTest {
         createdAt: Long = 1_700_000_000_000L
     ) = DownloadEntity(
         id = id,
-        provider = "Demo",
-        providerItemId = "demo_$id",
+        provider = provider,
+        providerItemId = providerItemId ?: "demo_$id",
         title = title,
         artist = artist,
         album = album,
@@ -116,6 +118,29 @@ class DownloadedMediaDataSourceTest {
         val songs = dataSource.getDownloadedSongs()
 
         assertThat(songs[0].id).isEqualTo(MediaId("download_7"))
+    }
+
+    @Test
+    fun completedDownload_retainsProviderIdentity() = runTest {
+        val file = createTempFile("identity.mp3")
+        val entity = createEntity(
+            id = 42L,
+            provider = "jamendo",
+            providerItemId = "jamendo_track_1",
+            destinationPath = file.absolutePath
+        )
+        whenever(downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name)))
+            .thenReturn(listOf(entity))
+
+        val songs = dataSource.getDownloadedSongs()
+
+        assertThat(songs).hasSize(1)
+        assertThat(songs[0].providerId).isEqualTo("jamendo")
+        assertThat(songs[0].providerTrackId).isEqualTo("jamendo_track_1")
+        // Local file URI — must never be treated as a saved provider track needing
+        // network re-resolution.
+        assertThat(songs[0].isSavedProviderTrack).isFalse()
+        assertThat(songs[0].uri).isEqualTo(Uri.fromFile(file))
     }
 
     @Test

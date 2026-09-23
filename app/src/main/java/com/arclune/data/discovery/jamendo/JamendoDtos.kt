@@ -36,7 +36,7 @@ data class JamendoTrackDto(
     @SerializedName("waveform") val waveform: String?,
     @SerializedName("image") val image: String?,
     @SerializedName("musicinfo") val musicInfo: JamendoMusicInfo?,
-    @SerializedName("audiodownload_allowed") val audioDownloadAllowed: Boolean,
+    @SerializedName("audiodownload_allowed") val audioDownloadAllowed: Boolean?,
     @SerializedName("content_id_free") val contentIdFree: Boolean
 )
 

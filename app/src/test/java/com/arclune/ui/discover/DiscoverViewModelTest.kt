@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -180,7 +181,8 @@ class DiscoverViewModelTest {
         advanceUntilIdle()
         val state = vm.uiState.value
         assertThat(state.items).containsExactly(providerItem)
-        assertThat(state.saveableIds).contains(providerItem.providerItemId)
+        assertThat(state.visibleItems).containsExactly(providerItem)
+        assertThat(state.saveableIds).contains("jamendo:j1")
         assertThat(vm.canSave(providerItem)).isTrue()
     }
 
@@ -290,7 +292,7 @@ class DiscoverViewModelTest {
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
 
-        assertThat(viewModel.uiState.value.previewingId).isEqualTo("123")
+        assertThat(viewModel.uiState.value.previewingId).isEqualTo("iTunes:123")
         verify(playbackController).play(org.mockito.kotlin.argThat {
             title == "Preview Song" && source == com.arclune.domain.model.SongSource.PREVIEW
         })
@@ -303,7 +305,7 @@ class DiscoverViewModelTest {
             .thenReturn(PlaybackCapability.PreviewOnly("https://audio-ssl.itunes.apple.com/preview.m4a"))
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
-        assertThat(viewModel.uiState.value.previewingId).isEqualTo("123")
+        assertThat(viewModel.uiState.value.previewingId).isEqualTo("iTunes:123")
 
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
@@ -322,5 +324,158 @@ class DiscoverViewModelTest {
         viewModel.stopPreview()
         assertThat(viewModel.uiState.value.previewingId).isNull()
         verify(playbackController).pause()
+    }
+
+    // ── Provider filter ───────────────────────────────────────────────────────
+
+    private suspend fun TestScope.filterViewModel(items: List<DiscoveryItem>): DiscoverViewModel {
+        val repo = Mockito.mock(DiscoveryRepository::class.java)
+        whenever(repo.search("hello")).thenReturn(Result.Success(items))
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repo),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            emptyList()
+        )
+        vm.search("hello")
+        advanceUntilIdle()
+        return vm
+    }
+
+    @Test
+    fun filter_default_isAllProviders() = runTest(testDispatcher) {
+        val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val vm = filterViewModel(listOf(jamendo, itunes))
+        val state = vm.uiState.value
+        assertThat(state.selectedProvider).isEqualTo(DiscoverProviderFilter.ALL)
+        assertThat(state.isSuccess).isTrue()
+        assertThat(state.visibleItems).containsExactly(jamendo, itunes)
+    }
+
+    @Test
+    fun filter_jamendo_showsOnlyJamendo() = runTest(testDispatcher) {
+        val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val vm = filterViewModel(listOf(jamendo, itunes))
+        vm.onProviderFilterChange(DiscoverProviderFilter.JAMENDO)
+        val state = vm.uiState.value
+        assertThat(state.selectedProvider).isEqualTo(DiscoverProviderFilter.JAMENDO)
+        assertThat(state.visibleItems).containsExactly(jamendo)
+        // The full composite result set is preserved (filtering is display-only).
+        assertThat(state.items).containsExactly(jamendo, itunes)
+    }
+
+    @Test
+    fun filter_itunes_showsOnlyItunes_caseInsensitive() = runTest(testDispatcher) {
+        val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val vm = filterViewModel(listOf(jamendo, itunes))
+        vm.onProviderFilterChange(DiscoverProviderFilter.ITUNES)
+        val state = vm.uiState.value
+        assertThat(state.visibleItems).containsExactly(itunes)
+        assertThat(state.items).containsExactly(jamendo, itunes)
+    }
+
+    @Test
+    fun filter_emptySelection_showsFilteredEmptyState() = runTest(testDispatcher) {
+        val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
+        // iTunes "itunes" should be matched case-insensitively, verify match too
+        val itunes = DiscoveryItem("itunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val vm = filterViewModel(listOf(jamendo, itunes))
+        vm.onProviderFilterChange(DiscoverProviderFilter.JAMENDO)
+        assertThat(vm.uiState.value.visibleItems).containsExactly(jamendo)
+        // Now switch to a filter with no matches
+        val repo = Mockito.mock(DiscoveryRepository::class.java)
+        whenever(repo.search("nothing")).thenReturn(Result.Success(listOf(itunes)))
+        val vm2 = DiscoverViewModel(
+            SearchDiscoveryUseCase(repo),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            emptyList()
+        )
+        vm2.search("nothing")
+        advanceUntilIdle()
+        vm2.onProviderFilterChange(DiscoverProviderFilter.JAMENDO)
+        val state = vm2.uiState.value
+        assertThat(state.visibleItems).isEmpty()
+        // items still contain the iTunes result
+        assertThat(state.items).containsExactly(itunes)
+    }
+
+    @Test
+    fun filter_persistsAcrossNewSearch() = runTest(testDispatcher) {
+        val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val vm = filterViewModel(listOf(jamendo, itunes))
+        vm.onProviderFilterChange(DiscoverProviderFilter.JAMENDO)
+
+        val repo = Mockito.mock(DiscoveryRepository::class.java)
+        whenever(repo.search("second")).thenReturn(Result.Success(listOf(jamendo, itunes)))
+        val vm2 = DiscoverViewModel(
+            SearchDiscoveryUseCase(repo),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            emptyList()
+        )
+        vm2.onProviderFilterChange(DiscoverProviderFilter.JAMENDO)
+        vm2.search("second")
+        advanceUntilIdle()
+        val state = vm2.uiState.value
+        assertThat(state.selectedProvider).isEqualTo(DiscoverProviderFilter.JAMENDO)
+        assertThat(state.visibleItems).containsExactly(jamendo)
+    }
+
+    @Test
+    fun filter_persistsAcrossClearSearch() = runTest(testDispatcher) {
+        val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
+        val repo = Mockito.mock(DiscoveryRepository::class.java)
+        whenever(repo.search("hello")).thenReturn(Result.Success(listOf(jamendo)))
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repo),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            emptyList()
+        )
+        vm.search("hello")
+        advanceUntilIdle()
+        vm.onProviderFilterChange(DiscoverProviderFilter.JAMENDO)
+        vm.clearSearch()
+        val state = vm.uiState.value
+        assertThat(state.query).isEmpty()
+        assertThat(state.selectedProvider).isEqualTo(DiscoverProviderFilter.JAMENDO)
+    }
+
+    @Test
+    fun filter_doesNotReorderApiRequestsOrCapabilities() = runTest(testDispatcher) {
+        val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        whenever(downloadRepository.getDownloadCapability(jamendo)).thenReturn(
+            DownloadCapability.Downloadable("https://example.com/dl.mp3", "Jam Track.mp3", 1000L)
+        )
+        whenever(downloadRepository.getDownloadCapability(itunes)).thenReturn(
+            DownloadCapability.NotDownloadable
+        )
+        val vm = filterViewModel(listOf(jamendo, itunes))
+        vm.onProviderFilterChange(DiscoverProviderFilter.JAMENDO)
+
+        val state = vm.uiState.value
+        // Capabilities are computed for the full composite set regardless of filter.
+        assertThat(state.downloadableIds).contains("jamendo:j1")
+        assertThat(state.downloadableIds).doesNotContain("iTunes:1")
+        verify(downloadRepository).getDownloadCapability(jamendo)
+        verify(downloadRepository).getDownloadCapability(itunes)
     }
 }

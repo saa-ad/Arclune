@@ -14,14 +14,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkAdded
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
@@ -31,6 +34,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,11 +49,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -142,6 +152,84 @@ fun DiscoverScreen(
                 shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium)
             )
 
+            // Provider filter — applied locally against the composite result set.
+            var providerFilterExpanded by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small)
+            ) {
+                Box {
+                    Surface(
+                        onClick = { providerFilterExpanded = true },
+                        shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
+                        color = ArcluneTheme.colors.secondaryBg,
+                        border = BorderStroke(0.5.dp, ArcluneTheme.colors.border),
+                        modifier = Modifier.semantics {
+                            contentDescription = "Provider filter: ${uiState.selectedProvider.label}"
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = ArcluneTheme.spacing.medium,
+                                vertical = 6.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ArrowDropDown,
+                                contentDescription = null,
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = uiState.selectedProvider.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = ArcluneTheme.colors.textPrimary
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = providerFilterExpanded,
+                        onDismissRequest = { providerFilterExpanded = false },
+                        modifier = Modifier.widthIn(min = 180.dp)
+                    ) {
+                        DiscoverProviderFilter.entries.forEach { filter ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = filter.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (filter == uiState.selectedProvider) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
+                                        fontWeight = if (filter == uiState.selectedProvider) FontWeight.Medium else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    viewModel.onProviderFilterChange(filter)
+                                    providerFilterExpanded = false
+                                },
+                                leadingIcon = {
+                                    if (filter == uiState.selectedProvider) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Selected",
+                                            tint = ArcluneTheme.colors.accent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
             // Provider badge
             Row(
                 modifier = Modifier
@@ -193,10 +281,13 @@ fun DiscoverScreen(
                 }
 
                 uiState.isEmpty -> {
+                    val activeFilter = uiState.selectedProvider
+                    val filterPrefix =
+                        if (activeFilter.providerId == null) "" else " ${activeFilter.label} "
                     EmptyState(
                         icon = Icons.Outlined.MusicNote,
-                        title = "No results for \"${uiState.query.trim()}\"",
-                        description = "Try a different term. Results are from an authorized online provider and are not yet in your local library."
+                        title = "No$filterPrefix results for \"${uiState.query.trim()}\"",
+                        description = "Try a different term or provider. Results are from an authorized online provider and are not yet in your local library."
                     )
                 }
 
@@ -206,26 +297,27 @@ fun DiscoverScreen(
                         contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large),
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
-                        items(items = uiState.items, key = { "${it.provider}:${it.providerItemId}" }) { item ->
-                            val isDownloadable = uiState.downloadableIds.contains(item.providerItemId)
-                            val isEnqueued = uiState.enqueuedIds.contains(item.providerItemId)
-                            val isPreviewing = uiState.previewingId == item.providerItemId
-val hasFullPlayback = uiState.fullPlaybackIds.contains(item.providerItemId)
-                                val isSaved = uiState.savedIds.contains(item.providerItemId)
-                                val canSave = uiState.saveableIds.contains(item.providerItemId)
-                                DiscoveryItemRow(
-                                    item = item,
-                                    isDownloadable = isDownloadable,
-                                    isEnqueued = isEnqueued,
-                                    isPreviewing = isPreviewing,
-                                    hasFullPlayback = hasFullPlayback,
-                                    isSaved = isSaved,
-                                    canSave = canSave,
-                                    onDownloadClick = { viewModel.enqueue(item) },
-                                    onPreviewClick = { viewModel.togglePreview(item) },
-                                    onFullPlayClick = { viewModel.playFull(item) },
-                                    onSaveClick = { if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item) }
-                                )
+                        items(items = uiState.visibleItems, key = { "${it.provider}:${it.providerItemId}" }) { item ->
+                            val itemKey = "${item.provider}:${item.providerItemId}"
+                            val isDownloadable = uiState.downloadableIds.contains(itemKey)
+                            val isEnqueued = uiState.enqueuedIds.contains(itemKey)
+                            val isPreviewing = uiState.previewingId == itemKey
+                            val hasFullPlayback = uiState.fullPlaybackIds.contains(itemKey)
+                            val isSaved = uiState.savedIds.contains(itemKey)
+                            val canSave = uiState.saveableIds.contains(itemKey)
+                            DiscoveryItemRow(
+                                item = item,
+                                isDownloadable = isDownloadable,
+                                isEnqueued = isEnqueued,
+                                isPreviewing = isPreviewing,
+                                hasFullPlayback = hasFullPlayback,
+                                isSaved = isSaved,
+                                canSave = canSave,
+                                onDownloadClick = { viewModel.enqueue(item) },
+                                onPreviewClick = { viewModel.togglePreview(item) },
+                                onFullPlayClick = { viewModel.playFull(item) },
+                                onSaveClick = { if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item) }
+                            )
                         }
                     }
                 }
@@ -330,14 +422,22 @@ private fun DiscoveryItemRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Online badge
+                // Online badge — keeps capability distinction visible:
+                // ▶ PLAY for authorized full-track playback (e.g. Jamendo),
+                // ▶ PREVIEW for preview-only items (e.g. iTunes).
+                val badgeText = when {
+                    isPreviewing -> "▶ PREVIEW"
+                    hasFullPlayback -> "▶ PLAY • ${item.provider.uppercase()}"
+                    item.previewUrl != null -> "▶ PREVIEW • ${item.provider.uppercase()}"
+                    else -> "ONLINE • ${item.provider.uppercase()}"
+                }
                 Surface(
                     shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
                     color = if (isPreviewing) ArcluneTheme.colors.accent.copy(alpha = 0.12f) else ArcluneTheme.colors.secondaryBg,
                     border = BorderStroke(0.5.dp, if (isPreviewing) ArcluneTheme.colors.accent.copy(alpha = 0.4f) else ArcluneTheme.colors.border)
                 ) {
                     Text(
-                        text = if (isPreviewing) "▶ PREVIEW" else "ONLINE • ${item.provider.uppercase()}",
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp),
                         color = if (isPreviewing) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
                         letterSpacing = 0.8.sp,

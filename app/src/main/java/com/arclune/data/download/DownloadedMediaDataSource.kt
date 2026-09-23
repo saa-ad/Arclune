@@ -89,7 +89,12 @@ class DownloadedMediaDataSource @Inject constructor(
             dateAdded = createdAt,
             sizeBytes = file.length(),
             displayName = file.name,
-            relativePath = file.parent
+            relativePath = file.parent,
+            // Retain provider identity so the track stays the same logical song across
+            // Discover/Save/Favorites/Playlists. The uri is a local file (not Uri.EMPTY),
+            // so SongResolver never re-resolves a network stream for a downloaded track.
+            providerId = provider.takeIf { it.isNotBlank() },
+            providerTrackId = providerItemId.takeIf { it.isNotBlank() }
         )
     }
 
