@@ -3,10 +3,13 @@ package com.arclune.ui.discover
 import com.arclune.core.common.Result
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.DownloadCapability
+import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.repository.DiscoveryRepository
 import com.arclune.domain.repository.DownloadRepository
+import com.arclune.domain.repository.PlaybackCapabilityRepository
 import com.arclune.domain.usecase.EnqueueDownloadUseCase
 import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
+import com.arclune.domain.usecase.GetPlaybackCapabilityUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,8 @@ import org.mockito.kotlin.whenever
 import java.io.IOException
 
 import com.arclune.playback.PlaybackController
+import com.arclune.data.sources.SavedProviderTrackDataSource
+import com.arclune.domain.provider.MusicProvider
 import org.mockito.Mockito.verify
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -34,6 +39,7 @@ class DiscoverViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var repository: DiscoveryRepository
     private lateinit var downloadRepository: DownloadRepository
+    private lateinit var playbackCapabilityRepository: PlaybackCapabilityRepository
     private lateinit var playbackController: PlaybackController
     private lateinit var viewModel: DiscoverViewModel
 
@@ -45,11 +51,32 @@ class DiscoverViewModelTest {
         Dispatchers.setMain(testDispatcher)
         repository = Mockito.mock(DiscoveryRepository::class.java)
         downloadRepository = Mockito.mock(DownloadRepository::class.java)
+        playbackCapabilityRepository = object : PlaybackCapabilityRepository {
+            override suspend fun getPlaybackCapability(item: DiscoveryItem): PlaybackCapability {
+                return if (item.provider == "iTunes" && item.previewUrl != null) {
+                    PlaybackCapability.PreviewOnly(item.previewUrl!!)
+                } else if (item.provider == "Demo") {
+                    PlaybackCapability.FullPlayback(item.previewUrl ?: "https://example.com/file.mp3")
+                } else {
+                    PlaybackCapability.NotPlayable
+                }
+            }
+        }
         playbackController = Mockito.mock(PlaybackController::class.java)
+        val savedTrackDataSource = Mockito.mock(SavedProviderTrackDataSource::class.java)
         val useCase = SearchDiscoveryUseCase(repository)
         val capUseCase = GetDownloadCapabilityUseCase(downloadRepository)
+        val playbackCapUseCase = GetPlaybackCapabilityUseCase(playbackCapabilityRepository)
         val enqueueUseCase = EnqueueDownloadUseCase(downloadRepository)
-        viewModel = DiscoverViewModel(useCase, capUseCase, enqueueUseCase, playbackController)
+        viewModel = DiscoverViewModel(
+            useCase,
+            capUseCase,
+            playbackCapUseCase,
+            enqueueUseCase,
+            playbackController,
+            savedTrackDataSource,
+            emptyList()
+        )
         val mockUri = Mockito.mock(android.net.Uri::class.java)
         viewModel.uriParser = { mockUri }
     }
@@ -116,6 +143,45 @@ class DiscoverViewModelTest {
         val state = viewModel.uiState.value
         assertThat(state.isEmpty).isTrue()
         assertThat(state.items).isEmpty()
+    }
+
+    @Test
+    fun search_itunesItem_notSaveable() = runTest(testDispatcher) {
+        // No registered MusicProvider for "iTunes" → Save must not be offered.
+        whenever(repository.search("hello")).thenReturn(Result.Success(listOf(sampleItem)))
+
+        viewModel.search("hello")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertThat(state.items).containsExactly(sampleItem)
+        assertThat(state.saveableIds).doesNotContain(sampleItem.providerItemId)
+        assertThat(viewModel.canSave(sampleItem)).isFalse()
+    }
+
+    @Test
+    fun search_providerItem_saveable() = runTest(testDispatcher) {
+        val provider = Mockito.mock(MusicProvider::class.java)
+        whenever(provider.providerId).thenReturn("jamendo")
+        val providerItem = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist", "Album", null, 180000)
+        val repo = Mockito.mock(DiscoveryRepository::class.java)
+        whenever(repo.search("jam")).thenReturn(Result.Success(listOf(providerItem)))
+
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repo),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            listOf(provider)
+        )
+        vm.search("jam")
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertThat(state.items).containsExactly(providerItem)
+        assertThat(state.saveableIds).contains(providerItem.providerItemId)
+        assertThat(vm.canSave(providerItem)).isTrue()
     }
 
     @Test
@@ -219,6 +285,8 @@ class DiscoverViewModelTest {
     @Test
     fun togglePreview_startsPlaybackAndUpdatesPreviewingId() = runTest(testDispatcher) {
         val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
+        whenever(playbackCapabilityRepository.getPlaybackCapability(previewItem))
+            .thenReturn(PlaybackCapability.PreviewOnly("https://audio-ssl.itunes.apple.com/preview.m4a"))
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
 
@@ -231,6 +299,8 @@ class DiscoverViewModelTest {
     @Test
     fun togglePreview_onSameItem_stopsPreview() = runTest(testDispatcher) {
         val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
+        whenever(playbackCapabilityRepository.getPlaybackCapability(previewItem))
+            .thenReturn(PlaybackCapability.PreviewOnly("https://audio-ssl.itunes.apple.com/preview.m4a"))
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
         assertThat(viewModel.uiState.value.previewingId).isEqualTo("123")
@@ -244,6 +314,8 @@ class DiscoverViewModelTest {
     @Test
     fun stopPreview_whenActive_pausesAndClearsState() = runTest(testDispatcher) {
         val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
+        whenever(playbackCapabilityRepository.getPlaybackCapability(previewItem))
+            .thenReturn(PlaybackCapability.PreviewOnly("https://audio-ssl.itunes.apple.com/preview.m4a"))
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
 

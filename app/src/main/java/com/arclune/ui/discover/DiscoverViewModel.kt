@@ -7,12 +7,17 @@ import com.arclune.core.common.Result
 import com.arclune.core.model.MediaId
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.DownloadCapability
+import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
+import com.arclune.domain.provider.MusicProvider
+import com.arclune.domain.provider.ProviderTrack
 import com.arclune.domain.usecase.EnqueueDownloadUseCase
 import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
+import com.arclune.domain.usecase.GetPlaybackCapabilityUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.arclune.playback.PlaybackController
+import com.arclune.data.sources.SavedProviderTrackDataSource
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +38,15 @@ data class DiscoverUiState(
     val downloadableIds: Set<String> = emptySet(),
     val enqueuedIds: Set<String> = emptySet(),
     /** ID of the item currently being previewed, or null if none. */
-    val previewingId: String? = null
+    val previewingId: String? = null,
+    /** IDs of items that support full playback (not just preview). */
+    val fullPlaybackIds: Set<String> = emptySet(),
+    /** IDs of items that support preview playback. */
+    val previewPlaybackIds: Set<String> = emptySet(),
+    /** IDs of items that can be persisted as library entries (provider is registered). */
+    val saveableIds: Set<String> = emptySet(),
+    /** IDs of items that are saved to the Arclune library. */
+    val savedIds: Set<String> = emptySet(),
 ) {
     val isInitial: Boolean get() = !hasSearched && !isLoading && errorMessage == null
     val isEmpty: Boolean get() = hasSearched && !isLoading && items.isEmpty() && errorMessage == null
@@ -44,8 +57,11 @@ data class DiscoverUiState(
 class DiscoverViewModel @Inject constructor(
     private val searchDiscoveryUseCase: SearchDiscoveryUseCase,
     private val getDownloadCapabilityUseCase: GetDownloadCapabilityUseCase,
+    private val getPlaybackCapabilityUseCase: GetPlaybackCapabilityUseCase,
     private val enqueueDownloadUseCase: EnqueueDownloadUseCase,
-    private val playbackController: PlaybackController
+    private val playbackController: PlaybackController,
+    private val savedTrackDataSource: SavedProviderTrackDataSource,
+    private val providers: List<@JvmSuppressWildcards MusicProvider>
 ) : ViewModel() {
 
     // Test hook for URI parsing in JVM unit tests where android.net.Uri is mocked
@@ -118,15 +134,42 @@ class DiscoverViewModel @Inject constructor(
                     // Compute download capabilities for each item (authorized vs not)
                     launch {
                         val downloadable = mutableSetOf<String>()
+                        val fullPlayback = mutableSetOf<String>()
+                        val previewPlayback = mutableSetOf<String>()
+                        val saveable = mutableSetOf<String>()
+                        val saved = mutableSetOf<String>()
                         for (item in items) {
+                            // Save is only offered when a registered provider can actually persist
+                            // this item as a library track (see saveTrack).
+                            if (providers.any { it.providerId == item.provider }) {
+                                saveable.add(item.providerItemId)
+                            }
                             try {
                                 val cap = getDownloadCapabilityUseCase(item)
                                 if (cap is DownloadCapability.Downloadable) {
                                     downloadable.add(item.providerItemId)
                                 }
                             } catch (_: Exception) {}
+                            try {
+                                val playbackCap = getPlaybackCapabilityUseCase(item)
+                                when (playbackCap) {
+                                    is PlaybackCapability.FullPlayback -> fullPlayback.add(item.providerItemId)
+                                    is PlaybackCapability.PreviewOnly -> previewPlayback.add(item.providerItemId)
+                                    else -> Unit
+                                }
+                            } catch (_: Exception) {}
+                            try {
+                                val isSaved = savedTrackDataSource.isSaved(item.provider, item.providerItemId)
+                                if (isSaved) saved.add(item.providerItemId)
+                            } catch (_: Exception) {}
                         }
-                        _uiState.update { it.copy(downloadableIds = downloadable) }
+                        _uiState.update { it.copy(
+                            downloadableIds = downloadable,
+                            fullPlaybackIds = fullPlayback,
+                            previewPlaybackIds = previewPlayback,
+                            saveableIds = saveable,
+                            savedIds = saved
+                        ) }
                     }
                 }
                 is Result.Error -> {
@@ -168,6 +211,18 @@ class DiscoverViewModel @Inject constructor(
     fun isEnqueued(item: DiscoveryItem): Boolean =
         _uiState.value.enqueuedIds.contains(item.providerItemId)
 
+    fun hasFullPlayback(item: DiscoveryItem): Boolean =
+        _uiState.value.fullPlaybackIds.contains(item.providerItemId)
+
+    fun hasPreviewPlayback(item: DiscoveryItem): Boolean =
+        _uiState.value.previewPlaybackIds.contains(item.providerItemId)
+
+    fun isSaved(item: DiscoveryItem): Boolean =
+        _uiState.value.savedIds.contains(item.providerItemId)
+
+    fun canSave(item: DiscoveryItem): Boolean =
+        _uiState.value.saveableIds.contains(item.providerItemId)
+
     fun enqueue(item: DiscoveryItem) {
         viewModelScope.launch {
             try {
@@ -175,6 +230,44 @@ class DiscoverViewModel @Inject constructor(
                 if (capability is DownloadCapability.NotDownloadable) return@launch
                 enqueueDownloadUseCase(item)
                 _uiState.update { it.copy(enqueuedIds = it.enqueuedIds + item.providerItemId) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Saves a discovered track to the Arclune library.
+     * Persists provider identity and metadata for later playback resolution.
+     */
+    fun saveTrack(item: DiscoveryItem) {
+        viewModelScope.launch {
+            try {
+                // Find the provider and get the full ProviderTrack
+                val provider = providers.find { it.providerId == item.provider }
+                provider?.let { provider ->
+                    val trackResult = provider.getTrack(item.providerItemId)
+                    when (trackResult) {
+                        is Result.Success -> {
+                            trackResult.data?.let { providerTrack ->
+                                savedTrackDataSource.saveTrack(providerTrack)
+                                _uiState.update { it.copy(savedIds = it.savedIds + item.providerItemId) }
+                            }
+                        }
+                        is Result.Error -> Unit
+                        is Result.Loading -> Unit
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Removes a saved track from the Arclune library.
+     */
+    fun removeSavedTrack(item: DiscoveryItem) {
+        viewModelScope.launch {
+            try {
+                savedTrackDataSource.removeTrack(item.provider, item.providerItemId)
+                _uiState.update { it.copy(savedIds = it.savedIds - item.providerItemId) }
             } catch (_: Exception) {}
         }
     }
@@ -218,6 +311,32 @@ class DiscoverViewModel @Inject constructor(
             } catch (_: Exception) {
                 _uiState.update { it.copy(previewingId = null) }
             }
+        }
+    }
+
+    /**
+     * Plays full playback for [item] if [PlaybackCapability.FullPlayback] is available.
+     * Uses the authorized full-track stream URL from the capability.
+     */
+    fun playFull(item: DiscoveryItem) {
+        viewModelScope.launch {
+            try {
+                val capability = getPlaybackCapabilityUseCase(item)
+                if (capability !is PlaybackCapability.FullPlayback) return@launch
+
+                val fullSong = Song(
+                    id = MediaId("full:${item.providerItemId}"),
+                    title = item.title,
+                    artist = item.artist,
+                    album = item.album ?: "",
+                    durationMs = item.durationMs.takeIf { it > 0 } ?: 0L,
+                    source = SongSource.ARCLUNE_DOWNLOAD, // Treat as download-like for full playback
+                    uri = uriParser(capability.streamUrl),
+                    artworkUri = item.artworkUrl?.let { uriParser(it) }
+                )
+
+                playbackController.play(fullSong)
+            } catch (_: Exception) {}
         }
     }
 

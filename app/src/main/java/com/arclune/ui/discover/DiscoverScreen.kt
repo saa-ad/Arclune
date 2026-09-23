@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkAdded
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
@@ -57,6 +59,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.DiscoveryItem
+import com.arclune.domain.model.PlaybackCapability
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
 
@@ -147,7 +150,7 @@ fun DiscoverScreen(
                 horizontalArrangement = Arrangement.End
             ) {
                 Text(
-                    text = "Authorized catalog • iTunes Search",
+                    text = "Authorized catalog • iTunes + providers",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                     color = ArcluneTheme.colors.textMuted,
                     letterSpacing = 0.8.sp
@@ -207,14 +210,22 @@ fun DiscoverScreen(
                             val isDownloadable = uiState.downloadableIds.contains(item.providerItemId)
                             val isEnqueued = uiState.enqueuedIds.contains(item.providerItemId)
                             val isPreviewing = uiState.previewingId == item.providerItemId
-                            DiscoveryItemRow(
-                                item = item,
-                                isDownloadable = isDownloadable,
-                                isEnqueued = isEnqueued,
-                                isPreviewing = isPreviewing,
-                                onDownloadClick = { viewModel.enqueue(item) },
-                                onPreviewClick = { viewModel.togglePreview(item) }
-                            )
+val hasFullPlayback = uiState.fullPlaybackIds.contains(item.providerItemId)
+                                val isSaved = uiState.savedIds.contains(item.providerItemId)
+                                val canSave = uiState.saveableIds.contains(item.providerItemId)
+                                DiscoveryItemRow(
+                                    item = item,
+                                    isDownloadable = isDownloadable,
+                                    isEnqueued = isEnqueued,
+                                    isPreviewing = isPreviewing,
+                                    hasFullPlayback = hasFullPlayback,
+                                    isSaved = isSaved,
+                                    canSave = canSave,
+                                    onDownloadClick = { viewModel.enqueue(item) },
+                                    onPreviewClick = { viewModel.togglePreview(item) },
+                                    onFullPlayClick = { viewModel.playFull(item) },
+                                    onSaveClick = { if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item) }
+                                )
                         }
                     }
                 }
@@ -239,8 +250,13 @@ private fun DiscoveryItemRow(
     isDownloadable: Boolean = false,
     isEnqueued: Boolean = false,
     isPreviewing: Boolean = false,
+    hasFullPlayback: Boolean = false,
+    isSaved: Boolean = false,
+    canSave: Boolean = true,
     onDownloadClick: () -> Unit = {},
     onPreviewClick: () -> Unit = {},
+    onFullPlayClick: () -> Unit = {},
+    onSaveClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -339,49 +355,79 @@ private fun DiscoveryItemRow(
             }
         }
 
-        // Action buttons — preview (if previewUrl available) and download (if authorized)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(0.dp)
-        ) {
-            // Preview play/stop button — iTunes 30s authorized preview
-            if (item.previewUrl != null) {
-                IconButton(
-                    onClick = onPreviewClick,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                        contentDescription = if (isPreviewing) "Stop preview of ${item.title}" else "Preview ${item.title}",
-                        tint = if (isPreviewing) ArcluneTheme.colors.accent else ArcluneTheme.colors.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            // Download affordance — only if authorized
-            if (isDownloadable) {
-                if (isEnqueued) {
-                    Text(
-                        text = "Queued",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ArcluneTheme.colors.accent,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                } else {
+// Action buttons — full play (if authorized), preview (if previewUrl available), download (if authorized), and save
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Full playback button — authorized full track
+                if (hasFullPlayback) {
                     IconButton(
-                        onClick = onDownloadClick,
+                        onClick = onFullPlayClick,
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.CloudDownload,
-                            contentDescription = "Download ${item.title}",
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = "Play ${item.title}",
                             tint = ArcluneTheme.colors.accent,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
+
+                // Preview play/stop button — iTunes 30s authorized preview
+                if (item.previewUrl != null && !hasFullPlayback) {
+                    IconButton(
+                        onClick = onPreviewClick,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                            contentDescription = if (isPreviewing) "Stop preview of ${item.title}" else "Preview ${item.title}",
+                            tint = if (isPreviewing) ArcluneTheme.colors.accent else ArcluneTheme.colors.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Download affordance — only if authorized
+                if (isDownloadable) {
+                    if (isEnqueued) {
+                        Text(
+                            text = "Queued",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ArcluneTheme.colors.accent,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    } else {
+                        IconButton(
+                            onClick = onDownloadClick,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudDownload,
+                                contentDescription = "Download ${item.title}",
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Save/Unsave button — only for items a registered provider can persist
+                if (canSave) {
+                    IconButton(
+                        onClick = onSaveClick,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Outlined.BookmarkAdded else Icons.Outlined.Bookmark,
+                            contentDescription = if (isSaved) "Remove ${item.title} from library" else "Save ${item.title} to library",
+                            tint = if (isSaved) ArcluneTheme.colors.accent else ArcluneTheme.colors.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
-        }
     }
 }

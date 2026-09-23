@@ -1,0 +1,120 @@
+package com.arclune.domain.provider
+
+import com.arclune.domain.model.DiscoveryItem
+import com.arclune.domain.model.DownloadCapability
+import com.arclune.domain.model.PlaybackCapability
+import com.arclune.core.common.Result
+
+/**
+ * Provider-neutral abstraction for music discovery and playback.
+ * Each implementation represents an authorized music provider (e.g., Jamendo, iTunes).
+ */
+interface MusicProvider {
+
+    /**
+     * Unique provider identifier (e.g., "jamendo", "itunes").
+     * Used for stable identity and capability routing.
+     */
+    val providerId: String
+
+    /**
+     * Human-readable provider name for UI display.
+     */
+    val providerName: String
+
+    /**
+     * Search the provider's catalog.
+     *
+     * @param query Search query string
+     * @param limit Maximum number of results
+     * @return List of [ProviderTrack] with stable identity and capabilities
+     */
+    suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>>
+
+    /**
+     * Retrieve a single track by provider-specific ID.
+     *
+     * @param providerTrackId Stable track ID from this provider
+     * @return Track with full metadata and capabilities, or null if not found
+     */
+    suspend fun getTrack(providerTrackId: String): Result<ProviderTrack?>
+
+    /**
+     * Determine the authorized playback capability for a track.
+     *
+     * @param track Track returned by this provider
+     * @return Playback capability (NotPlayable, PreviewOnly, FullPlayback)
+     */
+    suspend fun getPlaybackCapability(track: ProviderTrack): PlaybackCapability
+
+    /**
+     * Determine the authorized download capability for a track.
+     *
+     * @param track Track returned by this provider
+     * @return Download capability (NotDownloadable, Downloadable)
+     */
+    suspend fun getDownloadCapability(track: ProviderTrack): DownloadCapability
+
+    /**
+     * Get the authorized stream URL for full playback.
+     * Only valid if [getPlaybackCapability] returns [PlaybackCapability.FullPlayback].
+     *
+     * @param track Track returned by this provider
+     * @return Stream URL or null if not available
+     */
+    suspend fun getStreamUrl(track: ProviderTrack): Result<String?>
+
+    /**
+     * Get the authorized download URL and metadata.
+     * Only valid if [getDownloadCapability] returns [DownloadCapability.Downloadable].
+     *
+     * @param track Track returned by this provider
+     * @return Download metadata or null if not available
+     */
+    suspend fun getDownloadInfo(track: ProviderTrack): Result<DownloadInfo?>
+}
+
+/**
+ * Track representation from a specific provider with stable identity.
+ * Not a local [Song] — distinct identity, not inserted into MediaStore or Room.
+ */
+data class ProviderTrack(
+    val providerId: String,
+    val providerTrackId: String,
+    val title: String,
+    val artist: String,
+    val album: String? = null,
+    val artworkUrl: String? = null,
+    val durationMs: Long = 0L,
+    val previewUrl: String? = null,
+    val genres: List<String> = emptyList(),
+    val releaseDate: String? = null,
+    val licenseUrl: String? = null,
+    /** Provider-specific metadata for capability resolution */
+    val extra: Map<String, String> = emptyMap()
+) {
+    /** Stable composite identity across sessions */
+    val stableId: String = "$providerId:$providerTrackId"
+
+    /** Convert to DiscoveryItem for backward compatibility with existing UI */
+    fun toDiscoveryItem(): DiscoveryItem = DiscoveryItem(
+        provider = providerId,
+        providerItemId = providerTrackId,
+        title = title,
+        artist = artist,
+        album = album,
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+        previewUrl = previewUrl
+    )
+}
+
+/**
+ * Authorized download metadata from a provider.
+ */
+data class DownloadInfo(
+    val sourceUrl: String,
+    val fileName: String,
+    val totalBytes: Long? = null,
+    val format: String? = null
+)

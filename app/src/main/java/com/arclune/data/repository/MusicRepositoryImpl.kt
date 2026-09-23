@@ -10,6 +10,7 @@ import com.arclune.data.db.PlaylistEntity
 import com.arclune.data.db.PlaylistSongDao
 import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.data.sources.LocalMusicSource
+import com.arclune.data.sources.SavedProviderTrackDataSource
 import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
 import com.arclune.domain.model.Playlist
@@ -29,37 +30,38 @@ import javax.inject.Singleton
  *   [LocalMusicSource] (MediaStore device songs, SongSource.DEVICE)
  *     UNION
  *   [DownloadedMediaDataSource] (completed ARCLUNE downloads, SongSource.ARCLUNE_DOWNLOAD)
+ *     UNION
+ *   [SavedProviderTrackDataSource] (saved provider tracks, SongSource.ARCLUNE_DOWNLOAD)
  *
  * MediaStore remains source of truth for device-owned music.
  * ARCLUNE download records remain source of truth for ARCLUNE-owned downloads.
+ * Saved provider tracks remain source of truth for saved catalog entries.
  * Songs are never duplicated between sources: each source owns its identity space.
  */
 @Singleton
 class MusicRepositoryImpl @Inject constructor(
     private val localMusicSource: LocalMusicSource,
     private val downloadedMediaDataSource: DownloadedMediaDataSource,
+    private val savedProviderTrackDataSource: SavedProviderTrackDataSource,
     private val favoriteDao: FavoriteDao,
     private val playlistDao: PlaylistDao,
     private val playlistSongDao: PlaylistSongDao,
     private val historyDao: HistoryDao
 ) : MusicRepository {
 
-    // ── Unified song list (device + downloaded) ───────────────────────────────
+    // ── Unified song list (device + downloaded + saved provider tracks) ────────────
 
     /**
-     * Reactive flow that emits the merged union of device songs and completed
-     * ARCLUNE downloads. Re-emits whenever either source changes.
-     *
-     * Note: the current MediaStore source is a one-shot snapshot. The
-     * DownloadedMediaDataSource is reactive (Room-backed). The combine
-     * ensures a new emission on every download state change.
+     * Reactive flow that emits the merged union of device songs, completed
+     * ARCLUNE downloads, and saved provider tracks. Re-emits whenever any source changes.
      */
     override fun getSongs(): Flow<List<Song>> =
         combine(
             flow { emit(localMusicSource.getSongs()) },
-            downloadedMediaDataSource.observeDownloadedSongs()
-        ) { deviceSongs, downloadedSongs ->
-            deviceSongs + downloadedSongs
+            downloadedMediaDataSource.observeDownloadedSongs(),
+            savedProviderTrackDataSource.observeSavedTracks()
+        ) { deviceSongs, downloadedSongs, savedTracks ->
+            deviceSongs + downloadedSongs + savedTracks
         }
 
     override fun getAlbums(): Flow<List<Album>> =
@@ -99,7 +101,7 @@ class MusicRepositoryImpl @Inject constructor(
 
     /**
      * Recently played songs, resolved against the unified library so that
-     * ARCLUNE downloads appear correctly in history surfaces.
+     * ARCLUNE downloads and saved provider tracks appear correctly in history surfaces.
      */
     override fun getRecentlyPlayedSongs(): Flow<List<Song>> =
         historyDao.observeRecentSongIds(50).map { ids ->
@@ -107,7 +109,8 @@ class MusicRepositoryImpl @Inject constructor(
             else {
                 val device = try { localMusicSource.getSongs() } catch (_: Exception) { emptyList() }
                 val downloaded = try { downloadedMediaDataSource.getDownloadedSongs() } catch (_: Exception) { emptyList() }
-                val allSongs = device + downloaded
+                val saved = try { savedProviderTrackDataSource.getSavedTracks() } catch (_: Exception) { emptyList() }
+                val allSongs = device + downloaded + saved
                 val map = allSongs.associateBy { it.id.value }
                 ids.mapNotNull { map[it] }
             }
@@ -141,19 +144,20 @@ class MusicRepositoryImpl @Inject constructor(
     }
 
     /**
-     * Playlist songs resolved against the unified library (device + downloaded).
+     * Playlist songs resolved against the unified library (device + downloaded + saved provider tracks).
      * A stale reference (song deleted from device or download removed) is silently
      * dropped (mapNotNull), consistent with the existing Phase 7 behavior.
      */
     override fun getPlaylistSongs(playlistId: Long): Flow<List<Song>> =
         combine(
             playlistSongDao.observeSongs(playlistId),
-            downloadedMediaDataSource.observeDownloadedSongs()
-        ) { playlistEntities, downloadedSongs ->
+            downloadedMediaDataSource.observeDownloadedSongs(),
+            savedProviderTrackDataSource.observeSavedTracks()
+        ) { playlistEntities, downloadedSongs, savedTracks ->
             if (playlistEntities.isEmpty()) emptyList()
             else {
                 val device = try { localMusicSource.getSongs() } catch (_: Exception) { emptyList() }
-                val allSongs = device + downloadedSongs
+                val allSongs = device + downloadedSongs + savedTracks
                 val map = allSongs.associateBy { it.id.value }
                 playlistEntities.mapNotNull { map[it.songId] }
             }

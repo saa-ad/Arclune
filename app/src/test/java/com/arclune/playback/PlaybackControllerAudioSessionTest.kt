@@ -36,7 +36,14 @@ class PlaybackControllerAudioSessionTest {
         mockContext = Mockito.mock(Context::class.java)
         queueManager = QueueManager()
         audioSessionBroadcaster = AudioSessionBroadcaster()
-        controller = PlaybackControllerImpl(mockContext, queueManager, audioSessionBroadcaster, testDispatcher)
+        controller = PlaybackControllerImpl(
+            mockContext,
+            queueManager,
+            audioSessionBroadcaster,
+            emptyList(),
+            testDispatcher,
+            testDispatcher
+        )
     }
 
     @After
@@ -160,5 +167,35 @@ class PlaybackControllerAudioSessionTest {
         audioSessionBroadcaster.onSessionId(0)
         testDispatcher.scheduler.advanceUntilIdle()
         assertThat(controller.playbackState.value.audioSessionId).isEqualTo(0)
+    }
+
+    @Test
+    fun delayedSessionAcquisition_fromBroadcaster_updatesPlaybackState() {
+        // Broadcaster starts at 0 (initial unready state)
+        assertThat(controller.playbackState.value.audioSessionId).isEqualTo(0)
+
+        // Multiple 0 emissions while unready do not trigger resets
+        audioSessionBroadcaster.onSessionId(0)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(controller.playbackState.value.audioSessionId).isEqualTo(0)
+
+        // Delayed valid session arrives from service
+        audioSessionBroadcaster.onSessionId(7777)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(controller.playbackState.value.audioSessionId).isEqualTo(7777)
+        assertThat(getCurrentSession()).isEqualTo(7777)
+    }
+
+    @Test
+    fun sessionTransitions_propagateCorrectlyAcrossTrackChanges() {
+        // Track 1
+        audioSessionBroadcaster.onSessionId(1001)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(controller.playbackState.value.audioSessionId).isEqualTo(1001)
+
+        // Track 2 with different session
+        audioSessionBroadcaster.onSessionId(1002)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(controller.playbackState.value.audioSessionId).isEqualTo(1002)
     }
 }

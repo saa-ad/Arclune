@@ -1,7 +1,8 @@
 package com.arclune.data.discovery
 
 import com.arclune.data.discovery.itunes.ItunesApiService
-import com.arclune.data.discovery.itunes.ItunesDiscoveryDataSource
+import com.arclune.data.discovery.jamendo.JamendoMusicProvider
+import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.repository.DiscoveryRepository
 import com.arclune.data.repository.DiscoveryRepositoryImpl
 import dagger.Binds
@@ -54,6 +55,17 @@ object NetworkModule {
     @Singleton
     fun provideItunesApiService(retrofit: Retrofit): ItunesApiService =
         retrofit.create(ItunesApiService::class.java)
+
+    /**
+     * Exposes the concrete [MusicProvider] implementations as an injectable list
+     * for composite routing (SongResolver, playback/download adapters, discovery).
+     * Add new providers here as they are implemented.
+     */
+    @Provides
+    @Singleton
+    fun provideMusicProviderList(
+        jamendo: JamendoMusicProvider
+    ): List<MusicProvider> = listOf(jamendo)
 }
 
 @Module
@@ -62,9 +74,15 @@ abstract class DiscoveryModule {
 
     @Binds
     @Singleton
-    abstract fun bindDiscoveryDataSource(
-        impl: ItunesDiscoveryDataSource
+    abstract fun bindCompositeDiscoveryDataSource(
+        impl: CompositeDiscoveryDataSource
     ): DiscoveryDataSource
+
+    @Binds
+    @Singleton
+    abstract fun bindJamendoMusicProvider(
+        impl: JamendoMusicProvider
+    ): MusicProvider
 
     @Binds
     @Singleton

@@ -18,5 +18,13 @@ data class Song(
     val dateAdded: Long = 0L,
     val sizeBytes: Long = 0L,
     val displayName: String? = null,
-    val relativePath: String? = null
-)
+    val relativePath: String? = null,
+    /** Provider ID for saved catalog tracks (e.g., "jamendo", "itunes") */
+    val providerId: String? = null,
+    /** Provider-specific track ID for saved catalog tracks */
+    val providerTrackId: String? = null
+) {
+    /** Whether this song is a saved provider track that needs stream resolution */
+    val isSavedProviderTrack: Boolean
+        get() = providerId != null && providerTrackId != null && uri == Uri.EMPTY
+}

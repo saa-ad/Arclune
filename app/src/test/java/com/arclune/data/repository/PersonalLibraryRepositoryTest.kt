@@ -7,6 +7,7 @@ import com.arclune.core.model.MediaId
 import com.arclune.data.db.ArcluneDatabase
 import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.data.sources.LocalMusicSource
+import com.arclune.data.sources.SavedProviderTrackDataSource
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
@@ -48,9 +49,15 @@ class PersonalLibraryRepositoryTest {
         downloadedMediaDataSource = Mockito.mock(DownloadedMediaDataSource::class.java)
         whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(emptyList()))
         runTest { whenever(downloadedMediaDataSource.getDownloadedSongs()).thenReturn(emptyList()) }
+        val savedProviderTrackDataSource = SavedProviderTrackDataSource(
+            db.savedProviderTrackDao(),
+            emptyList(),
+            Dispatchers.Default
+        )
         repository = MusicRepositoryImpl(
             localSource,
             downloadedMediaDataSource,
+            savedProviderTrackDataSource,
             db.favoriteDao(),
             db.playlistDao(),
             db.playlistSongDao(),

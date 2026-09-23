@@ -8,6 +8,7 @@ import com.arclune.data.db.PlaylistDao
 import com.arclune.data.db.PlaylistSongDao
 import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.data.sources.LocalMusicSource
+import com.arclune.data.sources.SavedProviderTrackDataSource
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
@@ -24,6 +25,7 @@ class MusicRepositoryTest {
     private val dummyUri: Uri = Mockito.mock(Uri::class.java)
     private lateinit var localMusicSource: LocalMusicSource
     private lateinit var downloadedMediaDataSource: DownloadedMediaDataSource
+    private lateinit var savedProviderTrackDataSource: SavedProviderTrackDataSource
     private lateinit var repository: MusicRepositoryImpl
     private lateinit var favoriteDao: FavoriteDao
     private lateinit var playlistDao: PlaylistDao
@@ -68,6 +70,7 @@ class MusicRepositoryTest {
         )
         localMusicSource = LocalMusicSource(testSongs)
         downloadedMediaDataSource = Mockito.mock(DownloadedMediaDataSource::class.java)
+        savedProviderTrackDataSource = Mockito.mock(SavedProviderTrackDataSource::class.java)
         favoriteDao = Mockito.mock(FavoriteDao::class.java)
         playlistDao = Mockito.mock(PlaylistDao::class.java)
         playlistSongDao = Mockito.mock(PlaylistSongDao::class.java)
@@ -79,8 +82,11 @@ class MusicRepositoryTest {
         whenever(playlistDao.observePlaylists()).thenReturn(flowOf(emptyList()))
         // Phase 10: default stub — no downloaded songs, so existing tests see only device songs
         whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(emptyList()))
+        // Default stub — no saved provider tracks
+        whenever(savedProviderTrackDataSource.observeSavedTracks()).thenReturn(flowOf(emptyList()))
+        runTest { whenever(savedProviderTrackDataSource.getSavedTracks()).thenReturn(emptyList()) }
 
-        repository = MusicRepositoryImpl(localMusicSource, downloadedMediaDataSource, favoriteDao, playlistDao, playlistSongDao, historyDao)
+        repository = MusicRepositoryImpl(localMusicSource, downloadedMediaDataSource, savedProviderTrackDataSource, favoriteDao, playlistDao, playlistSongDao, historyDao)
     }
 
     @Test

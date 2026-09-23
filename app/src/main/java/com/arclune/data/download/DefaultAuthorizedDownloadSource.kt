@@ -7,7 +7,8 @@ import javax.inject.Singleton
 
 @Singleton
 class DefaultAuthorizedDownloadSource @Inject constructor(
-    private val demoSource: DemoAuthorizedDownloadSource
+    private val demoSource: DemoAuthorizedDownloadSource,
+    private val providerSource: ProviderDownloadSource
 ) : AuthorizedDownloadSource {
     override suspend fun getCapability(item: DiscoveryItem): DownloadCapability {
         // Check demo first (authorized test content)
@@ -15,8 +16,8 @@ class DefaultAuthorizedDownloadSource @Inject constructor(
         if (demoCapability is DownloadCapability.Downloadable) {
             return demoCapability
         }
-        // All other providers (including iTunes) are not downloadable in Phase 9
-        // Do NOT treat previewUrl as downloadable
-        return DownloadCapability.NotDownloadable
+
+        // Check provider sources (Jamendo, etc.) for authorized downloads
+        return providerSource.getCapability(item)
     }
 }

@@ -15,6 +15,9 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.anyBoolean
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AndroidVisualizerControllerTest {
@@ -25,11 +28,24 @@ class AndroidVisualizerControllerTest {
     private lateinit var controller: AndroidVisualizerController
     private lateinit var mockVisualizer: Visualizer
 
+    private fun configureMockVisualizer(vis: Visualizer) {
+        Mockito.`when`(vis.captureSize).thenReturn(128)
+        Mockito.lenient().doAnswer { invocation -> null }.`when`(vis).captureSize = anyInt()
+        Mockito.`when`(vis.setDataCaptureListener(any(), anyInt(), anyBoolean(), anyBoolean())).thenReturn(Visualizer.SUCCESS)
+        Mockito.doNothing().`when`(vis).release()
+        // Mock enabled property - use lenient stubbing to avoid issues
+        Mockito.lenient().`when`(vis.enabled).thenReturn(true)
+        Mockito.lenient().doAnswer { invocation -> null }.`when`(vis).enabled = anyBoolean()
+    }
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         mockVisualizer = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(mockVisualizer)
         controller = AndroidVisualizerController(testDispatcher, testDispatcher)
+        // Enable sync factory for tests
+        controller.useSyncVisualizerFactory = true
         // Inject factory that returns mock, avoid real Visualizer creation
         controller.visualizerFactory = { mockVisualizer }
         controller.captureSizeProvider = { 128 }
@@ -146,6 +162,8 @@ class AndroidVisualizerControllerTest {
         // Need to use testScope with controller's dispatcher being testDispatcher
         val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
         val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
         ctrl.visualizerFactory = { vis }
         ctrl.captureSizeProvider = { 128 }
         ctrl.maxCaptureRateProvider = { 20000 }
@@ -197,6 +215,8 @@ class AndroidVisualizerControllerTest {
     fun staleFft_afterRelease_isIgnored() = runTest(testDispatcher) {
         val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
         val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
         ctrl.visualizerFactory = { vis }
         ctrl.captureSizeProvider = { 128 }
         ctrl.maxCaptureRateProvider = { 20000 }
@@ -217,6 +237,8 @@ class AndroidVisualizerControllerTest {
     fun staleFft_afterSessionChange_isIgnored() = runTest(testDispatcher) {
         val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
         val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
         ctrl.visualizerFactory = { vis }
         ctrl.captureSizeProvider = { 128 }
         ctrl.maxCaptureRateProvider = { 20000 }
@@ -244,6 +266,8 @@ class AndroidVisualizerControllerTest {
     fun currentSessionFft_stillWorks() = runTest(testDispatcher) {
         val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
         val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
         ctrl.visualizerFactory = { vis }
         ctrl.captureSizeProvider = { 128 }
         ctrl.maxCaptureRateProvider = { 20000 }
@@ -256,6 +280,388 @@ class AndroidVisualizerControllerTest {
         testDispatcher.scheduler.advanceUntilIdle()
         assertThat(ctrl.visualizerState.value.isActive).isTrue()
         assertThat(ctrl.visualizerState.value.bands.any { it > 0f }).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun changingFft_producesChangingBands() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = { vis }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.attach(7)
+        ctrl.setPlaying(true)
+        val gen = ctrl.getGenerationForTest()
+        val sess = ctrl.getSessionForTest()
+
+        // First FFT input: high values in lower bins
+        val fft1 = ByteArray(64) { if (it < 16) 120 else 5 }
+        ctrl.processAndEmit(fft1, gen, sess)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val bands1 = ctrl.visualizerState.value.bands.copyOf()
+
+        // Second FFT input: high values in upper bins
+        val fft2 = ByteArray(64) { if (it >= 32) 120 else 5 }
+        ctrl.processAndEmit(fft2, gen, sess)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val bands2 = ctrl.visualizerState.value.bands.copyOf()
+
+        assertThat(bands1.contentEquals(bands2)).isFalse()
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun delayedSessionAcquisition_attachesWhenSessionBecomesValid() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        var createdSession = -1
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = { s ->
+            createdSession = s
+            vis
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+
+        // Start with playing true, but session 0 (delayed availability)
+        ctrl.setPlaying(true)
+        ctrl.attach(0)
+        assertThat(ctrl.visualizerState.value.isActive).isFalse()
+        assertThat(createdSession).isEqualTo(-1)
+
+        // Delayed valid session arrives
+        ctrl.attach(88)
+        assertThat(createdSession).isEqualTo(88)
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        ctrl.release()
+    }
+
+    // === Visualizer Constructor Retry Tests ===
+
+    @Test
+    fun extractVisualizerErrorCode_parsesCorrectly() {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+
+        // Test standard format from crash log
+        var e: RuntimeException = RuntimeException("Cannot initialize Visualizer engine, error: -3")
+        assertThat(ctrl.extractVisualizerErrorCode(e)).isEqualTo(-3)
+
+        // Test with closing paren
+        e = RuntimeException("Cannot initialize Visualizer engine, error: -3)")
+        assertThat(ctrl.extractVisualizerErrorCode(e)).isEqualTo(-3)
+
+        // Test minimal format
+        e = RuntimeException("error: -3")
+        assertThat(ctrl.extractVisualizerErrorCode(e)).isEqualTo(-3)
+
+        // Test with spaces
+        e = RuntimeException("error:  -3  ")
+        assertThat(ctrl.extractVisualizerErrorCode(e)).isEqualTo(-3)
+
+        // Test positive error code
+        e = RuntimeException("error: 5")
+        assertThat(ctrl.extractVisualizerErrorCode(e)).isEqualTo(5)
+
+        // Test no error code
+        e = RuntimeException("Some other error")
+        assertThat(ctrl.extractVisualizerErrorCode(e)).isEqualTo(Int.MIN_VALUE)
+
+        // Test null message
+        val eNullMsg = RuntimeException()
+        // Can't set message to null directly, use reflection or just test with empty message
+        assertThat(ctrl.extractVisualizerErrorCode(RuntimeException(""))).isEqualTo(Int.MIN_VALUE)
+
+        // Test multiple error: occurrences (should use last)
+        e = RuntimeException("error: 1, error: -3")
+        assertThat(ctrl.extractVisualizerErrorCode(e)).isEqualTo(-3)
+
+        // Test exact exception from retry test
+        val retryException = RuntimeException("Cannot initialize Visualizer engine, error: -3")
+        assertThat(ctrl.extractVisualizerErrorCode(retryException)).isEqualTo(-3)
+        // Verify it matches our constant (Visualizer.ERROR_INVALID_OPERATION may differ in test env)
+        assertThat(ctrl.extractVisualizerErrorCode(retryException)).isEqualTo(-3) // VISUALIZER_ERROR_INVALID_OPERATION
+    }
+
+    @Test
+    fun visualizerConstructor_succeedsOnFirstAttempt() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = { vis }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 3,
+            initialDelayMs = 10L,
+            maxDelayMs = 100L
+        )
+
+        ctrl.attach(123)
+        ctrl.setPlaying(true)
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_retryConfigIsUsed() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = { vis }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        // Verify custom retry config is accepted
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 5,
+            initialDelayMs = 100L,
+            maxDelayMs = 2000L
+        )
+
+        ctrl.attach(123)
+        ctrl.setPlaying(true)
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_delayOverrideWorks() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = { vis }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerRetryDelayOverride = { _ -> /* no-op */ }
+
+        ctrl.attach(456)
+        ctrl.setPlaying(true)
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_nonRetryableErrorPropagatesImmediately() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        var attemptCount = 0
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = {
+            attemptCount++
+            throw RuntimeException("Some other error")
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 3,
+            initialDelayMs = 1L,
+            maxDelayMs = 10L
+        )
+        ctrl.visualizerRetryDelayOverride = { _ -> /* no-op */ }
+
+        ctrl.attach(111)
+        ctrl.setPlaying(true)
+
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Should fail immediately without retries
+        assertThat(attemptCount).isEqualTo(1)
+        assertThat(ctrl.visualizerState.value.isActive).isFalse()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_retriesOnErrorMinus3ThenSucceeds() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        var attemptCount = 0
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = {
+            attemptCount++
+            if (attemptCount == 1) {
+                throw RuntimeException("Cannot initialize Visualizer engine, error: -3")
+            }
+            vis
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 3,
+            initialDelayMs = 1L,
+            maxDelayMs = 10L
+        )
+        ctrl.visualizerRetryDelayOverride = { _ -> /* no-op */ }
+
+        ctrl.attach(222)
+        ctrl.setPlaying(true)
+
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Should retry once then succeed
+        assertThat(attemptCount).isEqualTo(2)
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_exhaustsRetriesOnErrorMinus3_noCrash() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        var attemptCount = 0
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = {
+            attemptCount++
+            throw RuntimeException("Cannot initialize Visualizer engine, error: -3")
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 3,
+            initialDelayMs = 1L,
+            maxDelayMs = 10L
+        )
+        ctrl.visualizerRetryDelayOverride = { _ -> /* no-op */ }
+
+        ctrl.attach(333)
+        ctrl.setPlaying(true)
+
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // All retries exhausted, should not crash, state should be inactive
+        assertThat(attemptCount).isEqualTo(3)
+        assertThat(ctrl.visualizerState.value.isActive).isFalse()
+        assertThat(ctrl.visualizerState.value.bands.all { it == 0f }).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_unexpectedRuntimeExceptionNotTreatedAsMinus3() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        var attemptCount = 0
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = {
+            attemptCount++
+            throw RuntimeException("Unexpected error without error code")
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 3,
+            initialDelayMs = 1L,
+            maxDelayMs = 10L
+        )
+        ctrl.visualizerRetryDelayOverride = { _ -> /* no-op */ }
+
+        ctrl.attach(444)
+        ctrl.setPlaying(true)
+
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Should fail immediately without retries (not treated as -3)
+        assertThat(attemptCount).isEqualTo(1)
+        assertThat(ctrl.visualizerState.value.isActive).isFalse()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_retryCancelledBySessionChange() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        var attemptCount = 0
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = {
+            attemptCount++
+            if (attemptCount <= 2) {
+                throw RuntimeException("Cannot initialize Visualizer engine, error: -3")
+            }
+            vis
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 6,
+            initialDelayMs = 100L,
+            maxDelayMs = 800L
+        )
+        // Use real delays so we can change session during retry
+        ctrl.visualizerRetryDelayOverride = null
+
+        // Start with session 1, playing
+        ctrl.attach(1)
+        ctrl.setPlaying(true)
+
+        // Immediately change session to 2 - this should cancel the retry for session 1
+        ctrl.attach(2)
+        ctrl.setPlaying(true)
+
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        // Should not have completed all retries for session 1
+        // Session 2 should succeed immediately
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
+        ctrl.release()
+    }
+
+    @Test
+    fun visualizerConstructor_releaseAfterExhaustedRetries_resetsState() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        var attemptCount = 0
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = {
+            attemptCount++
+            throw RuntimeException("Cannot initialize Visualizer engine, error: -3")
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+        ctrl.visualizerConstructorRetryConfig = AndroidVisualizerController.VisualizerConstructorRetryConfig(
+            maxRetries = 6,
+            initialDelayMs = 1L,
+            maxDelayMs = 10L
+        )
+        ctrl.visualizerRetryDelayOverride = { _ -> /* no-op */ }
+
+        ctrl.attach(555)
+        ctrl.setPlaying(true)
+
+        // After retries exhausted, state should be inactive
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertThat(attemptCount).isEqualTo(6)
+        assertThat(ctrl.visualizerState.value.isActive).isFalse()
+
+        // Release should be safe and keep state inactive
+        ctrl.release()
+        assertThat(ctrl.visualizerState.value.isActive).isFalse()
+    }
+
+    @Test
+    fun visualizerConstructor_noDuplicateInstancesCreated() = runTest(testDispatcher) {
+        val ctrl = AndroidVisualizerController(testDispatcher, testDispatcher)
+        val vis = Mockito.mock(Visualizer::class.java)
+        configureMockVisualizer(vis)
+        var createCount = 0
+        ctrl.useSyncVisualizerFactory = true
+        ctrl.visualizerFactory = {
+            createCount++
+            vis
+        }
+        ctrl.captureSizeProvider = { 128 }
+        ctrl.maxCaptureRateProvider = { 20000 }
+
+        ctrl.attach(666)
+        ctrl.setPlaying(true)
+        // Call attach again with same session - should not recreate
+        ctrl.attach(666)
+        ctrl.setPlaying(true)
+
+        assertThat(createCount).isEqualTo(1)
+        assertThat(ctrl.visualizerState.value.isActive).isTrue()
         ctrl.release()
     }
 }

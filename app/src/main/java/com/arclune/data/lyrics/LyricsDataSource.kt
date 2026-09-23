@@ -10,6 +10,8 @@ import com.arclune.domain.model.Song
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.charset.StandardCharsets
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -67,7 +69,15 @@ class LyricsDataSource @Inject constructor(
             }
         }
 
-        // Strategy 2: MediaStore sidecar discovery
+        // Strategy 2: ARCLUNE_DOWNLOAD — private filesystem sidecar discovery
+        // Must run before MediaStore lookup since ARCLUNE_DOWNLOAD songs are not in MediaStore
+        if (song.source == com.arclune.domain.model.SongSource.ARCLUNE_DOWNLOAD) {
+            return@withContext findDownloadedSidecarLrc(song)
+        }
+
+        // Strategy 3: MediaStore sidecar discovery (DEVICE songs only)
+        // Use the song's exact MediaStore URI to resolve the exact audio row,
+        // then derive the adjacent LRC. This avoids duplicate-file collisions.
         val (displayName, relativePath) = resolveAudioDisplayInfo(song)
             ?: return@withContext null
 
@@ -81,7 +91,7 @@ class LyricsDataSource @Inject constructor(
 
         val lrcUri = findSidecarLrcUri(lrcDisplayName, relativePath) ?: return@withContext null
 
-        try {
+        return@withContext try {
             context.contentResolver.openInputStream(lrcUri)?.use { stream ->
                 stream.bufferedReader(Charsets.UTF_8).readText()
             }
@@ -91,18 +101,49 @@ class LyricsDataSource @Inject constructor(
     }
 
     /**
-     * Resolves the audio file's DISPLAY_NAME and RELATIVE_PATH.
-     * Prefers values already cached on [Song] (populated by [MediaStoreDataSource]),
-     * otherwise queries [Song.uri] directly. Returns null if display name cannot
-     * be determined.
+     * Finds a sidecar .lrc file for an ARCLUNE_DOWNLOAD song in the app-private downloads directory.
+     * The song.uri is a file:// URI pointing to the audio file.
+     * The .lrc file is expected in the same directory with the same base name.
      */
-    private fun resolveAudioDisplayInfo(song: Song): Pair<String?, String?>? {
-        // Fast path: Song already carries the fields from MediaStoreDataSource
-        if (song.displayName != null) {
-            return Pair(song.displayName, song.relativePath)
+    private fun findDownloadedSidecarLrc(song: Song): String? {
+        val audioFile = try {
+            // song.uri is a file:// URI for downloaded songs
+            if (song.uri.scheme != "file") return null
+            File(song.uri.path!!)
+        } catch (_: Exception) {
+            return null
         }
 
-        // Fallback: query the audio's own MediaStore entry for its metadata
+        if (!audioFile.exists() || !audioFile.isFile) return null
+
+        val parentDir = audioFile.parentFile ?: return null
+        val baseName = audioFile.nameWithoutExtension
+        if (baseName.isBlank()) return null
+
+        val lrcFile = File(parentDir, "$baseName.lrc")
+        if (!lrcFile.exists() || !lrcFile.isFile) return null
+
+        return try {
+            lrcFile.readText(StandardCharsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Resolves the audio file's DISPLAY_NAME and RELATIVE_PATH by querying
+     * the exact MediaStore row identified by [song.uri].
+     * This ensures the correct row is used even when duplicate filenames exist
+     * in different directories.
+     *
+     * Returns null if the URI is not a MediaStore URI or the query fails.
+     */
+    private fun resolveAudioDisplayInfo(song: Song): Pair<String?, String?>? {
+        // Only handle MediaStore content URIs
+        if (!isMediaStoreAudioUri(song.uri)) {
+            return null
+        }
+
         return try {
             context.contentResolver.query(
                 song.uri,
@@ -124,6 +165,17 @@ class LyricsDataSource @Inject constructor(
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Checks if the URI is a MediaStore audio content URI.
+     */
+    private fun isMediaStoreAudioUri(uri: Uri): Boolean {
+        return uri.scheme == "content" &&
+            uri.authority != null &&
+            (uri.authority!!.contains("media") || uri.authority!!.contains("MediaStore")) &&
+            uri.path != null &&
+            uri.path!!.contains("audio")
     }
 
     /**

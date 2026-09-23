@@ -24,7 +24,7 @@ object DatabaseModule {
             ArcluneDatabase::class.java,
             "arclune.db"
         )
-            .addMigrations(ArcluneDatabase.MIGRATION_1_2)
+            .addMigrations(ArcluneDatabase.MIGRATION_1_2, ArcluneDatabase.MIGRATION_2_3)
             .build()
     }
 
@@ -42,6 +42,10 @@ object DatabaseModule {
 
     @Provides
     fun provideDownloadDao(db: ArcluneDatabase): DownloadDao = db.downloadDao()
+
+    @Provides
+    fun provideSavedProviderTrackDao(db: ArcluneDatabase): SavedProviderTrackDao =
+        db.savedProviderTrackDao()
 
     @Provides
     @Singleton

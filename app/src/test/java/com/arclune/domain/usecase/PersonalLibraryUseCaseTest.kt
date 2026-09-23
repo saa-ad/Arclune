@@ -8,9 +8,11 @@ import com.arclune.data.db.ArcluneDatabase
 import com.arclune.data.download.DownloadedMediaDataSource
 import com.arclune.data.repository.MusicRepositoryImpl
 import com.arclune.data.sources.LocalMusicSource
+import com.arclune.data.sources.SavedProviderTrackDataSource
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -57,7 +59,12 @@ class PersonalLibraryUseCaseTest {
         val downloadedMediaDataSource = Mockito.mock(DownloadedMediaDataSource::class.java)
         whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(emptyList()))
         runTest { whenever(downloadedMediaDataSource.getDownloadedSongs()).thenReturn(emptyList()) }
-        repo = MusicRepositoryImpl(local, downloadedMediaDataSource, db.favoriteDao(), db.playlistDao(), db.playlistSongDao(), db.historyDao())
+        val savedProviderTrackDataSource = SavedProviderTrackDataSource(
+            db.savedProviderTrackDao(),
+            emptyList(),
+            Dispatchers.Default
+        )
+        repo = MusicRepositoryImpl(local, downloadedMediaDataSource, savedProviderTrackDataSource, db.favoriteDao(), db.playlistDao(), db.playlistSongDao(), db.historyDao())
 
         toggleFav = ToggleFavoriteUseCase(repo)
         observeFav = ObserveIsFavoriteUseCase(repo)

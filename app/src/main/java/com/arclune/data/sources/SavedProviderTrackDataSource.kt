@@ -1,0 +1,134 @@
+package com.arclune.data.sources
+
+import android.net.Uri
+import com.arclune.core.common.ArcluneDispatchers
+import com.arclune.core.common.Dispatcher
+import com.arclune.core.model.MediaId
+import com.arclune.data.db.SavedProviderTrackDao
+import com.arclune.data.db.SavedProviderTrackEntity
+import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
+import com.arclune.domain.provider.MusicProvider
+import com.arclune.domain.provider.ProviderTrack
+import com.google.gson.Gson
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Resolves saved provider tracks into playable [Song] objects.
+ * Delegates to the appropriate [MusicProvider] for stream URL resolution.
+ */
+@Singleton
+class SavedProviderTrackDataSource @Inject constructor(
+    private val savedTrackDao: SavedProviderTrackDao,
+    private val providers: List<@JvmSuppressWildcards MusicProvider>,
+    @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
+) {
+
+    /**
+     * Reactive stream of currently valid saved provider tracks as playable Songs.
+     * Emits a new list whenever the saved tracks table changes.
+     */
+    fun observeSavedTracks(): Flow<List<Song>> =
+        savedTrackDao.observeAll().map { entities ->
+            entities.mapNotNull { it.toSong(providers) }
+        }
+
+    /**
+     * One-shot snapshot of currently valid saved provider tracks as playable Songs.
+     */
+    suspend fun getSavedTracks(): List<Song> = withContext(ioDispatcher) {
+        val entities = savedTrackDao.observeAll().first()
+        entities.mapNotNull { it.toSong(providers) }
+    }
+
+    /**
+     * Save a provider track to the local library.
+     * Returns the saved entity ID.
+     */
+    suspend fun saveTrack(track: ProviderTrack): Long = withContext(ioDispatcher) {
+        val existing = savedTrackDao.findByProviderTrack(track.providerId, track.providerTrackId)
+        if (existing != null) {
+            return@withContext existing.id
+        }
+
+        val entity = track.toEntity()
+        savedTrackDao.insert(entity)
+    }
+
+    /**
+     * Remove a saved track from the library.
+     */
+    suspend fun removeTrack(provider: String, providerTrackId: String) = withContext(ioDispatcher) {
+        val existing = savedTrackDao.findByProviderTrack(provider, providerTrackId)
+        existing?.let { savedTrackDao.delete(it.id) }
+    }
+
+    /**
+     * Check if a provider track is saved.
+     */
+    suspend fun isSaved(provider: String, providerTrackId: String): Boolean = withContext(ioDispatcher) {
+        savedTrackDao.findByProviderTrack(provider, providerTrackId) != null
+    }
+
+    /**
+     * Get saved track by ID for playback resolution.
+     */
+    suspend fun getSavedTrackById(id: Long): Song? = withContext(ioDispatcher) {
+        val entity = savedTrackDao.getById(id)
+        entity?.toSong(providers)
+    }
+
+    private fun SavedProviderTrackEntity.toSong(providers: List<MusicProvider>): Song? {
+        val musicProvider = providers.find { it.providerId == this.provider }
+        if (musicProvider == null) return null
+
+        // Stable identity: "saved_${entity.id}" is deterministic across restarts
+        val songId = MediaId("saved_$id")
+        val artworkUri = artworkUrl?.let { Uri.parse(it) }
+
+        return Song(
+            id = songId,
+            title = title,
+            artist = artist,
+            album = album?.takeIf { it.isNotBlank() } ?: "Unknown Album",
+            durationMs = durationMs,
+            source = SongSource.ARCLUNE_DOWNLOAD,
+            uri = Uri.EMPTY, // Will be resolved at playback time via provider
+            artworkUri = artworkUri,
+            lyricsUri = null,
+            trackNumber = 0,
+            year = releaseDate?.take(4)?.toIntOrNull() ?: 0,
+            dateAdded = savedAt,
+            sizeBytes = 0L,
+            displayName = title,
+            relativePath = null,
+            providerId = musicProvider.providerId,
+            providerTrackId = providerTrackId
+        )
+    }
+}
+
+private fun ProviderTrack.toEntity(): SavedProviderTrackEntity {
+    val gson = Gson()
+    return SavedProviderTrackEntity(
+        provider = providerId,
+        providerTrackId = providerTrackId,
+        title = title,
+        artist = artist,
+        album = album,
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+        previewUrl = previewUrl,
+        genres = gson.toJson(genres),
+        releaseDate = releaseDate,
+        licenseUrl = licenseUrl,
+        extraMetadata = gson.toJson(extra),
+        savedAt = System.currentTimeMillis()
+    )
+}

@@ -12,6 +12,7 @@ import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
 import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.Song
+import com.arclune.domain.provider.MusicProvider
 import com.arclune.playback.mapper.PlaybackStateMapper
 import com.arclune.playback.mapper.SongMediaItemMapper
 import com.arclune.playback.queue.QueueManager
@@ -43,9 +44,12 @@ class PlaybackControllerImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val queueManager: QueueManager,
     private val audioSessionBroadcaster: AudioSessionBroadcaster,
-    @Dispatcher(ArcluneDispatchers.Main) private val mainDispatcher: CoroutineDispatcher
+    providers: List<@JvmSuppressWildcards MusicProvider>,
+    @Dispatcher(ArcluneDispatchers.Main) private val mainDispatcher: CoroutineDispatcher,
+    @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
 ) : PlaybackController {
 
+    private val songResolver = SongResolver(providers, ioDispatcher)
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
@@ -192,19 +196,21 @@ class PlaybackControllerImpl @Inject constructor(
 
     override suspend fun playQueue(songs: List<Song>, startIndex: Int) {
         if (songs.isEmpty()) return
+        // Resolve any saved provider tracks to get playable URIs
+        val resolvedSongs = songResolver.resolveQueue(songs)
         withContext(mainDispatcher) {
             val controller = getController()
-            val safeStartIndex = startIndex.coerceIn(0, songs.lastIndex)
-            queueManager.setQueue(songs, safeStartIndex)
+            val safeStartIndex = startIndex.coerceIn(0, resolvedSongs.lastIndex)
+            queueManager.setQueue(resolvedSongs, safeStartIndex)
 
-            val mediaItems = songs.map { SongMediaItemMapper.toMediaItem(it) }
+            val mediaItems = resolvedSongs.map { SongMediaItemMapper.toMediaItem(it) }
             controller.setMediaItems(mediaItems, safeStartIndex, 0L)
             controller.prepare()
             controller.play()
 
             _playbackState.update {
                 it.copy(
-                    currentSong = songs[safeStartIndex],
+                    currentSong = resolvedSongs[safeStartIndex],
                     isPlaying = true
                 )
             }
