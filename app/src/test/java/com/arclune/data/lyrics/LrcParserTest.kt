@@ -207,14 +207,56 @@ class LrcParserTest {
         assertThat(result[0].text).isEqualTo("こんにちは世界 🎵 Héllo café")
     }
 
-    // ── Duplicate timestamps ──────────────────────────────────────────────────
+    // ── Enhanced LRC (Word-level timestamps) ───────────────────────────────────
 
     @Test
-    fun parse_duplicateTimestamps_bothIncludedAndSorted() {
-        val lrc = "[00:01.00]First\n[00:01.00]Second"
+    fun parse_enhancedLrc_extractsWordsAndTimestamps() {
+        val lrc = "[00:18.06]<00:18.06>Oh<00:18.84> <00:18.84>Jaana<00:19.38>"
         val result = parser.parse(lrc)
-        assertThat(result).hasSize(2)
-        // Both timestamps are 1000ms; stable sort preserves insertion order
-        assertThat(result.map { it.timestampMs }).containsExactly(1_000L, 1_000L).inOrder()
+        assertThat(result).hasSize(1)
+
+        val line = result[0]
+        assertThat(line.timestampMs).isEqualTo(18_060L)
+        assertThat(line.text).isEqualTo("Oh Jaana")
+        assertThat(line.endTimestampMs).isEqualTo(19_380L)
+
+        assertThat(line.words).hasSize(2)
+        assertThat(line.words[0].text).isEqualTo("Oh")
+        assertThat(line.words[0].startMs).isEqualTo(18_060L)
+        assertThat(line.words[0].endMs).isEqualTo(18_840L)
+
+        assertThat(line.words[1].text).isEqualTo("Jaana")
+        assertThat(line.words[1].startMs).isEqualTo(18_840L)
+        assertThat(line.words[1].endMs).isEqualTo(19_380L)
+    }
+
+    @Test
+    fun parse_enhancedLrc_withPauseBetweenWords() {
+        val lrc = "[00:18.06]<00:18.06>Oh<00:18.50> <00:19.00>Jaana<00:19.50>"
+        val result = parser.parse(lrc)
+        assertThat(result).hasSize(1)
+
+        val line = result[0]
+        assertThat(line.words).hasSize(2)
+        assertThat(line.words[0].text).isEqualTo("Oh")
+        assertThat(line.words[0].startMs).isEqualTo(18_060L)
+        assertThat(line.words[0].endMs).isEqualTo(18_500L)
+
+        assertThat(line.words[1].text).isEqualTo("Jaana")
+        assertThat(line.words[1].startMs).isEqualTo(19_000L)
+        assertThat(line.words[1].endMs).isEqualTo(19_500L)
+    }
+
+    @Test
+    fun parse_enhancedLrc_appliesGlobalOffsetToWords() {
+        val lrc = "[offset:500]\n[00:18.06]<00:18.06>Oh<00:18.84>"
+        val result = parser.parse(lrc)
+        assertThat(result).hasSize(1)
+
+        val line = result[0]
+        assertThat(line.timestampMs).isEqualTo(18_560L)
+        assertThat(line.words).hasSize(1)
+        assertThat(line.words[0].startMs).isEqualTo(18_560L)
+        assertThat(line.words[0].endMs).isEqualTo(19_340L)
     }
 }

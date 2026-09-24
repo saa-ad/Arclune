@@ -12,5 +12,9 @@ data class DiscoveryItem(
     val album: String? = null,
     val artworkUrl: String? = null,
     val durationMs: Long = 0L,
-    val previewUrl: String? = null
+    val previewUrl: String? = null,
+    /** License URL for attribution-sensitive sources (ccMixter, Openverse), when available. */
+    val licenseUrl: String? = null,
+    /** Provider-specific metadata preserved through search (e.g. upstream source identity). */
+    val extra: Map<String, String> = emptyMap()
 )

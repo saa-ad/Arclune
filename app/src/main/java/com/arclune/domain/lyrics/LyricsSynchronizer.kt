@@ -42,4 +42,115 @@ object LyricsSynchronizer {
 
         return activeIndex
     }
+
+    data class LyricsSyncResult(
+        val activeLineIndex: Int,
+        val activeWordIndex: Int?,
+        val activeWordText: String?,
+        val isInstrumentalGap: Boolean
+    )
+
+    /**
+     * Resolves the complete synchronization state including active line index,
+     * active word index, active word text, and whether playback is currently in an
+     * instrumental gap.
+     */
+    fun resolveSyncState(lyrics: List<LyricsLine>, playbackPositionMs: Long): LyricsSyncResult {
+        val lineIndex = getActiveLineIndex(lyrics, playbackPositionMs)
+        if (lineIndex < 0 || lineIndex >= lyrics.size) {
+            return LyricsSyncResult(
+                activeLineIndex = -1,
+                activeWordIndex = null,
+                activeWordText = null,
+                isInstrumentalGap = lyrics.isNotEmpty()
+            )
+        }
+
+        val line = lyrics[lineIndex]
+        val lineEnd = line.endTimestampMs
+
+        // If current position exceeds explicit line endMs and next line has not started yet -> instrumental gap
+        if (lineEnd != null && playbackPositionMs > lineEnd) {
+            val nextLine = lyrics.getOrNull(lineIndex + 1)
+            if (nextLine == null || playbackPositionMs < nextLine.timestampMs) {
+                return LyricsSyncResult(
+                    activeLineIndex = lineIndex,
+                    activeWordIndex = null,
+                    activeWordText = null,
+                    isInstrumentalGap = true
+                )
+            }
+        }
+
+        if (line.words.isEmpty()) {
+            return LyricsSyncResult(
+                activeLineIndex = lineIndex,
+                activeWordIndex = null,
+                activeWordText = null,
+                isInstrumentalGap = false
+            )
+        }
+
+        // Before first word in the line
+        if (playbackPositionMs < line.words.first().startMs) {
+            return LyricsSyncResult(
+                activeLineIndex = lineIndex,
+                activeWordIndex = null,
+                activeWordText = null,
+                isInstrumentalGap = true
+            )
+        }
+
+        // Check each word
+        for (i in line.words.indices) {
+            val w = line.words[i]
+            if (playbackPositionMs in w.startMs..w.endMs) {
+                return LyricsSyncResult(
+                    activeLineIndex = lineIndex,
+                    activeWordIndex = i,
+                    activeWordText = w.text,
+                    isInstrumentalGap = false
+                )
+            }
+            // Micro-gap between word i and word i+1
+            if (i + 1 < line.words.size) {
+                val nextW = line.words[i + 1]
+                if (playbackPositionMs > w.endMs && playbackPositionMs < nextW.startMs) {
+                    return if (nextW.startMs - w.endMs <= 200) {
+                        LyricsSyncResult(
+                            activeLineIndex = lineIndex,
+                            activeWordIndex = i,
+                            activeWordText = w.text,
+                            isInstrumentalGap = false
+                        )
+                    } else {
+                        LyricsSyncResult(
+                            activeLineIndex = lineIndex,
+                            activeWordIndex = null,
+                            activeWordText = null,
+                            isInstrumentalGap = true
+                        )
+                    }
+                }
+            }
+        }
+
+        // Past the last word in this line
+        val lastWord = line.words.last()
+        if (playbackPositionMs > lastWord.endMs) {
+            return LyricsSyncResult(
+                activeLineIndex = lineIndex,
+                activeWordIndex = null,
+                activeWordText = null,
+                isInstrumentalGap = true
+            )
+        }
+
+        return LyricsSyncResult(
+            activeLineIndex = lineIndex,
+            activeWordIndex = null,
+            activeWordText = null,
+            isInstrumentalGap = false
+        )
+    }
 }

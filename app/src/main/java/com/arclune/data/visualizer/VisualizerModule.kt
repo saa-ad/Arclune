@@ -14,6 +14,6 @@ abstract class VisualizerModule {
     @Binds
     @Singleton
     abstract fun bindVisualizerController(
-        impl: AndroidVisualizerController
+        impl: PcmVisualizerController
     ): VisualizerController
 }

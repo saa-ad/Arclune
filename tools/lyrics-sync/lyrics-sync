@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runner for Arclune lyrics-sync tool using dedicated venv
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VENV_PYTHON="$SCRIPT_DIR/.venv/bin/python"
+
+if [ ! -f "$VENV_PYTHON" ]; then
+    echo "Error: Virtual environment not found at $VENV_PYTHON" >&2
+    echo "Please set up the venv before running lyrics-sync." >&2
+    exit 1
+fi
+
+exec "$VENV_PYTHON" "$SCRIPT_DIR/lyrics_sync.py" "$@"

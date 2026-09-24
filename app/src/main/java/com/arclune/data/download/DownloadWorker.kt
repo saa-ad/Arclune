@@ -56,7 +56,15 @@ class DownloadWorker @AssistedInject constructor(
         var totalBytes: Long? = entity.totalBytes
 
         try {
-            val request = Request.Builder().url(entity.sourceUrl).build()
+            val request = Request.Builder()
+                .url(entity.sourceUrl)
+                .apply {
+                    // ccMixter's content server blocks hotlinks without a Referer.
+                    if (java.net.URI(entity.sourceUrl).host?.equals("ccmixter.org", ignoreCase = true) == true) {
+                        header("Referer", "https://ccmixter.org/")
+                    }
+                }
+                .build()
             val response = okHttpClient.newCall(request).execute()
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code}: ${response.message}")

@@ -3,20 +3,29 @@ package com.arclune.ui.visualizer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.unit.dp
 import com.arclune.domain.visualizer.VisualizerMode
+import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.ui.theme.ArcluneTheme
+import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -40,8 +49,8 @@ import kotlin.math.sqrt
  */
 @Composable
 fun VisualizerCanvas(
-    bands: FloatArray,
-    isActive: Boolean,
+    visualizerStateProvider: () -> VisualizerState,
+    isPlaying: Boolean,
     mode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
     modifier: Modifier = Modifier
 ) {
@@ -53,11 +62,77 @@ fun VisualizerCanvas(
     // Read reduced-motion state in composable context
     val reducedMotion = ArcluneTheme.isReducedMotion
 
+    val renderBands = remember { FloatArray(VisualizerState.DEFAULT_BANDS) { 0f } }
+    val targetBands = remember { FloatArray(VisualizerState.DEFAULT_BANDS) { 0f } }
+    var frameTick by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) {
+            // Decay smoothly to zero then stop ticking
+            var decaying = true
+            while (isActive && decaying) {
+                withFrameNanos { frameTime ->
+                    var anyNonZero = false
+                    for (i in renderBands.indices) {
+                        renderBands[i] = renderBands[i] * 0.78f
+                        if (renderBands[i] > 0.005f) {
+                            anyNonZero = true
+                        } else {
+                            renderBands[i] = 0f
+                        }
+                    }
+                    frameTick = frameTime
+                    decaying = anyNonZero
+                }
+            }
+            return@LaunchedEffect
+        }
+
+        var lastFrameNanos = 0L
+        while (isActive && isPlaying) {
+            withFrameNanos { frameNanos ->
+                val dt = if (lastFrameNanos == 0L) 16_000_000L else (frameNanos - lastFrameNanos).coerceIn(4_000_000L, 50_000_000L)
+                lastFrameNanos = frameNanos
+
+                val state = visualizerStateProvider()
+                val stateActive = state.isActive
+                val srcBands = state.bands
+
+                if (stateActive && srcBands.isNotEmpty()) {
+                    val len = minOf(srcBands.size, targetBands.size)
+                    System.arraycopy(srcBands, 0, targetBands, 0, len)
+                } else {
+                    targetBands.fill(0f)
+                }
+
+                val dtSec = dt / 1_000_000_000f
+                val attackAlpha = (1f - kotlin.math.exp(-dtSec / 0.045f)).coerceIn(0f, 1f)
+                val decayAlpha = (1f - kotlin.math.exp(-dtSec / 0.20f)).coerceIn(0f, 1f)
+
+                for (i in renderBands.indices) {
+                    val target = targetBands[i]
+                    val current = renderBands[i]
+                    if (target > current) {
+                        renderBands[i] = current + (target - current) * attackAlpha
+                    } else {
+                        renderBands[i] = current + (target - current) * decayAlpha
+                    }
+                }
+
+                frameTick = frameNanos
+            }
+        }
+    }
+
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(38.dp)
     ) {
+        val tick = frameTick // draw phase invalidation dependency
+        val state = visualizerStateProvider()
+        val isActive = state.isActive && isPlaying
+        val bands = renderBands
         if (bands.isEmpty()) return@Canvas
 
         // Mode-specific drawing functions defined first
@@ -359,4 +434,22 @@ fun VisualizerCanvas(
             VisualizerMode.MINIMAL_PARTICLES -> drawMinimalParticles()
         }
     }
+}
+
+/**
+ * Backward-compatible overload accepting raw bands and active flag.
+ */
+@Composable
+fun VisualizerCanvas(
+    bands: FloatArray,
+    isActive: Boolean,
+    mode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
+    modifier: Modifier = Modifier
+) {
+    VisualizerCanvas(
+        visualizerStateProvider = { VisualizerState(bands = bands, isActive = isActive) },
+        isPlaying = isActive,
+        mode = mode,
+        modifier = modifier
+    )
 }

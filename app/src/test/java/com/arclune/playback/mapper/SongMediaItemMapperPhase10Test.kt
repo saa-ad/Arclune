@@ -97,4 +97,15 @@ class SongMediaItemMapperPhase10Test {
         assertThat(mediaItems[0].mediaId).isEqualTo("999")
         assertThat(mediaItems[1].mediaId).isEqualTo("download_42")
     }
+
+    @Test
+    fun ccmixterUri_producesCleanMediaItem() {
+        val song = downloadedSong.copy(uri = Uri.parse("https://ccmixter.org/content/artist/file.mp3"))
+
+        val mediaItem = SongMediaItemMapper.toMediaItem(song)
+
+        assertThat(mediaItem.localConfiguration?.uri.toString())
+            .isEqualTo("https://ccmixter.org/content/artist/file.mp3")
+        assertThat(mediaItem.mediaId).isEqualTo("download_42")
+    }
 }

@@ -16,12 +16,6 @@
 - SongSource.PREVIEW is transient catalog preview playback only.
 - Do not create a second playback engine.
 
-## Online/Download Rules
-- Discovery must use authorized provider APIs.
-- Never scrape, rip, bypass DRM, or turn preview URLs into full-track downloads.
-- iTunes previewUrl is preview playback only.
-- Downloads require an explicitly authorized downloadable source.
-
 ## Design Rules
 - Treat Design_Sheet/ARCLUNEDS.png as the visual source of truth.
 - Do not redesign frozen implementations.

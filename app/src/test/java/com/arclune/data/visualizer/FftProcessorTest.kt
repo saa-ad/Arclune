@@ -221,4 +221,32 @@ class FftProcessorTest {
         assertThat(decay2[0]).isLessThan(decay1[0])
         assertThat(decay1[0]).isLessThan(prev[0])
     }
+
+    // 11. sensitivity & in-place processing
+    @Test
+    fun process_withSensitivityScaling_scalesBands() {
+        val fft = ByteArray(64) { 40 }
+        val normal = FftProcessor.process(fft, null, bandCount = 8, sensitivity = 1.0f)
+        val boosted = FftProcessor.process(fft, null, bandCount = 8, sensitivity = 1.8f)
+        assertThat(boosted[0]).isGreaterThan(normal[0])
+        assertThat(boosted.all { it in 0f..1f }).isTrue()
+    }
+
+    @Test
+    fun processInPlace_zeroAllocation_matchesOutput() {
+        val fft = ByteArray(64) { 50 }
+        val outBands = FloatArray(8) { 0f }
+        FftProcessor.processInPlace(fft, outBands, null, sensitivity = 1.2f)
+        assertThat(outBands.all { it in 0f..1f }).isTrue()
+        assertThat(outBands.any { it > 0f }).isTrue()
+    }
+
+    @Test
+    fun processInPlace_nullFft_decaysPrevious() {
+        val prev = FloatArray(4) { 0.8f }
+        val outBands = FloatArray(4) { 0f }
+        FftProcessor.processInPlace(null, outBands, prev)
+        assertThat(outBands[0]).isLessThan(prev[0])
+        assertThat(outBands[0]).isGreaterThan(0f)
+    }
 }

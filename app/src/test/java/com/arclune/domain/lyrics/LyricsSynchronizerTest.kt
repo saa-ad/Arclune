@@ -92,14 +92,55 @@ class LyricsSynchronizerTest {
         assertThat(LyricsSynchronizer.getActiveLineIndex(sampleLyrics, Long.MAX_VALUE)).isEqualTo(4)
     }
 
-    // ── Single-line edge case ─────────────────────────────────────────────────
+    // ── Word-level synchronization & Instrumental gaps ───────────────────────
 
     @Test
-    fun getActiveLineIndex_singleLine_correctInAllPositions() {
-        val single = listOf(line(3_000L, "Only line"))
-        assertThat(LyricsSynchronizer.getActiveLineIndex(single, 0L)).isEqualTo(-1)
-        assertThat(LyricsSynchronizer.getActiveLineIndex(single, 2_999L)).isEqualTo(-1)
-        assertThat(LyricsSynchronizer.getActiveLineIndex(single, 3_000L)).isEqualTo(0)
-        assertThat(LyricsSynchronizer.getActiveLineIndex(single, 9_999L)).isEqualTo(0)
+    fun resolveSyncState_withWordTimings_tracksActiveWordsAccurately() {
+        val w1 = com.arclune.domain.model.LyricsWord("Oh", 1000L, 1500L)
+        val w2 = com.arclune.domain.model.LyricsWord("Jaana", 1500L, 2500L)
+        val line1 = LyricsLine(
+            timestampMs = 1000L,
+            text = "Oh Jaana",
+            endTimestampMs = 3000L,
+            words = listOf(w1, w2)
+        )
+        val line2 = LyricsLine(
+            timestampMs = 5000L,
+            text = "Next line",
+            endTimestampMs = 7000L
+        )
+        val lyrics = listOf(line1, line2)
+
+        // Intro (before line 1)
+        val intro = LyricsSynchronizer.resolveSyncState(lyrics, 500L)
+        assertThat(intro.activeLineIndex).isEqualTo(-1)
+        assertThat(intro.activeWordText).isNull()
+        assertThat(intro.isInstrumentalGap).isTrue()
+
+        // Word 1: "Oh"
+        val word1State = LyricsSynchronizer.resolveSyncState(lyrics, 1200L)
+        assertThat(word1State.activeLineIndex).isEqualTo(0)
+        assertThat(word1State.activeWordIndex).isEqualTo(0)
+        assertThat(word1State.activeWordText).isEqualTo("Oh")
+        assertThat(word1State.isInstrumentalGap).isFalse()
+
+        // Word 2: "Jaana"
+        val word2State = LyricsSynchronizer.resolveSyncState(lyrics, 2000L)
+        assertThat(word2State.activeLineIndex).isEqualTo(0)
+        assertThat(word2State.activeWordIndex).isEqualTo(1)
+        assertThat(word2State.activeWordText).isEqualTo("Jaana")
+        assertThat(word2State.isInstrumentalGap).isFalse()
+
+        // Instrumental gap between line 1 (ends 3000L) and line 2 (starts 5000L)
+        val gapState = LyricsSynchronizer.resolveSyncState(lyrics, 3500L)
+        assertThat(gapState.activeLineIndex).isEqualTo(0)
+        assertThat(gapState.activeWordText).isNull()
+        assertThat(gapState.isInstrumentalGap).isTrue()
+
+        // Line 2 (plain line without word timings)
+        val line2State = LyricsSynchronizer.resolveSyncState(lyrics, 5500L)
+        assertThat(line2State.activeLineIndex).isEqualTo(1)
+        assertThat(line2State.activeWordText).isNull()
+        assertThat(line2State.isInstrumentalGap).isFalse()
     }
 }

@@ -1,0 +1,53 @@
+============================================================
+             ALIGNMENT QUALITY REPORT (PHASE 12)
+============================================================
+Audio Duration:         147.725 s (147725 ms)
+Lyrics Line Count:      40
+Aligned Line Count:     40
+Aligned Word Count:     237
+Unmatched Words:        0
+Uncertain Words:        0
+Uncertain Lines:        0
+Alignment Engine:       stable-ts (OpenAI Whisper forced alignment via cross-attention DTW)
+Model:                  whisper-base
+Model Version:          2.19.1
+Processing Time:        33.88 s
+Average Confidence:     0.448
+Minimum Confidence:     0.000
+
+Low Confidence Regions (<0.60):
+  - Line 01 (18060ms - 23000ms): 'Oh Jaana Oh Jaana tu chalta firta Maikhana'
+  - Line 02 (23520ms - 27720ms): 'Teri baahon me jo aaya to na mujhko ab jana'
+  - Line 05 (38520ms - 40720ms): 'Kajal aankhon me bharke'
+  - Line 06 (41280ms - 43220ms): 'Aese na humko dekho'
+  - Line 07 (43640ms - 45500ms): 'Dube hum iss dariya me'
+  - Line 08 (46020ms - 48000ms): 'Pathar na mujhpar fenko'
+  - Line 09 (48360ms - 50240ms): 'Lage dil aur gale pe tere'
+  - Line 10 (50780ms - 53180ms): 'Main daag sajakar ghumu'
+  - Line 11 (53280ms - 55160ms): 'Tere daag kya dho degi wo'
+  - Line 12 (55420ms - 57640ms): 'Tere hotho ki meethi khushboo'
+  - Line 13 (57920ms - 60000ms): 'Phoolo ki baat karu kya'
+  - Line 14 (60440ms - 62260ms): 'Teri to nazme mehke'
+  - Line 15 (62780ms - 64880ms): 'Baahon se jada to tum'
+  - Line 16 (65200ms - 67400ms): 'Lipte panno se rehte ho'
+  - Line 17 (67860ms - 72000ms): 'Oh Jaana Oh jaana tu chalta firta Maikhana'
+  - Line 18 (72460ms - 76960ms): 'Teri baahon me jo aaya to na mujhko ab jana'
+  - Line 19 (77210ms - 81860ms): 'Oh Jaana oh Jaana tu chalta firta Maikhana'
+  - Line 21 (87680ms - 89940ms): 'Fursat se khilti hai tu'
+  - Line 22 (90600ms - 92200ms): 'Baahon ko kyaari banade'
+  - Line 23 (92820ms - 94600ms): 'Dil k tu taale khole'
+  - Line 24 (95220ms - 97060ms): 'Nazro ko chaabi banake'
+  - Line 25 (97620ms - 99460ms): 'Apni zulfon me dhakle'
+  - Line 26 (99860ms - 101780ms): 'Kaano ki baali banale'
+  - Line 27 (102080ms - 104140ms): 'Likhdu main tu gaa k sunaye'
+  - Line 28 (104760ms - 106560ms): 'Mujhko teri taali banale'
+  - Line 29 (106680ms - 108360ms): 'Mera tujhko takte jana'
+  - Line 30 (108840ms - 110600ms): 'Tera behad sharmana'
+  - Line 31 (111440ms - 113000ms): 'Mera khudko rok na pana'
+  - Line 33 (116680ms - 118740ms): 'Badi laazmi aafat hai tu'
+  - Line 34 (119260ms - 121160ms): 'Meri aakhri taakat hai tu'
+  - Line 35 (121640ms - 123880ms): 'Lafzo me wo baat kaha 2 pal'
+  - Line 36 (124080ms - 125800ms): 'Tum Ankhe milakar betho'
+  - Line 37 (126130ms - 129820ms): 'Oh Jaana Oh Jaana tu chalta firta Maikhana'
+  - Line 38 (130280ms - 134560ms): 'Teri baahon me jo aaya to na mujhko ab jana'
+============================================================

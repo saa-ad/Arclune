@@ -8,8 +8,11 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.arclune.MainActivity
@@ -34,6 +37,7 @@ private const val TAG = "ArclunePlaybackService"
 class ArclunePlaybackService : MediaSessionService() {
 
     @Inject lateinit var audioSessionBroadcaster: AudioSessionBroadcaster
+    @Inject lateinit var visualizerController: com.arclune.domain.visualizer.VisualizerController
 
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
@@ -61,6 +65,7 @@ class ArclunePlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             Log.d(TAG, "onIsPlayingChanged → $isPlaying")
             checkAndUpdateSessionId("onIsPlayingChanged($isPlaying)")
+            visualizerController.setPlaying(isPlaying)
             if (isPlaying) {
                 startSessionIdMonitor()
             } else {
@@ -71,6 +76,7 @@ class ArclunePlaybackService : MediaSessionService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             Log.d(TAG, "onMediaItemTransition → reason=$reason")
             checkAndUpdateSessionId("onMediaItemTransition")
+            visualizerController.onTrackChanged()
         }
     }
 
@@ -100,7 +106,32 @@ class ArclunePlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        val exoPlayer = ExoPlayer.Builder(this)
+        // ccMixter's content server blocks hotlinked requests without a Referer.
+        // A single default property is enough — other hosts ignore an extra header.
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(mapOf("Referer" to "https://ccmixter.org/"))
+        val mediaSourceFactory =
+            DefaultMediaSourceFactory(DefaultDataSource.Factory(this, httpFactory))
+
+        // Configure AudioSink with TeeAudioProcessor for direct decoded PCM analysis
+        val audioSinkBuilder = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(this)
+        visualizerController.audioBufferSink?.let { sink ->
+            audioSinkBuilder.setAudioProcessors(arrayOf(androidx.media3.exoplayer.audio.TeeAudioProcessor(sink)))
+        }
+        val audioSink = audioSinkBuilder.build()
+
+        val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): androidx.media3.exoplayer.audio.AudioSink {
+                return audioSink
+            }
+        }
+
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -178,6 +209,7 @@ class ArclunePlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
+        visualizerController.release()
         stopSessionIdMonitor()
         serviceScope.cancel()
         player?.removeListener(audioSessionListener)

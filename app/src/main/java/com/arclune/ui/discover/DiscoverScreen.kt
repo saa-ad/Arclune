@@ -200,7 +200,7 @@ fun DiscoverScreen(
                         onDismissRequest = { providerFilterExpanded = false },
                         modifier = Modifier.widthIn(min = 180.dp)
                     ) {
-                        DiscoverProviderFilter.entries.forEach { filter ->
+                        viewModel.providerFilters.forEach { filter ->
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -238,7 +238,7 @@ fun DiscoverScreen(
                 horizontalArrangement = Arrangement.End
             ) {
                 Text(
-                    text = "Authorized catalog • iTunes + providers",
+                    text = "All authorized catalogs • Jamendo · iTunes · Internet Archive · Musopen · ccMixter · Openverse",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                     color = ArcluneTheme.colors.textMuted,
                     letterSpacing = 0.8.sp

@@ -180,7 +180,7 @@ class PlaybackControllerImpl @Inject constructor(
                         durationMs = if (player.duration > 0) player.duration else it.durationMs
                     )
                 }
-                delay(500L)
+                delay(50L)
             }
         }
     }

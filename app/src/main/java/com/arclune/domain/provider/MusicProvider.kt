@@ -105,7 +105,9 @@ data class ProviderTrack(
         album = album,
         artworkUrl = artworkUrl,
         durationMs = durationMs,
-        previewUrl = previewUrl
+        previewUrl = previewUrl,
+        licenseUrl = licenseUrl,
+        extra = extra
     )
 }
 

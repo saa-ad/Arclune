@@ -20,6 +20,12 @@ android {
     val jamendoClientId =
         (localProperties.getProperty("jamendoClientId")?.trim()?.takeIf { it.isNotBlank() })
             ?: "YOUR_JAMENDO_CLIENT_ID"
+    val openverseClientId =
+        (localProperties.getProperty("openverseClientId")?.trim()?.takeIf { it.isNotBlank() })
+            ?: ""
+    val openverseClientSecret =
+        (localProperties.getProperty("openverseClientSecret")?.trim()?.takeIf { it.isNotBlank() })
+            ?: ""
 
     defaultConfig {
         applicationId = "com.arclune"
@@ -28,6 +34,8 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
+        buildConfigField("String", "OPENVERSE_CLIENT_ID", "\"$openverseClientId\"")
+        buildConfigField("String", "OPENVERSE_CLIENT_SECRET", "\"$openverseClientSecret\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

@@ -3,6 +3,7 @@ package com.arclune.data.repository
 import android.net.Uri
 import com.arclune.core.model.MediaId
 import com.arclune.data.lyrics.LrcParser
+import com.arclune.data.lyrics.LyricsJsonParser
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
@@ -61,6 +62,35 @@ class LyricsRepositoryImplTest {
         assertThat(result[0].timestampMs).isEqualTo(1_000L)
         assertThat(result[1].text).isEqualTo("Line two")
         assertThat(result[1].timestampMs).isEqualTo(2_000L)
+    }
+
+    @Test
+    fun getLyrics_whenJsonSidecarPresent_prioritizesJsonOverLrc() = runTest {
+        val jsonContent = """
+            {
+              "title": "Test Song",
+              "lines": [
+                {
+                  "text": "Word line",
+                  "startMs": 1000,
+                  "words": [{ "text": "Word", "startMs": 1000, "endMs": 1500 }]
+                }
+              ]
+            }
+        """.trimIndent()
+        val repo = LyricsRepositoryImpl(
+            lrcContentProvider = { "[00:01.00]Lrc line" },
+            jsonContentProvider = { jsonContent },
+            lrcParser = LrcParser(),
+            jsonParser = LyricsJsonParser()
+        )
+
+        val result = repo.getLyrics(song)
+
+        assertThat(result).hasSize(1)
+        assertThat(result[0].text).isEqualTo("Word line")
+        assertThat(result[0].words).hasSize(1)
+        assertThat(result[0].words[0].text).isEqualTo("Word")
     }
 
     @Test

@@ -2,7 +2,6 @@
 
 ARCLUNE is an offline-first Android music player focused on:
 - Local device music playback
-- Authorized downloaded music
 - Synchronized lyrics (.lrc)
 - Real-time audio visualization
 - Playlists, favorites, and listening history
@@ -85,8 +84,6 @@ ARCLUNE's visual identity is derived directly from the **ARCLUNE Master Design S
 - **Phase 5: Offline Lyrics** (LRC Parsing, Synchronized Display, Time Offset)
 - **Phase 6: Real-time Visualizer** (AudioFX Visualizer, FFT Buffer Reuse, Canvas Rendering)
 - **Phase 7: Personal Library** (Room Database, Favorites, Playlists, History)
-- **Phase 8: Online Discovery** (Optional Legal Remote Catalog)
-- **Phase 9: Authorized Downloads** (Media3 Cache, DownloadManager)
 - **Phase 10: Full Offline Mode** (Seamless unification of downloaded and local media)
 - **Phase 11: Performance Engineering** (Lazy loading, frame sampling, memory profiling)
 - **Phase 12: Reliability & Edge Cases** (Corrupt media, permission revocation, process death)

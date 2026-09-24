@@ -71,6 +71,7 @@ private lateinit var mockFilesCursor: Cursor
         dataSource = LyricsDataSource(mockContext, kotlinx.coroutines.Dispatchers.Unconfined)
         dataSource.filesUriProvider = { dummyFilesBaseUri }
         dataSource.contentUriBuilder = { _, _ -> dummyLrcContentUri }
+        dataSource.sdkIntProvider = { android.os.Build.VERSION_CODES.Q }
 
         // Default: mock song.uri query to return audio display info
         whenever(mockContentResolver.query(eq(dummySongUri), any(), anyOrNull(), anyOrNull(), anyOrNull()))

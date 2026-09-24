@@ -2,6 +2,7 @@ package com.arclune.data.repository
 
 import com.arclune.data.lyrics.LrcParser
 import com.arclune.data.lyrics.LyricsDataSource
+import com.arclune.data.lyrics.LyricsJsonParser
 import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.Song
 import com.arclune.domain.repository.LyricsRepository
@@ -23,8 +24,10 @@ import javax.inject.Singleton
  */
 @Singleton
 class LyricsRepositoryImpl internal constructor(
-    private val contentProvider: suspend (Song) -> String?,
-    private val lrcParser: LrcParser
+    private val lrcContentProvider: suspend (Song) -> String?,
+    private val jsonContentProvider: suspend (Song) -> String?,
+    private val lrcParser: LrcParser,
+    private val jsonParser: LyricsJsonParser
 ) : LyricsRepository {
 
     @Inject
@@ -32,8 +35,21 @@ class LyricsRepositoryImpl internal constructor(
         lyricsDataSource: LyricsDataSource,
         lrcParser: LrcParser
     ) : this(
-        contentProvider = { song -> lyricsDataSource.readLrcContent(song) },
-        lrcParser = lrcParser
+        lrcContentProvider = { song -> lyricsDataSource.readLrcContent(song) },
+        jsonContentProvider = { song -> lyricsDataSource.readJsonContent(song) },
+        lrcParser = lrcParser,
+        jsonParser = LyricsJsonParser()
+    )
+
+    // Secondary test constructor for backward compatibility with existing unit tests
+    internal constructor(
+        contentProvider: suspend (Song) -> String?,
+        lrcParser: LrcParser
+    ) : this(
+        lrcContentProvider = contentProvider,
+        jsonContentProvider = { null },
+        lrcParser = lrcParser,
+        jsonParser = LyricsJsonParser()
     )
 
     // Caches parsed lyrics per song ID to avoid repeated file reads
@@ -45,13 +61,29 @@ class LyricsRepositoryImpl internal constructor(
      * Returns parsed lyrics for [song]. Results are cached; the file is read
      * and parsed at most once per song per process lifetime.
      *
-     * I/O exceptions from the data source propagate to the caller so that the
-     * ViewModel can distinguish "no file found" (null → empty list) from
-     * "I/O error" (exception → Error state) and surface the appropriate UI state.
+     * Prioritizes word-level JSON sidecar when available; falls back to standard
+     * line-level LRC when JSON is absent.
      */
     override suspend fun getLyrics(song: Song): List<LyricsLine> {
         lyricsCache[song.id.value]?.let { return it }
-        val content = contentProvider(song) // null = not found; exception = I/O error
+
+        // Strategy A: Word-level JSON sidecar
+        val jsonContent = try {
+            jsonContentProvider(song)
+        } catch (_: Exception) {
+            null
+        }
+
+        if (!jsonContent.isNullOrBlank()) {
+            val jsonLyrics = jsonParser.parse(jsonContent)
+            if (jsonLyrics.isNotEmpty()) {
+                lyricsCache[song.id.value] = jsonLyrics
+                return jsonLyrics
+            }
+        }
+
+        // Strategy B: Standard LRC sidecar
+        val content = lrcContentProvider(song) // null = not found; exception = I/O error
         val lyrics = lrcParser.parse(content)
         lyricsCache[song.id.value] = lyrics
         return lyrics

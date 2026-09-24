@@ -287,8 +287,6 @@ class DiscoverViewModelTest {
     @Test
     fun togglePreview_startsPlaybackAndUpdatesPreviewingId() = runTest(testDispatcher) {
         val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
-        whenever(playbackCapabilityRepository.getPlaybackCapability(previewItem))
-            .thenReturn(PlaybackCapability.PreviewOnly("https://audio-ssl.itunes.apple.com/preview.m4a"))
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
 
@@ -301,8 +299,6 @@ class DiscoverViewModelTest {
     @Test
     fun togglePreview_onSameItem_stopsPreview() = runTest(testDispatcher) {
         val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
-        whenever(playbackCapabilityRepository.getPlaybackCapability(previewItem))
-            .thenReturn(PlaybackCapability.PreviewOnly("https://audio-ssl.itunes.apple.com/preview.m4a"))
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
         assertThat(viewModel.uiState.value.previewingId).isEqualTo("iTunes:123")
@@ -316,8 +312,6 @@ class DiscoverViewModelTest {
     @Test
     fun stopPreview_whenActive_pausesAndClearsState() = runTest(testDispatcher) {
         val previewItem = DiscoveryItem("iTunes", "123", "Preview Song", "Artist", "Album", "https://art.jpg", 30000, "https://audio-ssl.itunes.apple.com/preview.m4a")
-        whenever(playbackCapabilityRepository.getPlaybackCapability(previewItem))
-            .thenReturn(PlaybackCapability.PreviewOnly("https://audio-ssl.itunes.apple.com/preview.m4a"))
         viewModel.togglePreview(previewItem)
         advanceUntilIdle()
 
@@ -477,5 +471,111 @@ class DiscoverViewModelTest {
         assertThat(state.downloadableIds).doesNotContain("iTunes:1")
         verify(downloadRepository).getDownloadCapability(jamendo)
         verify(downloadRepository).getDownloadCapability(itunes)
+    }
+
+    // ── Data-driven provider filters (multi-provider) ─────────────────────────
+
+    private fun mockProvider(id: String, name: String): MusicProvider {
+        val provider = Mockito.mock(MusicProvider::class.java)
+        whenever(provider.providerId).thenReturn(id)
+        whenever(provider.providerName).thenReturn(name)
+        return provider
+    }
+
+    @Test
+    fun providerFilters_areBuiltFromInjectedProvidersPlusItunes() {
+        val providers = listOf(
+            mockProvider("jamendo", "Jamendo"),
+            mockProvider("internet_archive", "Internet Archive"),
+            mockProvider("musopen", "Musopen"),
+            mockProvider("ccmixter", "ccMixter"),
+            mockProvider("openverse", "Openverse")
+        )
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repository),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            providers
+        )
+
+        assertThat(vm.providerFilters.map { it.providerId }).containsExactly(
+            null,
+            "jamendo",
+            "internet_archive",
+            "musopen",
+            "ccmixter",
+            "openverse",
+            "itunes"
+        ).inOrder()
+        assertThat(vm.providerFilters.first()).isEqualTo(DiscoverProviderFilter.ALL)
+        assertThat(vm.providerFilters.last()).isEqualTo(DiscoverProviderFilter.ITUNES)
+    }
+
+    @Test
+    fun providerFilters_areDistinctByProviderId() {
+        val providers = listOf(
+            mockProvider("jamendo", "Jamendo"),
+            mockProvider("jamendo", "Jamendo (legacy view)")
+        )
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repository),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            providers
+        )
+
+        assertThat(vm.providerFilters.map { it.providerId }).containsExactly(null, "jamendo", "itunes")
+    }
+
+    @Test
+    fun providerFilter_matchesNewProviderItems() {
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repository),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            listOf(mockProvider("ccmixter", "ccMixter"), mockProvider("openverse", "Openverse"))
+        )
+
+        val ccmixterFilter = vm.providerFilters.first { it.providerId == "ccmixter" }
+        val openverseFilter = vm.providerFilters.first { it.providerId == "openverse" }
+
+        assertThat(ccmixterFilter.matches(DiscoveryItem("ccmixter", "1", "T", "A", null, null, 0))).isTrue()
+        assertThat(ccmixterFilter.matches(DiscoveryItem("openverse", "1", "T", "A", null, null, 0))).isFalse()
+        assertThat(vm.providerFilters.first().matches(DiscoveryItem("anything", "1", "T", "A", null, null, 0))).isTrue()
+    }
+
+    @Test
+    fun search_withFilteredProvider_visibleItemsScoped() = runTest(testDispatcher) {
+        val repo = Mockito.mock(DiscoveryRepository::class.java)
+        val archive = DiscoveryItem("internet_archive", "ia1", "Archive Song", "Artist", "Album", null, 0)
+        val openverse = DiscoveryItem("openverse", "ov1", "Open Song", "Artist", "Album", null, 180000)
+        whenever(repo.search("song")).thenReturn(Result.Success(listOf(archive, openverse)))
+
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repo),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            Mockito.mock(SavedProviderTrackDataSource::class.java),
+            listOf(mockProvider("internet_archive", "Internet Archive"), mockProvider("openverse", "Openverse"))
+        )
+        vm.search("song")
+        advanceUntilIdle()
+
+        val archiveFilter = vm.providerFilters.first { it.providerId == "internet_archive" }
+        vm.onProviderFilterChange(archiveFilter)
+        assertThat(vm.uiState.value.visibleItems).containsExactly(archive)
+        // Composite result set is preserved.
+        assertThat(vm.uiState.value.items).containsExactly(archive, openverse)
     }
 }

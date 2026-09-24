@@ -17,6 +17,9 @@ sealed class LyricsUiState {
     data object Error : LyricsUiState()
     data class Loaded(
         val lines: List<LyricsLine>,
-        val activeIndex: Int      // -1 = no line active yet (before first timestamp)
+        val activeIndex: Int,      // -1 = no line active yet (before first timestamp)
+        val activeWordIndex: Int? = null,
+        val activeWordText: String? = null,
+        val isInstrumentalGap: Boolean = false
     ) : LyricsUiState()
 }

@@ -2,6 +2,10 @@ package com.arclune.data.discovery
 
 import com.arclune.data.discovery.itunes.ItunesApiService
 import com.arclune.data.discovery.jamendo.JamendoMusicProvider
+import com.arclune.data.discovery.archiveorg.ArchiveOrgMusicProvider
+import com.arclune.data.discovery.ccmixter.CcMixterMusicProvider
+import com.arclune.data.discovery.musopen.MusopenMusicProvider
+import com.arclune.data.discovery.openverse.OpenverseMusicProvider
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.repository.DiscoveryRepository
 import com.arclune.data.repository.DiscoveryRepositoryImpl
@@ -64,8 +68,12 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideMusicProviderList(
-        jamendo: JamendoMusicProvider
-    ): List<MusicProvider> = listOf(jamendo)
+        jamendo: JamendoMusicProvider,
+        internetArchive: ArchiveOrgMusicProvider,
+        musopen: MusopenMusicProvider,
+        ccMixter: CcMixterMusicProvider,
+        openverse: OpenverseMusicProvider
+    ): List<MusicProvider> = listOf(jamendo, internetArchive, musopen, ccMixter, openverse)
 }
 
 @Module

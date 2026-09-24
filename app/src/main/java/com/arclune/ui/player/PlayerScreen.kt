@@ -2,12 +2,19 @@ package com.arclune.ui.player
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -76,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -121,7 +129,6 @@ fun PlayerScreen(
 ) {
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
     val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
-    val visualizerState by viewModel.visualizerState.collectAsStateWithLifecycle()
     val visualizerMode by viewModel.visualizerMode.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isCurrentFavorite.collectAsStateWithLifecycle()
     val queueInfo = viewModel.getQueuePositionInfo()
@@ -129,7 +136,7 @@ fun PlayerScreen(
     PlayerContent(
         playbackState = playbackState,
         lyricsUiState = lyricsUiState,
-        visualizerState = visualizerState,
+        visualizerStateProvider = { viewModel.visualizerState.value },
         visualizerMode = visualizerMode,
         isFavorite = isFavorite,
         queueInfo = queueInfo,
@@ -158,6 +165,7 @@ fun PlayerContent(
     playbackState: PlaybackState,
     lyricsUiState: LyricsUiState = LyricsUiState.Empty,
     visualizerState: VisualizerState = VisualizerState(),
+    visualizerStateProvider: () -> VisualizerState = { visualizerState },
     visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
     isFavorite: Boolean = false,
     queueInfo: String? = null,
@@ -275,8 +283,8 @@ fun PlayerContent(
 
                     // Real-time FFT visualizer — 64dp for useful visual space
                     VisualizerCanvas(
-                        bands = visualizerState.bands,
-                        isActive = visualizerState.isActive && playbackState.isPlaying,
+                        visualizerStateProvider = visualizerStateProvider,
+                        isPlaying = playbackState.isPlaying,
                         mode = visualizerMode,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -286,18 +294,16 @@ fun PlayerContent(
 
                     Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
 
-                    // Synchronized lyrics panel — hidden when no lyrics are available
-                    if (lyricsUiState !is LyricsUiState.Empty) {
-                        LyricsPanel(
-                            lyricsUiState = lyricsUiState,
-                            songId = song.id.value,
-                            onMaximize = { lyricsMaximized = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = adaptiveLayout.horizontalPadding)
-                                .height(120.dp)
-                        )
-                    }
+                    // Synchronized lyrics panel — displays active lyrics, loading, error, or explicit NoLyrics state
+                    LyricsPanel(
+                        lyricsUiState = lyricsUiState,
+                        songId = song.id.value,
+                        onMaximize = { lyricsMaximized = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = adaptiveLayout.horizontalPadding)
+                            .height(120.dp)
+                    )
 
                     Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                 }
@@ -944,33 +950,57 @@ private fun LyricsPanel(
             }
 
             is LyricsUiState.Loaded -> {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ArcluneTheme.spacing.medium),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Symmetrical spacer matching the 32dp maximize button width to guarantee exact horizontal centering
+                        Spacer(modifier = Modifier.size(32.dp))
+                        PersistentCurrentWordDisplay(
+                            activeWord = lyricsUiState.activeWordText,
+                            isInstrumentalGap = lyricsUiState.isInstrumentalGap,
+                            compact = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp)
+                        )
+                        IconButton(
+                            onClick = onMaximize,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .semantics { contentDescription = "Maximize lyrics" }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowUp,
+                                contentDescription = null,
+                                tint = ArcluneTheme.colors.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                     LyricsScrollView(
                         songId = songId,
                         lines = lyricsUiState.lines,
                         activeIndex = lyricsUiState.activeIndex,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    // Maximize chevron — top-right corner
-                    IconButton(
-                        onClick = onMaximize,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(32.dp)
-                            .semantics { contentDescription = "Maximize lyrics" }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.KeyboardArrowUp,
-                            contentDescription = null,
-                            tint = ArcluneTheme.colors.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
                 }
             }
 
-            // Empty is guarded by the caller; handled defensively here
-            LyricsUiState.Empty -> Unit
+            is LyricsUiState.Empty -> {
+                Text(
+                    text = "No lyrics available",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ArcluneTheme.colors.textMuted,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
@@ -978,7 +1008,7 @@ private fun LyricsPanel(
 /**
  * Full-screen maximized lyrics overlay.
  *
- * Shows only: lyrics (scrollable, synchronized) + artist name + album name.
+ * Shows: lyrics (scrollable, synchronized) + persistent current word display + artist name + album name.
  * Uses the existing LyricsScrollView — same sync logic, same activeIndex.
  * No new playback timer or lyrics engine.
  *
@@ -1060,7 +1090,20 @@ private fun MaximizedLyricsView(
                     .background(ArcluneTheme.colors.border.copy(alpha = 0.4f))
             )
 
-            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+
+            // Persistent Current-Word Display in maximized view
+            if (lyricsUiState is LyricsUiState.Loaded) {
+                PersistentCurrentWordDisplay(
+                    activeWord = lyricsUiState.activeWordText,
+                    isInstrumentalGap = lyricsUiState.isInstrumentalGap,
+                    compact = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ArcluneTheme.spacing.large)
+                )
+                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+            }
 
             // The lyrics — full height scrollable
             when (lyricsUiState) {
@@ -1107,19 +1150,145 @@ private fun MaximizedLyricsView(
 }
 
 /**
+ * Dedicated, permanently visible UI box for the currently vocalized word.
+ *
+ * Requirements:
+ * - Exactly horizontally centered within its container.
+ * - Distinct, prominent styling with atmospheric twilight glow when active.
+ * - Smooth, subtle fade + scale word-change transition.
+ * - Subtle continuous breathing glow when word is active.
+ * - Zero layout shift / jitter with fixed height.
+ * - Displays neutral symbol (♪   •   ♪) during instrumental gaps / breaks.
+ */
+@Composable
+private fun PersistentCurrentWordDisplay(
+    activeWord: String?,
+    isInstrumentalGap: Boolean,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val hasActiveWord = !isInstrumentalGap && !activeWord.isNullOrBlank()
+    val displayText = if (hasActiveWord) {
+        activeWord.orEmpty().uppercase()
+    } else {
+        "♪   •   ♪"
+    }
+
+    // Subtle continuous breathing glow when a word is active
+    val glowProgress = if (hasActiveWord) {
+        val infiniteTransition = rememberInfiniteTransition(label = "WordGlowTransition")
+        val animatedProgress by infiniteTransition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "GlowProgress"
+        )
+        animatedProgress
+    } else {
+        0f
+    }
+
+    val boxShape = RoundedCornerShape(10.dp)
+    val accentColor = ArcluneTheme.colors.accent
+    val borderColor = if (hasActiveWord) {
+        accentColor.copy(alpha = 0.30f + 0.15f * glowProgress)
+    } else {
+        ArcluneTheme.colors.border.copy(alpha = 0.35f)
+    }
+
+    val backgroundModifier = if (hasActiveWord) {
+        Modifier.background(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = 0.10f + 0.08f * glowProgress),
+                    ArcluneTheme.colors.elevatedSurface.copy(alpha = 0.45f)
+                )
+            ),
+            shape = boxShape
+        )
+    } else {
+        Modifier.background(
+            color = ArcluneTheme.colors.elevatedSurface.copy(alpha = 0.45f),
+            shape = boxShape
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(if (compact) 34.dp else 46.dp)
+            .then(backgroundModifier)
+            .border(
+                width = 1.dp,
+                color = borderColor,
+                shape = boxShape
+            )
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = displayText,
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
+                 scaleIn(initialScale = 0.90f, animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)))
+                    .togetherWith(
+                        fadeOut(animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing)) +
+                        scaleOut(targetScale = 1.06f, animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing))
+                    )
+            },
+            contentAlignment = Alignment.Center,
+            label = "CurrentWordTransition"
+        ) { wordText ->
+            val isNeutral = wordText == "♪   •   ♪"
+            val textShadow = if (!isNeutral) {
+                Shadow(
+                    color = accentColor.copy(alpha = 0.45f + 0.35f * glowProgress),
+                    blurRadius = 8f + 6f * glowProgress
+                )
+            } else null
+
+            Text(
+                text = wordText,
+                style = if (compact) {
+                    MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        letterSpacing = 1.sp,
+                        shadow = textShadow
+                    )
+                } else {
+                    MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        letterSpacing = 1.5.sp,
+                        shadow = textShadow
+                    )
+                },
+                color = if (!isNeutral) {
+                    accentColor
+                } else {
+                    ArcluneTheme.colors.textMuted.copy(alpha = 0.4f)
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
  * Scrollable lyrics list that keeps the active lyric line visible.
  *
  * Scroll behaviour:
- * - Auto-scrolls **only** when [activeIndex] changes (not on every 500 ms tick).
- * - Targets [activeIndex] - 1 so the active line sits roughly centred with one
- *   preceding line visible for context.
- * - [LaunchedEffect(songId)] scrolls to the top when the song changes, resetting
- *   the scroll position without recreating the list state.
- * - The user can freely scroll manually; the next lyric transition will gently
- *   re-anchor the list.
- *
- * Accessibility: the active line carries a separate contentDescription
- * so screen readers announce the current lyric without reading all lines.
+ * - Auto-scrolls when [activeIndex] transitions.
+ * - Targets [activeIndex] - 1 so the active line sits roughly centred with context.
+ * - Seeking / large index jumps instantly snap via scrollToItem to reconstruct viewport.
+ * - [LaunchedEffect(songId)] scrolls to top on track changes.
+ * - Free manual scrolling by user is supported.
  */
 @Composable
 private fun LyricsScrollView(
@@ -1136,11 +1305,16 @@ private fun LyricsScrollView(
         listState.scrollToItem(0)
     }
 
-    // Scroll to active line only when the active index transitions
+    // Scroll to active line when active index transitions
     LaunchedEffect(activeIndex) {
         if (activeIndex >= 0 && activeIndex < lines.size) {
             val targetIndex = maxOf(0, activeIndex - 1)
-            listState.animateScrollToItem(targetIndex)
+            val currentFirst = listState.firstVisibleItemIndex
+            if (kotlin.math.abs(targetIndex - currentFirst) > 4) {
+                listState.scrollToItem(targetIndex)
+            } else {
+                listState.animateScrollToItem(targetIndex)
+            }
         }
     }
 

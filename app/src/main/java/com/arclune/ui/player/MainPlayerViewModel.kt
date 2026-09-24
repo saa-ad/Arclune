@@ -68,6 +68,14 @@ class MainPlayerViewModel @Inject constructor(
                 .collect { _visualizerMode.value = it }
         }
 
+        // Observe visualizer sensitivity from settings
+        viewModelScope.launch {
+            settingsRepository.visualizerSensitivity
+                .collect { sensitivity ->
+                    visualizerController.setSensitivity(sensitivity)
+                }
+        }
+
         // Observe playback for lyrics, visualizer, history, and favorites
         observePlaybackForLyrics()
         observeVisualizerSession()
@@ -113,7 +121,13 @@ class MainPlayerViewModel @Inject constructor(
 
     private fun observeVisualizerSession() {
         viewModelScope.launch {
+            var lastSongId: String? = null
             playbackController.playbackState.collect { state ->
+                val currentSongId = state.currentSong?.id?.value
+                if (currentSongId != null && currentSongId != lastSongId) {
+                    lastSongId = currentSongId
+                    visualizerController.onTrackChanged()
+                }
                 visualizerController.attach(state.audioSessionId)
                 visualizerController.setPlaying(state.isPlaying && state.audioSessionId != 0)
             }
@@ -175,15 +189,23 @@ class MainPlayerViewModel @Inject constructor(
                     loadLyricsForSong(song)
                 }
 
-                // 2. Position tick → update active index when lyric line transitions
+                // 2. Position tick → update active line, active word, and instrumental gap state
                 val loaded = _lyricsUiState.value as? LyricsUiState.Loaded ?: return@collect
                 if (currentLyrics.isEmpty()) return@collect
-                val newIndex = LyricsSynchronizer.getActiveLineIndex(
+                val syncResult = LyricsSynchronizer.resolveSyncState(
                     currentLyrics,
                     state.currentPositionMs
                 )
-                if (newIndex != loaded.activeIndex) {
-                    _lyricsUiState.value = loaded.copy(activeIndex = newIndex)
+                if (syncResult.activeLineIndex != loaded.activeIndex ||
+                    syncResult.activeWordIndex != loaded.activeWordIndex ||
+                    syncResult.isInstrumentalGap != loaded.isInstrumentalGap
+                ) {
+                    _lyricsUiState.value = loaded.copy(
+                        activeIndex = syncResult.activeLineIndex,
+                        activeWordIndex = syncResult.activeWordIndex,
+                        activeWordText = syncResult.activeWordText,
+                        isInstrumentalGap = syncResult.isInstrumentalGap
+                    )
                 }
             }
         }
@@ -216,8 +238,14 @@ class MainPlayerViewModel @Inject constructor(
                     LyricsUiState.Empty
                 } else {
                     val position = playbackController.playbackState.value.currentPositionMs
-                    val activeIndex = LyricsSynchronizer.getActiveLineIndex(lyrics, position)
-                    LyricsUiState.Loaded(lines = lyrics, activeIndex = activeIndex)
+                    val syncResult = LyricsSynchronizer.resolveSyncState(lyrics, position)
+                    LyricsUiState.Loaded(
+                        lines = lyrics,
+                        activeIndex = syncResult.activeLineIndex,
+                        activeWordIndex = syncResult.activeWordIndex,
+                        activeWordText = syncResult.activeWordText,
+                        isInstrumentalGap = syncResult.isInstrumentalGap
+                    )
                 }
             } catch (_: Exception) {
                 // Lyrics failures must never affect playback

@@ -3,14 +3,18 @@ package com.arclune.domain.visualizer
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Platform abstraction for the real-time FFT visualizer.
+ * Real-time audio visualizer controller.
  *
  * UI layer (ViewModel/Compose) depends only on this interface.
- * Android-specific resources (android.media.audiofx.Visualizer) stay in the
- * data layer implementation.
+ * Decoded PCM analysis runs via Media3's TeeAudioProcessor pipeline.
  */
 interface VisualizerController {
     val visualizerState: StateFlow<VisualizerState>
+
+    /**
+     * AudioBufferSink adapter for Media3 TeeAudioProcessor integration.
+     */
+    val audioBufferSink: androidx.media3.exoplayer.audio.TeeAudioProcessor.AudioBufferSink? get() = null
 
     /**
      * Attach to a new audio session. 0 / ERROR means no active session.
@@ -26,4 +30,14 @@ interface VisualizerController {
 
     /** Release all resources. Safe to call multiple times. */
     fun release()
+
+    /**
+     * Clear stale FFT buffers on track change to prevent old track energy from lingering.
+     */
+    fun onTrackChanged() {}
+
+    /**
+     * Set FFT sensitivity scaling factor (default 1.0f).
+     */
+    fun setSensitivity(sensitivity: Float) {}
 }

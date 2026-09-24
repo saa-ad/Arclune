@@ -144,6 +144,38 @@ class DownloadedMediaDataSourceTest {
     }
 
     @Test
+    fun completedDownload_fromAnyRegisteredProvider_mapsToLocalSong() = runTest {
+        // Downloads from every Phase-10 provider behave like Jamendo downloads:
+        // provider identity is retained, the file is local, and no network access
+        // is involved in mapping them back to Songs.
+        val providers = listOf("ccmixter", "openverse", "internet_archive", "musopen")
+        val entities = providers.mapIndexed { index, provider ->
+            val file = createTempFile("download_$index.mp3")
+            createEntity(
+                id = index + 1L,
+                provider = provider,
+                providerItemId = "${provider}_item_$index",
+                title = "Provider Song $index",
+                artist = "Artist $index",
+                destinationPath = file.absolutePath
+            )
+        }
+        whenever(downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name)))
+            .thenReturn(entities)
+
+        val songs = dataSource.getDownloadedSongs()
+
+        assertThat(songs).hasSize(providers.size)
+        providers.forEachIndexed { index, provider ->
+            assertThat(songs[index].providerId).isEqualTo(provider)
+            assertThat(songs[index].providerTrackId).isEqualTo("${provider}_item_$index")
+            assertThat(songs[index].source).isEqualTo(SongSource.ARCLUNE_DOWNLOAD)
+            assertThat(songs[index].isSavedProviderTrack).isFalse()
+            assertThat(songs[index].uri.scheme).isEqualTo("file")
+        }
+    }
+
+    @Test
     fun songIdForDownload_isConsistentWithResolvedSongId() = runTest {
         val file = createTempFile("consistent.mp3")
         val entity = createEntity(id = 99L, destinationPath = file.absolutePath)

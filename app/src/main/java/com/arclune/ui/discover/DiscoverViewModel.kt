@@ -31,20 +31,25 @@ import javax.inject.Inject
 /**
  * Provider filter for the Discover catalog.
  *
- * The canonical provider IDs (`jamendo`, `itunes`) remain the source of truth for
+ * The canonical provider IDs (`jamendo`, `itunes`, ...) remain the source of truth for
  * matching: [providerId] reuses those exact values. Items are matched
  * case-insensitively to tolerate legacy casing in stored items (e.g. "iTunes").
+ *
+ * The list of filters is built dynamically from the registered [MusicProvider]s plus
+ * the legacy iTunes catalog (see [DiscoverViewModel.providerFilters]).
  */
-enum class DiscoverProviderFilter(
+data class DiscoverProviderFilter(
     val label: String,
     val providerId: String? = null
 ) {
-    ALL("All Providers"),
-    JAMENDO("Jamendo", "jamendo"),
-    ITUNES("iTunes", "itunes");
-
     fun matches(item: DiscoveryItem): Boolean =
         providerId == null || item.provider.equals(providerId, ignoreCase = true)
+
+    companion object {
+        val ALL = DiscoverProviderFilter(label = "All Providers")
+        val JAMENDO = DiscoverProviderFilter(label = "Jamendo", providerId = "jamendo")
+        val ITUNES = DiscoverProviderFilter(label = "iTunes", providerId = "itunes")
+    }
 }
 
 data class DiscoverUiState(
@@ -95,6 +100,24 @@ class DiscoverViewModel @Inject constructor(
 
     // Test hook for URI parsing in JVM unit tests where android.net.Uri is mocked
     internal var uriParser: (String) -> Uri = { Uri.parse(it) }
+
+    /**
+     * Data-driven provider filters: "All Providers", one entry per registered
+     * [MusicProvider], and the legacy iTunes catalog. Built once from the injected
+     * provider list so the UI never hardcodes provider names.
+     */
+    val providerFilters: List<DiscoverProviderFilter> = buildList {
+        add(DiscoverProviderFilter.ALL)
+        addAll(
+            providers.map {
+                DiscoverProviderFilter(
+                    label = it.providerName ?: it.providerId,
+                    providerId = it.providerId
+                )
+            }
+        )
+        add(DiscoverProviderFilter.ITUNES)
+    }.distinctBy { it.providerId }
 
     private val _uiState = MutableStateFlow(DiscoverUiState())
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
