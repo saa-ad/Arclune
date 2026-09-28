@@ -4,7 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.model.MediaId
 import com.arclune.domain.lyrics.LyricsSynchronizer
+import com.arclune.data.db.LyricsEntity
 import com.arclune.domain.model.Song
+import com.arclune.domain.model.LyricsLine
+import com.arclune.domain.model.LyricsState
+import com.arclune.domain.provider.ProviderTrack
+import com.arclune.domain.repository.LyricsRepository
 import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
@@ -16,12 +21,20 @@ import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -34,10 +47,71 @@ class MainPlayerViewModel @Inject constructor(
     private val recordHistoryUseCase: RecordPlaybackHistoryUseCase,
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
     private val observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    val lyricsRepository: LyricsRepository
 ) : ViewModel() {
 
-    // ── Lyrics state ──────────────────────────────────────────────────────────
+    // Backward-compatible secondary constructor for existing tests
+    constructor(
+        playbackController: PlaybackController,
+        queueManager: QueueManager,
+        getLyricsUseCase: GetLyricsUseCase,
+        visualizerController: VisualizerController,
+        recordHistoryUseCase: RecordPlaybackHistoryUseCase,
+        toggleFavoriteUseCase: ToggleFavoriteUseCase,
+        observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
+        settingsRepository: SettingsRepository
+    ) : this(
+        playbackController = playbackController,
+        queueManager = queueManager,
+        getLyricsUseCase = getLyricsUseCase,
+        visualizerController = visualizerController,
+        recordHistoryUseCase = recordHistoryUseCase,
+        toggleFavoriteUseCase = toggleFavoriteUseCase,
+        observeIsFavoriteUseCase = observeIsFavoriteUseCase,
+        settingsRepository = settingsRepository,
+        lyricsRepository = object : LyricsRepository {
+            override suspend fun getLyrics(song: Song) = emptyList<com.arclune.domain.model.LyricsLine>()
+            override suspend fun getLyricsOffsetMs(songId: String) = 0L
+            override suspend fun setLyricsOffsetMs(songId: String, offsetMs: Long) {}
+        }
+    )
+
+    // ── Resolved Lyrics state (Task 1) ─────────────────────────────────────────
+
+    val lyricsState: StateFlow<LyricsState> = lyricsRepository.lyricsState.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = LyricsState.Unavailable
+    )
+
+    val currentPlaybackPositionMs: StateFlow<Long> = playbackController.playbackState
+        .map { it.currentPositionMs }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0L
+        )
+
+    // ── Lyrics sync offset state (Task 2) ───────────────────────────────────────
+    private val _syncOffsetMs = MutableStateFlow(0L)
+    val syncOffsetMs: StateFlow<Long> = _syncOffsetMs.asStateFlow()
+
+    fun setSyncOffsetMs(offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-5000L, 5000L)
+        _syncOffsetMs.value = clamped
+        val currentSong = playbackController.playbackState.value.currentSong ?: return
+        val deterministicKey = LyricsEntity.getDeterministicId(
+            currentSong.providerTrackId,
+            currentSong.title,
+            currentSong.artist
+        )
+        viewModelScope.launch {
+            lyricsRepository.setLyricsOffsetMs(deterministicKey, clamped)
+        }
+    }
+
+    // ── Lyrics state (Local sidecar legacy UI state) ───────────────────────────
 
     private val _lyricsUiState = MutableStateFlow<LyricsUiState>(LyricsUiState.Empty)
     val lyricsUiState: StateFlow<LyricsUiState> = _lyricsUiState.asStateFlow()
@@ -54,11 +128,15 @@ class MainPlayerViewModel @Inject constructor(
     val visualizerState: StateFlow<VisualizerState> = visualizerController.visualizerState
     private val _visualizerMode = MutableStateFlow(VisualizerMode.SPECTRUM_BARS)
     val visualizerMode: StateFlow<VisualizerMode> = _visualizerMode
+    val isVisualizerEnabled: StateFlow<Boolean> = settingsRepository.isVisualizerEnabled.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = true
+    )
 
     // ── Favorite state (Phase 7) ──────────────────────────────────────────────
     private val _isCurrentFavorite = MutableStateFlow(false)
     val isCurrentFavorite: StateFlow<Boolean> = _isCurrentFavorite.asStateFlow()
-    private var favoriteObserveJob: Job? = null
 
     init {
         // Observe visualizer mode from settings
@@ -83,25 +161,22 @@ class MainPlayerViewModel @Inject constructor(
         observeCurrentFavorite()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeCurrentFavorite() {
         viewModelScope.launch {
-            playbackController.playbackState.collect { state ->
-                val song = state.currentSong
-                favoriteObserveJob?.cancel()
-                if (song == null || song.source == com.arclune.domain.model.SongSource.PREVIEW) {
-                    _isCurrentFavorite.value = false
-                } else {
-                    favoriteObserveJob = launch {
-                        try {
-                            observeIsFavoriteUseCase(song.id).collect { fav ->
-                                _isCurrentFavorite.value = fav
-                            }
-                        } catch (_: Exception) {
-                            _isCurrentFavorite.value = false
-                        }
+            playbackController.playbackState
+                .map { it.currentSong }
+                .distinctUntilChanged { old, new -> old?.id == new?.id && old?.source == new?.source }
+                .flatMapLatest { song ->
+                    if (song == null || song.source == com.arclune.domain.model.SongSource.PREVIEW) {
+                        flowOf(false)
+                    } else {
+                        observeIsFavoriteUseCase(song.id)
                     }
                 }
-            }
+                .collect { fav ->
+                    _isCurrentFavorite.value = fav
+                }
         }
     }
 
@@ -186,15 +261,42 @@ class MainPlayerViewModel @Inject constructor(
                 // 1. Song changed → reload lyrics
                 if (songId != lastSongId) {
                     lastSongId = songId
-                    loadLyricsForSong(song)
+                    if (song != null) {
+                        val trackId = song.providerTrackId ?: ""
+                        val title = song.title
+                        val artist = song.artist
+                        val durationMs = song.durationMs
+                        val deterministicKey = LyricsEntity.getDeterministicId(trackId, title, artist)
+                        launch {
+                            try {
+                                val savedOffset = lyricsRepository.getLyricsOffsetMs(deterministicKey)
+                                _syncOffsetMs.value = savedOffset
+                            } catch (_: Exception) {}
+                        }
+                        loadLyricsForSong(song)
+                        launch {
+                            try {
+                                lyricsRepository.resolveLyrics(
+                                    trackId = trackId,
+                                    title = title,
+                                    artist = artist,
+                                    durationMs = durationMs
+                                )
+                            } catch (_: Exception) {}
+                        }
+                    } else {
+                        _syncOffsetMs.value = 0L
+                        loadLyricsForSong(null)
+                    }
                 }
 
                 // 2. Position tick → update active line, active word, and instrumental gap state
                 val loaded = _lyricsUiState.value as? LyricsUiState.Loaded ?: return@collect
                 if (currentLyrics.isEmpty()) return@collect
+                val effectivePositionMs = state.currentPositionMs + _syncOffsetMs.value
                 val syncResult = LyricsSynchronizer.resolveSyncState(
                     currentLyrics,
-                    state.currentPositionMs
+                    effectivePositionMs
                 )
                 if (syncResult.activeLineIndex != loaded.activeIndex ||
                     syncResult.activeWordIndex != loaded.activeWordIndex ||
@@ -237,7 +339,7 @@ class MainPlayerViewModel @Inject constructor(
                 _lyricsUiState.value = if (lyrics.isEmpty()) {
                     LyricsUiState.Empty
                 } else {
-                    val position = playbackController.playbackState.value.currentPositionMs
+                    val position = playbackController.playbackState.value.currentPositionMs + _syncOffsetMs.value
                     val syncResult = LyricsSynchronizer.resolveSyncState(lyrics, position)
                     LyricsUiState.Loaded(
                         lines = lyrics,
@@ -249,6 +351,58 @@ class MainPlayerViewModel @Inject constructor(
                 }
             } catch (_: Exception) {
                 // Lyrics failures must never affect playback
+                _lyricsUiState.value = LyricsUiState.Error
+            }
+        }
+    }
+
+    /**
+     * Force-refreshes lyrics for the currently playing or given [song], bypassing cache,
+     * wiping stale payload from Room and disk, and querying the network waterfall immediately.
+     */
+    fun refreshLyrics(song: Song? = playbackController.playbackState.value.currentSong) {
+        if (song == null) return
+        lyricsLoadJob?.cancel()
+        _lyricsUiState.value = LyricsUiState.Loading
+
+        lyricsLoadJob = viewModelScope.launch {
+            try {
+                val state = lyricsRepository.forceRefreshLyrics(song)
+                val converted: List<LyricsLine> = when (state) {
+                    is LyricsState.Synced -> state.lines.map {
+                        LyricsLine(
+                            timestampMs = it.timeMs,
+                            text = it.text,
+                            endTimestampMs = it.words.lastOrNull()?.endMs,
+                            words = it.words
+                        )
+                    }
+                    is LyricsState.Plain -> {
+                        state.text.lines()
+                            .filter { it.isNotBlank() }
+                            .mapIndexed { idx, line ->
+                                LyricsLine(timestampMs = idx * 3000L, text = line)
+                            }
+                    }
+                    is LyricsState.Unavailable,
+                    is LyricsState.NotFound -> emptyList()
+                }
+
+                currentLyrics = converted
+                _lyricsUiState.value = if (converted.isEmpty()) {
+                    LyricsUiState.Empty
+                } else {
+                    val position = playbackController.playbackState.value.currentPositionMs + _syncOffsetMs.value
+                    val syncResult = LyricsSynchronizer.resolveSyncState(converted, position)
+                    LyricsUiState.Loaded(
+                        lines = converted,
+                        activeIndex = syncResult.activeLineIndex,
+                        activeWordIndex = syncResult.activeWordIndex,
+                        activeWordText = syncResult.activeWordText,
+                        isInstrumentalGap = syncResult.isInstrumentalGap
+                    )
+                }
+            } catch (_: Exception) {
                 _lyricsUiState.value = LyricsUiState.Error
             }
         }

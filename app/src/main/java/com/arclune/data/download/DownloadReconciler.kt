@@ -1,0 +1,176 @@
+package com.arclune.data.download
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import com.arclune.core.common.ArcluneDispatchers
+import com.arclune.core.common.Dispatcher
+import com.arclune.core.util.FileUtils
+import com.arclune.data.db.DownloadDao
+import com.arclune.domain.model.DownloadStatus
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+private const val TAG = "DownloadReconciler"
+
+/**
+ * Startup reconciliation for downloaded tracks.
+ * Reconciles Room download records against physical storage without destructive deletion.
+ *
+ * Requirements:
+ * 1. Load persisted download records from Room.
+ * 2. Resolve the stored URI correctly (handling both file:/// and raw filesystem paths).
+ * 3. Check the actual filesystem location.
+ * 4. Only mark a record stale/missing if the physical file genuinely does not exist.
+ * 5. NEVER delete a valid Room row because URI parsing was incorrect.
+ * 6. Non-destructive: preserve Room records even when physical files are missing or malformed,
+ *    marking them appropriately according to application's stale-download behavior.
+ */
+@Singleton
+class DownloadReconciler @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val downloadDao: DownloadDao,
+    @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
+    private val bundledLyricsResolver: com.arclune.data.lyrics.BundledLyricsResolver? = null
+) {
+
+    suspend fun reconcile(): Int = withContext(ioDispatcher) {
+        val completedDownloads = try {
+            downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name))
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load completed downloads from Room", e)
+            return@withContext 0
+        }
+
+        var reconciledCount = 0
+
+        for (record in completedDownloads) {
+            val candidatePath = record.destinationPath ?: record.localAudioUri
+            val uri = record.localAudioUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?: candidatePath?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            val uriScheme = uri?.scheme
+            val resolvedFile = FileUtils.resolveToFile(record.destinationPath)
+                ?: FileUtils.resolveToFile(record.localAudioUri)
+
+            val exists = resolvedFile?.exists() == true && resolvedFile.isFile
+
+            Log.d(
+                TAG,
+                "Startup reconciliation: ID=${record.id}, Room URI=${record.localAudioUri}, " +
+                    "parsed URI scheme=$uriScheme, resolved filesystem path=${resolvedFile?.absolutePath}, " +
+                    "filesystem exists result=$exists"
+            )
+
+            if (resolvedFile == null) {
+                // Malformed or unresolvable path: preserve record, never delete!
+                Log.w(
+                    TAG,
+                    "Startup reconciliation: ID=${record.id} unresolvable URI/path. Decision: PRESERVE_RECORD"
+                )
+                continue
+            }
+
+            if (exists) {
+                Log.d(TAG, "Startup reconciliation: ID=${record.id}. Decision: PRESERVE_COMPLETED")
+
+                var activeAudioFile = resolvedFile
+                // Migration: If file is located directly in downloads/ instead of a self-contained package folder
+                val parentDir = resolvedFile.parentFile
+                val isDirectlyInDownloadsDir = parentDir != null &&
+                    parentDir.name == "downloads" &&
+                    parentDir.canonicalPath.startsWith(context.filesDir.canonicalPath)
+
+                if (isDirectlyInDownloadsDir) {
+                    try {
+                        val pkg = DownloadPackage.create(
+                            downloadsDir = parentDir,
+                            packageDirName = resolvedFile.nameWithoutExtension,
+                            audioFileName = resolvedFile.name
+                        )
+                        if (!pkg.packageDir.exists()) {
+                            pkg.packageDir.mkdirs()
+                        }
+                        if (!pkg.audioFile.exists() && resolvedFile.renameTo(pkg.audioFile)) {
+                            activeAudioFile = pkg.audioFile
+                            // Also migrate sidecars if present in downloads/
+                            val legacyLrc = File(parentDir, "${resolvedFile.nameWithoutExtension}.lrc")
+                            if (legacyLrc.exists() && !pkg.lrcFile.exists()) {
+                                legacyLrc.renameTo(pkg.lrcFile)
+                            }
+                            val legacyJson = File(parentDir, "${resolvedFile.nameWithoutExtension}.json")
+                            if (legacyJson.exists() && !pkg.jsonFile.exists()) {
+                                legacyJson.renameTo(pkg.jsonFile)
+                            }
+                            Log.i(TAG, "Migrated download ID=${record.id} to package folder: ${pkg.packageDir.absolutePath}")
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to migrate download ID=${record.id} to package folder: ${e.message}")
+                    }
+                }
+
+                // Backfill canonical lyrics sidecars if missing from the package
+                try {
+                    val pkg = DownloadPackage.fromAudioFile(activeAudioFile)
+                    if (pkg.packageDir.exists() && pkg.packageDir.isDirectory) {
+                        if (!pkg.lrcFile.exists() || !pkg.jsonFile.exists()) {
+                            val bundled = bundledLyricsResolver?.resolveLyrics(record.title, record.artist)
+                            if (bundled != null) {
+                                if (!pkg.lrcFile.exists() && !bundled.lrcContent.isNullOrBlank()) {
+                                    val tmp = File("${pkg.lrcFile.absolutePath}.tmp")
+                                    tmp.writeText(bundled.lrcContent.trim(), Charsets.UTF_8)
+                                    tmp.renameTo(pkg.lrcFile)
+                                    Log.i(TAG, "Reconciler: backfilled LRC for ${record.title} at ${pkg.lrcFile.absolutePath}")
+                                }
+                                if (!pkg.jsonFile.exists() && !bundled.jsonContent.isNullOrBlank()) {
+                                    val tmp = File("${pkg.jsonFile.absolutePath}.tmp")
+                                    tmp.writeText(bundled.jsonContent.trim(), Charsets.UTF_8)
+                                    tmp.renameTo(pkg.jsonFile)
+                                    Log.i(TAG, "Reconciler: backfilled JSON for ${record.title} at ${pkg.jsonFile.absolutePath}")
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to backfill lyrics during reconciliation for ${record.title}: ${e.message}")
+                }
+
+                val canonicalAudioUri = "file://${activeAudioFile.absolutePath}"
+                val canonicalDestPath = activeAudioFile.absolutePath
+                if (record.localAudioUri != canonicalAudioUri ||
+                    record.destinationPath != canonicalDestPath ||
+                    !record.isDownloaded
+                ) {
+                    val updated = record.copy(
+                        destinationPath = canonicalDestPath,
+                        localAudioUri = canonicalAudioUri,
+                        isDownloaded = true,
+                        errorMessage = null,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    downloadDao.upsert(updated)
+                }
+                reconciledCount++
+            } else {
+                // Physical file genuinely missing: follow existing intended stale-download behavior
+                // (do NOT delete valid Room row!)
+                Log.w(
+                    TAG,
+                    "Startup reconciliation: ID=${record.id} physical file missing at ${resolvedFile.absolutePath}. " +
+                        "Decision: MARK_FILE_MISSING (NON_DESTRUCTIVE)"
+                )
+                val updated = record.copy(
+                    isDownloaded = false,
+                    errorMessage = "File missing",
+                    updatedAt = System.currentTimeMillis()
+                )
+                downloadDao.upsert(updated)
+            }
+        }
+
+        reconciledCount
+    }
+}

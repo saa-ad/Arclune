@@ -41,8 +41,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
 import com.arclune.domain.model.Download
 import com.arclune.domain.model.DownloadStatus
+import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
 
@@ -139,22 +143,22 @@ private fun DownloadItemCard(
     ) {
         Column(modifier = Modifier.padding(ArcluneTheme.spacing.medium)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = when (download.status) {
-                        DownloadStatus.COMPLETED -> Icons.Outlined.CheckCircle
-                        DownloadStatus.FAILED -> Icons.Outlined.ErrorOutline
-                        DownloadStatus.PAUSED -> Icons.Outlined.PauseCircle
-                        else -> Icons.Outlined.CloudDownload
-                    },
-                    contentDescription = null,
-                    tint = when (download.status) {
-                        DownloadStatus.COMPLETED -> ArcluneTheme.colors.success
-                        DownloadStatus.FAILED -> ArcluneTheme.colors.error
-                        else -> ArcluneTheme.colors.accent
-                    },
-                    modifier = Modifier.size(20.dp)
+                val context = LocalContext.current
+                val artworkUri = download.localArtworkUri?.let { Uri.parse(it) }
+                    ?: run {
+                        val file = File(context.filesDir, "covers/${download.providerItemId}.jpg")
+                        if (file.exists() && file.isFile && file.length() > 0) Uri.fromFile(file) else null
+                    }
+                    ?: download.artworkUrl?.let { Uri.parse(it) }
+
+                ArcluneArtwork(
+                    artworkUri = artworkUri,
+                    contentDescription = "${download.title} artwork",
+                    modifier = Modifier.size(ArcluneTheme.dimensions.artworkThumbnailSmall)
                 )
-                Spacer(modifier = Modifier.width(ArcluneTheme.spacing.small))
+
+                Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = download.title,
@@ -170,18 +174,36 @@ private fun DownloadItemCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = when (download.status) {
-                            DownloadStatus.QUEUED -> "Queued • ${download.provider}"
-                            DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}% • ${download.provider}" else "Downloading • ${download.provider}"
-                            DownloadStatus.PAUSED -> "Paused • ${download.provider}"
-                            DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
-                            DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
-                            DownloadStatus.CANCELLED -> "Cancelled"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ArcluneTheme.colors.textMuted
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = when (download.status) {
+                                DownloadStatus.COMPLETED -> Icons.Outlined.CheckCircle
+                                DownloadStatus.FAILED -> Icons.Outlined.ErrorOutline
+                                DownloadStatus.PAUSED -> Icons.Outlined.PauseCircle
+                                else -> Icons.Outlined.CloudDownload
+                            },
+                            contentDescription = null,
+                            tint = when (download.status) {
+                                DownloadStatus.COMPLETED -> ArcluneTheme.colors.success
+                                DownloadStatus.FAILED -> ArcluneTheme.colors.error
+                                else -> ArcluneTheme.colors.accent
+                            },
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = when (download.status) {
+                                DownloadStatus.QUEUED -> "Queued • ${download.provider}"
+                                DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}% • ${download.provider}" else "Downloading • ${download.provider}"
+                                DownloadStatus.PAUSED -> "Paused • ${download.provider}"
+                                DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
+                                DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
+                                DownloadStatus.CANCELLED -> "Cancelled"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ArcluneTheme.colors.textMuted
+                        )
+                    }
                 }
             }
 

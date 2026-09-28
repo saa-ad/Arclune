@@ -56,6 +56,7 @@ class PlaybackControllerImpl @Inject constructor(
 
     private var mediaController: MediaController? = null
     private val controllerMutex = Mutex()
+    private val prefs = context.getSharedPreferences("arclune_playback_prefs", Context.MODE_PRIVATE)
     private var progressTickerJob: Job? = null
     private var currentAudioSessionId: Int = 0
 
@@ -153,6 +154,8 @@ class PlaybackControllerImpl @Inject constructor(
                         val controller = controllerFuture.get()
                         mediaController = controller
                         controller.addListener(playerListener)
+                        val persistentShuffle = prefs.getBoolean("shuffle_mode", false)
+                        controller.shuffleModeEnabled = persistentShuffle
                         updateStateFromPlayer(controller)
                         continuation.resume(controller)
                     } catch (e: Exception) {
@@ -242,6 +245,12 @@ class PlaybackControllerImpl @Inject constructor(
             val controller = mediaController ?: return@launch
             if (controller.hasNextMediaItem()) {
                 controller.seekToNextMediaItem()
+            } else if (controller.shuffleModeEnabled && controller.mediaItemCount > 1) {
+                // When shuffle mode is enabled and at end of queue, pick a random next track
+                val currentIndex = controller.currentMediaItemIndex
+                val nextRandomIndex = (0 until controller.mediaItemCount).filter { it != currentIndex }.randomOrNull()
+                    ?: (0 until controller.mediaItemCount).random()
+                controller.seekTo(nextRandomIndex, 0L)
             } else if (controller.repeatMode == Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0) {
                 controller.seekTo(0, 0L)
             }
@@ -263,8 +272,19 @@ class PlaybackControllerImpl @Inject constructor(
 
     override fun toggleShuffle() {
         scope.launch {
-            val controller = mediaController ?: return@launch
-            controller.shuffleModeEnabled = !controller.shuffleModeEnabled
+            val controller = mediaController ?: getController()
+            val newShuffle = !controller.shuffleModeEnabled
+            controller.shuffleModeEnabled = newShuffle
+            prefs.edit().putBoolean("shuffle_mode", newShuffle).apply()
+            updateStateFromPlayer(controller)
+        }
+    }
+
+    override fun setShuffleModeEnabled(enabled: Boolean) {
+        scope.launch {
+            val controller = mediaController ?: getController()
+            controller.shuffleModeEnabled = enabled
+            prefs.edit().putBoolean("shuffle_mode", enabled).apply()
             updateStateFromPlayer(controller)
         }
     }

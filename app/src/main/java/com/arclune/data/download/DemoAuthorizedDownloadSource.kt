@@ -24,10 +24,22 @@ class DemoAuthorizedDownloadSource @Inject constructor() : AuthorizedDownloadSou
             // Small public file for demo; in tests MockWebServer will intercept
             val url = item.previewUrl ?: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
             val safeName = sanitizeFileName("${item.title}-${item.providerItemId}.mp3")
+            val lrcUrl = item.extra["lyricsLrcUrl"] ?: item.extra["lyricsUrl"]
+            val jsonUrl = item.extra["lyricsJsonUrl"]
+            val lrcContent = item.extra["lyricsLrc"] ?: item.extra["lrcContent"]
+            val jsonContent = item.extra["lyricsJson"] ?: item.extra["jsonContent"]
+            val lrcPath = item.extra["lyricsLrcPath"] ?: item.extra["lyricsPath"]
+            val jsonPath = item.extra["lyricsJsonPath"]
             DownloadCapability.Downloadable(
                 sourceUrl = url,
                 fileName = safeName,
-                totalBytes = null
+                totalBytes = null,
+                lyricsLrcUrl = lrcUrl,
+                lyricsJsonUrl = jsonUrl,
+                lyricsLrcContent = lrcContent,
+                lyricsJsonContent = jsonContent,
+                lyricsLrcPath = lrcPath,
+                lyricsJsonPath = jsonPath
             )
         } else {
             DownloadCapability.NotDownloadable

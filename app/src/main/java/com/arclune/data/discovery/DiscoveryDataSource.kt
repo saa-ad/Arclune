@@ -8,4 +8,5 @@ import com.arclune.domain.model.DiscoveryItem
  */
 interface DiscoveryDataSource {
     suspend fun search(query: String, limit: Int = 25): List<DiscoveryItem>
+    suspend fun search(query: String, limit: Int = 25, providerFilter: String? = null): List<DiscoveryItem> = search(query, limit)
 }

@@ -80,6 +80,7 @@ class MusicRepositoryTest {
         whenever(favoriteDao.observeFavoriteIds()).thenReturn(flowOf(emptyList()))
         whenever(historyDao.observeRecentSongIds(50)).thenReturn(flowOf(emptyList()))
         whenever(playlistDao.observePlaylists()).thenReturn(flowOf(emptyList()))
+        whenever(playlistDao.observePlaylistsWithCounts()).thenReturn(flowOf(emptyList()))
         // Phase 10: default stub — no downloaded songs, so existing tests see only device songs
         whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(emptyList()))
         // Default stub — no saved provider tracks

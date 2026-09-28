@@ -53,6 +53,7 @@ object DownloadModule {
     @Provides
     @Singleton
     fun provideProviderDownloadSource(
-        providers: List<@JvmSuppressWildcards MusicProvider>
-    ): ProviderDownloadSource = ProviderDownloadSource(providers)
+        providers: List<@JvmSuppressWildcards MusicProvider>,
+        bundledLyricsResolver: com.arclune.data.lyrics.BundledLyricsResolver
+    ): ProviderDownloadSource = ProviderDownloadSource(providers, bundledLyricsResolver)
 }

@@ -17,14 +17,31 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+import com.arclune.core.model.MediaId
+import com.arclune.domain.repository.MusicRepository
+import com.arclune.domain.usecase.AddSongToPlaylistUseCase
+import com.arclune.domain.usecase.CreatePlaylistUseCase
+import com.arclune.domain.usecase.RemoveDownloadUseCase
+import com.arclune.domain.usecase.ToggleFavoriteUseCase
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val getSongsUseCase: GetSongsUseCase,
     private val getPlaylistsUseCase: GetPlaylistsUseCase,
     private val localMusicSource: LocalMusicSource,
     val permissionManager: PermissionManager,
-    private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase
+    private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase,
+    private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
+    private val addSongToPlaylistUseCase: AddSongToPlaylistUseCase,
+    private val removeDownloadUseCase: RemoveDownloadUseCase,
+    private val createPlaylistUseCase: CreatePlaylistUseCase,
+    private val musicRepository: MusicRepository
 ) : ViewModel() {
+
+    val favoriteSongIds: StateFlow<Set<MediaId>> = musicRepository.getFavoriteSongIds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -34,6 +51,49 @@ class LibraryViewModel @Inject constructor(
             val songs = (uiState.value.contentState as? LibraryContentState.Loaded)?.songs ?: listOf(song)
             playSongUseCase(song, songs)
         }
+    }
+
+    fun toggleFavorite(songId: MediaId) {
+        viewModelScope.launch {
+            try {
+                toggleFavoriteUseCase(songId)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun addSongToPlaylist(playlistId: Long, songId: MediaId) {
+        viewModelScope.launch {
+            try {
+                addSongToPlaylistUseCase(playlistId, songId)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun createPlaylistAndAddSong(name: String, songId: MediaId) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val newId = createPlaylistUseCase(trimmed)
+                addSongToPlaylistUseCase(newId, songId)
+                loadMusic(forceRefresh = false)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun deleteLocalSong(song: Song) {
+        viewModelScope.launch {
+            try {
+                musicRepository.deleteLocalSong(song)
+                refresh()
+            } catch (e: Exception) {
+                android.util.Log.e("LibraryViewModel", "Error deleting local song: ${song.title}", e)
+            }
+        }
+    }
+
+    fun deleteDownloadedSong(song: Song) {
+        deleteLocalSong(song)
     }
 
     init {
@@ -56,40 +116,52 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    private var libraryJob: kotlinx.coroutines.Job? = null
+
     fun loadMusic(forceRefresh: Boolean = false) {
-        viewModelScope.launch {
-            if (forceRefresh) {
-                _uiState.update { it.copy(isRefreshing = true) }
-                localMusicSource.clearCache()
-            } else if (_uiState.value.contentState !is LibraryContentState.Loaded) {
-                _uiState.update { it.copy(contentState = LibraryContentState.Loading) }
-            }
+        if (forceRefresh) {
+            _uiState.update { it.copy(isRefreshing = true) }
+            localMusicSource.clearCache()
+        } else if (_uiState.value.contentState !is LibraryContentState.Loaded) {
+            _uiState.update { it.copy(contentState = LibraryContentState.Loading) }
+        }
 
+        if (libraryJob?.isActive == true && !forceRefresh) {
+            return
+        }
+
+        libraryJob?.cancel()
+        libraryJob = viewModelScope.launch {
             try {
-                val songs = getSongsUseCase().first()
-                val albums = LocalMusicSource.deriveAlbums(songs)
-                val artists = LocalMusicSource.deriveArtists(songs)
-                val playlists = getPlaylistsUseCase().first()
+                kotlinx.coroutines.flow.combine(
+                    getSongsUseCase(),
+                    getPlaylistsUseCase()
+                ) { songs, playlists ->
+                    songs to playlists
+                }.collect { (songs, playlists) ->
+                    val albums = LocalMusicSource.deriveAlbums(songs)
+                    val artists = LocalMusicSource.deriveArtists(songs)
 
-                if (songs.isEmpty()) {
-                    _uiState.update {
-                        it.copy(
-                            contentState = LibraryContentState.Empty,
-                            isRefreshing = false
-                        )
-                    }
-                } else {
-                    val sortedSongs = sortSongs(songs, _uiState.value.sortOption)
-                    _uiState.update {
-                        it.copy(
-                            contentState = LibraryContentState.Loaded(
-                                songs = sortedSongs,
-                                albums = albums,
-                                artists = artists,
-                                playlists = playlists
-                            ),
-                            isRefreshing = false
-                        )
+                    if (songs.isEmpty() && playlists.isEmpty()) {
+                        _uiState.update {
+                            it.copy(
+                                contentState = LibraryContentState.Empty,
+                                isRefreshing = false
+                            )
+                        }
+                    } else {
+                        val sortedSongs = sortSongs(songs, _uiState.value.sortOption)
+                        _uiState.update {
+                            it.copy(
+                                contentState = LibraryContentState.Loaded(
+                                    songs = sortedSongs,
+                                    albums = albums,
+                                    artists = artists,
+                                    playlists = playlists
+                                ),
+                                isRefreshing = false
+                            )
+                        }
                     }
                 }
             } catch (e: SecurityException) {

@@ -11,6 +11,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import java.io.File
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
@@ -95,7 +104,31 @@ fun PlaylistsScreen(
                                 .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = ArcluneTheme.colors.deepTwilight)
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(ArcluneTheme.cornerRadius.small))
+                                    .background(ArcluneTheme.colors.secondaryBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val coverPath = pl.coverPath
+                                if (!coverPath.isNullOrBlank() && File(coverPath).exists()) {
+                                    SubcomposeAsyncImage(
+                                        model = ImageRequest.Builder(LocalContext.current)
+                                            .data(File(coverPath))
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "${pl.name} cover",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                        error = {
+                                            Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = ArcluneTheme.colors.deepTwilight)
+                                        }
+                                    )
+                                } else {
+                                    Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = ArcluneTheme.colors.deepTwilight)
+                                }
+                            }
                             Column(Modifier.weight(1f).padding(horizontal = ArcluneTheme.spacing.medium)) {
                                 Text(pl.name, color = ArcluneTheme.colors.textPrimary, style = MaterialTheme.typography.titleMedium)
                                 Text("${pl.songCount} tracks", color = ArcluneTheme.colors.textMuted, style = MaterialTheme.typography.labelSmall)

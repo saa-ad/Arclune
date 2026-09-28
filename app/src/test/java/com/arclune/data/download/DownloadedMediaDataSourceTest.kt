@@ -358,4 +358,20 @@ class DownloadedMediaDataSourceTest {
     fun downloadIdFromSongId_returnsNullForDeviceSong() {
         assertThat(DownloadedMediaDataSource.downloadIdFromSongId(MediaId("12345"))).isNull()
     }
+
+    @Test
+    fun observeDownloadedSongs_deduplicatesSameTitleAndArtist() = runTest {
+        val file1 = createTempFile("song1.mp3")
+        val file2 = createTempFile("song2.mp3")
+        val entity1 = createEntity(id = 1L, title = "Hello", artist = "Adele", destinationPath = file1.absolutePath, status = DownloadStatus.COMPLETED.name)
+        val entity2 = createEntity(id = 2L, title = "hello", artist = "adele", destinationPath = file2.absolutePath, status = DownloadStatus.COMPLETED.name)
+        whenever(downloadDao.observeAll()).thenReturn(flowOf(listOf(entity1, entity2)))
+
+        val songs = dataSource.observeDownloadedSongs().first()
+        assertThat(songs).hasSize(1)
+        assertThat(songs[0].title).isEqualTo("Hello")
+        // Physical files remain intact
+        assertThat(file1.exists()).isTrue()
+        assertThat(file2.exists()).isTrue()
+    }
 }

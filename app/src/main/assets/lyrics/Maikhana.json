@@ -1,0 +1,1749 @@
+{
+  "title": "Maikhana",
+  "artist": "Aric",
+  "durationMs": 147725,
+  "lines": [
+    {
+      "text": "Oh Jaana Oh Jaana tu chalta firta Maikhana",
+      "startMs": 18060,
+      "endMs": 23000,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Oh",
+          "startMs": 18060,
+          "endMs": 18840,
+          "confidence": 0.001572833745740354
+        },
+        {
+          "text": "Jaana",
+          "startMs": 18840,
+          "endMs": 19380,
+          "confidence": 0.37410792894661427
+        },
+        {
+          "text": "Oh",
+          "startMs": 19380,
+          "endMs": 20000,
+          "confidence": 0.004978079814463854
+        },
+        {
+          "text": "Jaana",
+          "startMs": 20000,
+          "endMs": 20600,
+          "confidence": 0.95662522315979
+        },
+        {
+          "text": "tu",
+          "startMs": 20600,
+          "endMs": 20940,
+          "confidence": 0.016209689900279045
+        },
+        {
+          "text": "chalta",
+          "startMs": 20940,
+          "endMs": 21300,
+          "confidence": 0.33451164327561855
+        },
+        {
+          "text": "firta",
+          "startMs": 21300,
+          "endMs": 22120,
+          "confidence": 0.5345501899719238
+        },
+        {
+          "text": "Maikhana",
+          "startMs": 22120,
+          "endMs": 23000,
+          "confidence": 0.33285611453538877
+        }
+      ]
+    },
+    {
+      "text": "Teri baahon me jo aaya to na mujhko ab jana",
+      "startMs": 23520,
+      "endMs": 27720,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Teri",
+          "startMs": 23520,
+          "endMs": 23940,
+          "confidence": 0.39629740064265206
+        },
+        {
+          "text": "baahon",
+          "startMs": 23940,
+          "endMs": 24500,
+          "confidence": 0.02516512430884177
+        },
+        {
+          "text": "me",
+          "startMs": 24500,
+          "endMs": 24840,
+          "confidence": 0.48012182116508484
+        },
+        {
+          "text": "jo",
+          "startMs": 24840,
+          "endMs": 25160,
+          "confidence": 0.4412652254104614
+        },
+        {
+          "text": "aaya",
+          "startMs": 25160,
+          "endMs": 25660,
+          "confidence": 0.23920556157827377
+        },
+        {
+          "text": "to",
+          "startMs": 25660,
+          "endMs": 26000,
+          "confidence": 0.02979743666946888
+        },
+        {
+          "text": "na",
+          "startMs": 26000,
+          "endMs": 26300,
+          "confidence": 0.8225037455558777
+        },
+        {
+          "text": "mujhko",
+          "startMs": 26300,
+          "endMs": 27000,
+          "confidence": 0.06588742509484291
+        },
+        {
+          "text": "ab",
+          "startMs": 27000,
+          "endMs": 27320,
+          "confidence": 0.5311533808708191
+        },
+        {
+          "text": "jana",
+          "startMs": 27320,
+          "endMs": 27720,
+          "confidence": 0.4715520697645843
+        }
+      ]
+    },
+    {
+      "text": "Oh Jaana Oh Jaana tu chalta firta Maikhana",
+      "startMs": 28270,
+      "endMs": 32620,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Oh",
+          "startMs": 28270,
+          "endMs": 28360,
+          "confidence": 0.3794811964035034
+        },
+        {
+          "text": "Jaana",
+          "startMs": 28360,
+          "endMs": 29040,
+          "confidence": 0.9780496954917908
+        },
+        {
+          "text": "Oh",
+          "startMs": 29040,
+          "endMs": 29640,
+          "confidence": 0.9217933416366577
+        },
+        {
+          "text": "Jaana",
+          "startMs": 29640,
+          "endMs": 30200,
+          "confidence": 0.9762350916862488
+        },
+        {
+          "text": "tu",
+          "startMs": 30200,
+          "endMs": 30520,
+          "confidence": 0.9672854542732239
+        },
+        {
+          "text": "chalta",
+          "startMs": 30520,
+          "endMs": 30900,
+          "confidence": 0.981171041727066
+        },
+        {
+          "text": "firta",
+          "startMs": 30900,
+          "endMs": 31740,
+          "confidence": 0.9652871787548065
+        },
+        {
+          "text": "Maikhana",
+          "startMs": 31740,
+          "endMs": 32620,
+          "confidence": 0.8284269571304321
+        }
+      ]
+    },
+    {
+      "text": "Teri baahon me jo aaya to na mujhko ab jana",
+      "startMs": 33120,
+      "endMs": 37360,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Teri",
+          "startMs": 33120,
+          "endMs": 33520,
+          "confidence": 0.9632985293865204
+        },
+        {
+          "text": "baahon",
+          "startMs": 33520,
+          "endMs": 34100,
+          "confidence": 0.8412783443927765
+        },
+        {
+          "text": "me",
+          "startMs": 34100,
+          "endMs": 34440,
+          "confidence": 0.9898009896278381
+        },
+        {
+          "text": "jo",
+          "startMs": 34440,
+          "endMs": 34760,
+          "confidence": 0.9898396730422974
+        },
+        {
+          "text": "aaya",
+          "startMs": 34760,
+          "endMs": 35240,
+          "confidence": 0.9819236695766449
+        },
+        {
+          "text": "to",
+          "startMs": 35240,
+          "endMs": 35620,
+          "confidence": 0.9896845817565918
+        },
+        {
+          "text": "na",
+          "startMs": 35620,
+          "endMs": 35900,
+          "confidence": 0.9932736158370972
+        },
+        {
+          "text": "mujhko",
+          "startMs": 35900,
+          "endMs": 36520,
+          "confidence": 0.9624477624893188
+        },
+        {
+          "text": "ab",
+          "startMs": 36520,
+          "endMs": 36880,
+          "confidence": 0.9917348623275757
+        },
+        {
+          "text": "jana",
+          "startMs": 36880,
+          "endMs": 37360,
+          "confidence": 0.9861122369766235
+        }
+      ]
+    },
+    {
+      "text": "Kajal aankhon me bharke",
+      "startMs": 38520,
+      "endMs": 40720,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Kajal",
+          "startMs": 38520,
+          "endMs": 39320,
+          "confidence": 0.5402753005425135
+        },
+        {
+          "text": "aankhon",
+          "startMs": 39320,
+          "endMs": 39920,
+          "confidence": 0.016291076589065295
+        },
+        {
+          "text": "me",
+          "startMs": 39920,
+          "endMs": 40200,
+          "confidence": 0.7171838879585266
+        },
+        {
+          "text": "bharke",
+          "startMs": 40200,
+          "endMs": 40720,
+          "confidence": 0.2710008944074313
+        }
+      ]
+    },
+    {
+      "text": "Aese na humko dekho",
+      "startMs": 41280,
+      "endMs": 43220,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Aese",
+          "startMs": 41280,
+          "endMs": 41580,
+          "confidence": 0.04297210741788149
+        },
+        {
+          "text": "na",
+          "startMs": 41580,
+          "endMs": 41940,
+          "confidence": 0.8881730437278748
+        },
+        {
+          "text": "humko",
+          "startMs": 41940,
+          "endMs": 42540,
+          "confidence": 0.06482514180243015
+        },
+        {
+          "text": "dekho",
+          "startMs": 42540,
+          "endMs": 43220,
+          "confidence": 0.22678287823994955
+        }
+      ]
+    },
+    {
+      "text": "Dube hum iss dariya me",
+      "startMs": 43640,
+      "endMs": 45500,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Dube",
+          "startMs": 43640,
+          "endMs": 43940,
+          "confidence": 0.0976552797947079
+        },
+        {
+          "text": "hum",
+          "startMs": 43940,
+          "endMs": 44340,
+          "confidence": 0.86431485414505
+        },
+        {
+          "text": "iss",
+          "startMs": 44340,
+          "endMs": 44700,
+          "confidence": 6.822195427957922e-05
+        },
+        {
+          "text": "dariya",
+          "startMs": 44700,
+          "endMs": 45240,
+          "confidence": 0.014492982849333202
+        },
+        {
+          "text": "me",
+          "startMs": 45240,
+          "endMs": 45500,
+          "confidence": 0.05190934240818024
+        }
+      ]
+    },
+    {
+      "text": "Pathar na mujhpar fenko",
+      "startMs": 46020,
+      "endMs": 48000,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Pathar",
+          "startMs": 46020,
+          "endMs": 46500,
+          "confidence": 0.055335624143481255
+        },
+        {
+          "text": "na",
+          "startMs": 46500,
+          "endMs": 46780,
+          "confidence": 0.9088971614837646
+        },
+        {
+          "text": "mujhpar",
+          "startMs": 46780,
+          "endMs": 47340,
+          "confidence": 0.5439928902002672
+        },
+        {
+          "text": "fenko",
+          "startMs": 47340,
+          "endMs": 48000,
+          "confidence": 0.049775531981140375
+        }
+      ]
+    },
+    {
+      "text": "Lage dil aur gale pe tere",
+      "startMs": 48360,
+      "endMs": 50240,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Lage",
+          "startMs": 48360,
+          "endMs": 48600,
+          "confidence": 0.00010689941700547934
+        },
+        {
+          "text": "dil",
+          "startMs": 48600,
+          "endMs": 48840,
+          "confidence": 0.028130054473876953
+        },
+        {
+          "text": "aur",
+          "startMs": 48840,
+          "endMs": 49140,
+          "confidence": 0.026702702045440674
+        },
+        {
+          "text": "gale",
+          "startMs": 49140,
+          "endMs": 49420,
+          "confidence": 0.47907036542892456
+        },
+        {
+          "text": "pe",
+          "startMs": 49420,
+          "endMs": 49760,
+          "confidence": 0.10480623692274094
+        },
+        {
+          "text": "tere",
+          "startMs": 49760,
+          "endMs": 50240,
+          "confidence": 0.49194396287202835
+        }
+      ]
+    },
+    {
+      "text": "Main daag sajakar ghumu",
+      "startMs": 50780,
+      "endMs": 53180,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Main",
+          "startMs": 50780,
+          "endMs": 50920,
+          "confidence": 0.0002518929250072688
+        },
+        {
+          "text": "daag",
+          "startMs": 50920,
+          "endMs": 51420,
+          "confidence": 0.28071923926472664
+        },
+        {
+          "text": "sajakar",
+          "startMs": 51420,
+          "endMs": 52160,
+          "confidence": 0.2714013693233331
+        },
+        {
+          "text": "ghumu",
+          "startMs": 52160,
+          "endMs": 53180,
+          "confidence": 0.17074894905090332
+        }
+      ]
+    },
+    {
+      "text": "Tere daag kya dho degi wo",
+      "startMs": 53280,
+      "endMs": 55160,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Tere",
+          "startMs": 53280,
+          "endMs": 53420,
+          "confidence": 0.48953370563685894
+        },
+        {
+          "text": "daag",
+          "startMs": 53420,
+          "endMs": 53840,
+          "confidence": 0.8799765408039093
+        },
+        {
+          "text": "kya",
+          "startMs": 53840,
+          "endMs": 54040,
+          "confidence": 0.5327675342559814
+        },
+        {
+          "text": "dho",
+          "startMs": 54040,
+          "endMs": 54260,
+          "confidence": 0.27747662365436554
+        },
+        {
+          "text": "degi",
+          "startMs": 54260,
+          "endMs": 54860,
+          "confidence": 0.2203783409204334
+        },
+        {
+          "text": "wo",
+          "startMs": 54860,
+          "endMs": 55160,
+          "confidence": 0.0037126136012375355
+        }
+      ]
+    },
+    {
+      "text": "Tere hotho ki meethi khushboo",
+      "startMs": 55420,
+      "endMs": 57640,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Tere",
+          "startMs": 55420,
+          "endMs": 55800,
+          "confidence": 0.6474264711141586
+        },
+        {
+          "text": "hotho",
+          "startMs": 55800,
+          "endMs": 56300,
+          "confidence": 0.10755884709457557
+        },
+        {
+          "text": "ki",
+          "startMs": 56300,
+          "endMs": 56460,
+          "confidence": 0.7071099877357483
+        },
+        {
+          "text": "meethi",
+          "startMs": 56460,
+          "endMs": 56940,
+          "confidence": 0.2811076994985342
+        },
+        {
+          "text": "khushboo",
+          "startMs": 56940,
+          "endMs": 57640,
+          "confidence": 0.2742041465244256
+        }
+      ]
+    },
+    {
+      "text": "Phoolo ki baat karu kya",
+      "startMs": 57920,
+      "endMs": 60000,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Phoolo",
+          "startMs": 57920,
+          "endMs": 58440,
+          "confidence": 0.15993447601795197
+        },
+        {
+          "text": "ki",
+          "startMs": 58440,
+          "endMs": 58740,
+          "confidence": 0.9008968472480774
+        },
+        {
+          "text": "baat",
+          "startMs": 58740,
+          "endMs": 59240,
+          "confidence": 0.35896096378564835
+        },
+        {
+          "text": "karu",
+          "startMs": 59240,
+          "endMs": 59640,
+          "confidence": 0.10561979003250599
+        },
+        {
+          "text": "kya",
+          "startMs": 59640,
+          "endMs": 60000,
+          "confidence": 0.6176571398973465
+        }
+      ]
+    },
+    {
+      "text": "Teri to nazme mehke",
+      "startMs": 60440,
+      "endMs": 62260,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Teri",
+          "startMs": 60440,
+          "endMs": 60840,
+          "confidence": 0.3945490012411028
+        },
+        {
+          "text": "to",
+          "startMs": 60840,
+          "endMs": 61100,
+          "confidence": 0.02589927241206169
+        },
+        {
+          "text": "nazme",
+          "startMs": 61100,
+          "endMs": 61620,
+          "confidence": 0.1866534175351262
+        },
+        {
+          "text": "mehke",
+          "startMs": 61620,
+          "endMs": 62260,
+          "confidence": 0.2412716227894028
+        }
+      ]
+    },
+    {
+      "text": "Baahon se jada to tum",
+      "startMs": 62780,
+      "endMs": 64880,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Baahon",
+          "startMs": 62780,
+          "endMs": 63200,
+          "confidence": 0.009492345081525855
+        },
+        {
+          "text": "se",
+          "startMs": 63200,
+          "endMs": 63500,
+          "confidence": 0.8974837064743042
+        },
+        {
+          "text": "jada",
+          "startMs": 63500,
+          "endMs": 63980,
+          "confidence": 0.22127142804674804
+        },
+        {
+          "text": "to",
+          "startMs": 63980,
+          "endMs": 64360,
+          "confidence": 0.5235489010810852
+        },
+        {
+          "text": "tum",
+          "startMs": 64360,
+          "endMs": 64880,
+          "confidence": 0.06747616082429886
+        }
+      ]
+    },
+    {
+      "text": "Lipte panno se rehte ho",
+      "startMs": 65200,
+      "endMs": 67400,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Lipte",
+          "startMs": 65200,
+          "endMs": 65600,
+          "confidence": 0.1859801933169365
+        },
+        {
+          "text": "panno",
+          "startMs": 65600,
+          "endMs": 66140,
+          "confidence": 0.06736139114946127
+        },
+        {
+          "text": "se",
+          "startMs": 66140,
+          "endMs": 66480,
+          "confidence": 0.5905406475067139
+        },
+        {
+          "text": "rehte",
+          "startMs": 66480,
+          "endMs": 67040,
+          "confidence": 0.12958495318889618
+        },
+        {
+          "text": "ho",
+          "startMs": 67040,
+          "endMs": 67400,
+          "confidence": 0.23748670518398285
+        }
+      ]
+    },
+    {
+      "text": "Oh Jaana Oh jaana tu chalta firta Maikhana",
+      "startMs": 67860,
+      "endMs": 72000,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Oh",
+          "startMs": 67860,
+          "endMs": 68060,
+          "confidence": 0.2122536301612854
+        },
+        {
+          "text": "Jaana",
+          "startMs": 68060,
+          "endMs": 68600,
+          "confidence": 0.3089325651526451
+        },
+        {
+          "text": "Oh",
+          "startMs": 68600,
+          "endMs": 69180,
+          "confidence": 0.07026750594377518
+        },
+        {
+          "text": "jaana",
+          "startMs": 69180,
+          "endMs": 69760,
+          "confidence": 0.5213717706501484
+        },
+        {
+          "text": "tu",
+          "startMs": 69760,
+          "endMs": 70140,
+          "confidence": 0.3115118443965912
+        },
+        {
+          "text": "chalta",
+          "startMs": 70140,
+          "endMs": 70480,
+          "confidence": 0.3537231832742691
+        },
+        {
+          "text": "firta",
+          "startMs": 70480,
+          "endMs": 71320,
+          "confidence": 0.5604024678468704
+        },
+        {
+          "text": "Maikhana",
+          "startMs": 71320,
+          "endMs": 72000,
+          "confidence": 0.004845680678651358
+        }
+      ]
+    },
+    {
+      "text": "Teri baahon me jo aaya to na mujhko ab jana",
+      "startMs": 72460,
+      "endMs": 76960,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Teri",
+          "startMs": 72460,
+          "endMs": 73160,
+          "confidence": 0.37286771046638023
+        },
+        {
+          "text": "baahon",
+          "startMs": 73160,
+          "endMs": 73680,
+          "confidence": 0.03832495470851427
+        },
+        {
+          "text": "me",
+          "startMs": 73680,
+          "endMs": 74040,
+          "confidence": 0.39910078048706055
+        },
+        {
+          "text": "jo",
+          "startMs": 74040,
+          "endMs": 74380,
+          "confidence": 0.1759679615497589
+        },
+        {
+          "text": "aaya",
+          "startMs": 74380,
+          "endMs": 74840,
+          "confidence": 0.26116104051470757
+        },
+        {
+          "text": "to",
+          "startMs": 74840,
+          "endMs": 75200,
+          "confidence": 0.0793025940656662
+        },
+        {
+          "text": "na",
+          "startMs": 75200,
+          "endMs": 75520,
+          "confidence": 0.8106812238693237
+        },
+        {
+          "text": "mujhko",
+          "startMs": 75520,
+          "endMs": 76220,
+          "confidence": 0.06158576781551043
+        },
+        {
+          "text": "ab",
+          "startMs": 76220,
+          "endMs": 76520,
+          "confidence": 0.7612441778182983
+        },
+        {
+          "text": "jana",
+          "startMs": 76520,
+          "endMs": 76960,
+          "confidence": 0.4394680538098328
+        }
+      ]
+    },
+    {
+      "text": "Oh Jaana oh Jaana tu chalta firta Maikhana",
+      "startMs": 77210,
+      "endMs": 81860,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Oh",
+          "startMs": 77210,
+          "endMs": 77620,
+          "confidence": 0.05422340705990791
+        },
+        {
+          "text": "Jaana",
+          "startMs": 77620,
+          "endMs": 78200,
+          "confidence": 0.39481392595916986
+        },
+        {
+          "text": "oh",
+          "startMs": 78200,
+          "endMs": 78780,
+          "confidence": 0.01018387358635664
+        },
+        {
+          "text": "Jaana",
+          "startMs": 78780,
+          "endMs": 79380,
+          "confidence": 0.9367490112781525
+        },
+        {
+          "text": "tu",
+          "startMs": 79380,
+          "endMs": 79740,
+          "confidence": 0.17156574130058289
+        },
+        {
+          "text": "chalta",
+          "startMs": 79740,
+          "endMs": 80080,
+          "confidence": 0.35075078532099724
+        },
+        {
+          "text": "firta",
+          "startMs": 80080,
+          "endMs": 80920,
+          "confidence": 0.5800853669643402
+        },
+        {
+          "text": "Maikhana",
+          "startMs": 80920,
+          "endMs": 81860,
+          "confidence": 0.6642022877931595
+        }
+      ]
+    },
+    {
+      "text": "Teri baahon me jo aaya to na mujhko ab jana",
+      "startMs": 82300,
+      "endMs": 86580,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Teri",
+          "startMs": 82300,
+          "endMs": 82780,
+          "confidence": 0.9846807420253754
+        },
+        {
+          "text": "baahon",
+          "startMs": 82780,
+          "endMs": 83300,
+          "confidence": 0.8876085579395294
+        },
+        {
+          "text": "me",
+          "startMs": 83300,
+          "endMs": 83640,
+          "confidence": 0.9881035685539246
+        },
+        {
+          "text": "jo",
+          "startMs": 83640,
+          "endMs": 83960,
+          "confidence": 0.9897540211677551
+        },
+        {
+          "text": "aaya",
+          "startMs": 83960,
+          "endMs": 84420,
+          "confidence": 0.9811983108520508
+        },
+        {
+          "text": "to",
+          "startMs": 84420,
+          "endMs": 84820,
+          "confidence": 0.9904779195785522
+        },
+        {
+          "text": "na",
+          "startMs": 84820,
+          "endMs": 85140,
+          "confidence": 0.9911361932754517
+        },
+        {
+          "text": "mujhko",
+          "startMs": 85140,
+          "endMs": 85720,
+          "confidence": 0.9686107436815897
+        },
+        {
+          "text": "ab",
+          "startMs": 85720,
+          "endMs": 86080,
+          "confidence": 0.9958609938621521
+        },
+        {
+          "text": "jana",
+          "startMs": 86080,
+          "endMs": 86580,
+          "confidence": 0.9819030463695526
+        }
+      ]
+    },
+    {
+      "text": "Fursat se khilti hai tu",
+      "startMs": 87680,
+      "endMs": 89940,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Fursat",
+          "startMs": 87680,
+          "endMs": 88480,
+          "confidence": 0.40572693943977356
+        },
+        {
+          "text": "se",
+          "startMs": 88480,
+          "endMs": 88720,
+          "confidence": 0.246549591422081
+        },
+        {
+          "text": "khilti",
+          "startMs": 88720,
+          "endMs": 89340,
+          "confidence": 0.3277508430182934
+        },
+        {
+          "text": "hai",
+          "startMs": 89340,
+          "endMs": 89660,
+          "confidence": 0.8504044413566589
+        },
+        {
+          "text": "tu",
+          "startMs": 89660,
+          "endMs": 89940,
+          "confidence": 0.49766892194747925
+        }
+      ]
+    },
+    {
+      "text": "Baahon ko kyaari banade",
+      "startMs": 90600,
+      "endMs": 92200,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Baahon",
+          "startMs": 90600,
+          "endMs": 90820,
+          "confidence": 0.3489537835121155
+        },
+        {
+          "text": "ko",
+          "startMs": 90820,
+          "endMs": 91160,
+          "confidence": 0.7493746280670166
+        },
+        {
+          "text": "kyaari",
+          "startMs": 91160,
+          "endMs": 91680,
+          "confidence": 0.7009151975313822
+        },
+        {
+          "text": "banade",
+          "startMs": 91680,
+          "endMs": 92200,
+          "confidence": 0.36503173410892487
+        }
+      ]
+    },
+    {
+      "text": "Dil k tu taale khole",
+      "startMs": 92820,
+      "endMs": 94600,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Dil",
+          "startMs": 92820,
+          "endMs": 92940,
+          "confidence": 0.6320071816444397
+        },
+        {
+          "text": "k",
+          "startMs": 92940,
+          "endMs": 93180,
+          "confidence": 0.00570664182305336
+        },
+        {
+          "text": "tu",
+          "startMs": 93180,
+          "endMs": 93460,
+          "confidence": 0.0006538864108733833
+        },
+        {
+          "text": "taale",
+          "startMs": 93460,
+          "endMs": 94120,
+          "confidence": 0.12551773985615
+        },
+        {
+          "text": "khole",
+          "startMs": 94120,
+          "endMs": 94600,
+          "confidence": 0.24316022731363773
+        }
+      ]
+    },
+    {
+      "text": "Nazro ko chaabi banake",
+      "startMs": 95220,
+      "endMs": 97060,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Nazro",
+          "startMs": 95220,
+          "endMs": 95540,
+          "confidence": 0.03967331629246473
+        },
+        {
+          "text": "ko",
+          "startMs": 95540,
+          "endMs": 95920,
+          "confidence": 0.8290187120437622
+        },
+        {
+          "text": "chaabi",
+          "startMs": 95920,
+          "endMs": 96500,
+          "confidence": 0.05724689457565546
+        },
+        {
+          "text": "banake",
+          "startMs": 96500,
+          "endMs": 97060,
+          "confidence": 0.4947251230478287
+        }
+      ]
+    },
+    {
+      "text": "Apni zulfon me dhakle",
+      "startMs": 97620,
+      "endMs": 99460,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Apni",
+          "startMs": 97620,
+          "endMs": 98000,
+          "confidence": 0.05023612268269062
+        },
+        {
+          "text": "zulfon",
+          "startMs": 98000,
+          "endMs": 98700,
+          "confidence": 0.21324245476474366
+        },
+        {
+          "text": "me",
+          "startMs": 98700,
+          "endMs": 99000,
+          "confidence": 0.6922252774238586
+        },
+        {
+          "text": "dhakle",
+          "startMs": 99000,
+          "endMs": 99460,
+          "confidence": 0.37768709162871045
+        }
+      ]
+    },
+    {
+      "text": "Kaano ki baali banale",
+      "startMs": 99860,
+      "endMs": 101780,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Kaano",
+          "startMs": 99860,
+          "endMs": 100420,
+          "confidence": 0.09727825038135052
+        },
+        {
+          "text": "ki",
+          "startMs": 100420,
+          "endMs": 100780,
+          "confidence": 0.0024085943587124348
+        },
+        {
+          "text": "baali",
+          "startMs": 100780,
+          "endMs": 101240,
+          "confidence": 0.6412106901407242
+        },
+        {
+          "text": "banale",
+          "startMs": 101240,
+          "endMs": 101780,
+          "confidence": 0.47210395336151123
+        }
+      ]
+    },
+    {
+      "text": "Likhdu main tu gaa k sunaye",
+      "startMs": 102080,
+      "endMs": 104140,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Likhdu",
+          "startMs": 102080,
+          "endMs": 102820,
+          "confidence": 0.018196891255987186
+        },
+        {
+          "text": "main",
+          "startMs": 102820,
+          "endMs": 103040,
+          "confidence": 0.00224274187348783
+        },
+        {
+          "text": "tu",
+          "startMs": 103040,
+          "endMs": 103220,
+          "confidence": 0.4568697214126587
+        },
+        {
+          "text": "gaa",
+          "startMs": 103220,
+          "endMs": 103500,
+          "confidence": 0.18202143162488937
+        },
+        {
+          "text": "k",
+          "startMs": 103500,
+          "endMs": 103660,
+          "confidence": 0.10412490367889404
+        },
+        {
+          "text": "sunaye",
+          "startMs": 103660,
+          "endMs": 104140,
+          "confidence": 0.024553385097533464
+        }
+      ]
+    },
+    {
+      "text": "Mujhko teri taali banale",
+      "startMs": 104760,
+      "endMs": 106560,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Mujhko",
+          "startMs": 104760,
+          "endMs": 105240,
+          "confidence": 0.14606862206710503
+        },
+        {
+          "text": "teri",
+          "startMs": 105240,
+          "endMs": 105600,
+          "confidence": 0.040582556277513504
+        },
+        {
+          "text": "taali",
+          "startMs": 105600,
+          "endMs": 106060,
+          "confidence": 0.5244485139846802
+        },
+        {
+          "text": "banale",
+          "startMs": 106060,
+          "endMs": 106560,
+          "confidence": 0.7281071096658707
+        }
+      ]
+    },
+    {
+      "text": "Mera tujhko takte jana",
+      "startMs": 106680,
+      "endMs": 108360,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Mera",
+          "startMs": 106680,
+          "endMs": 106820,
+          "confidence": 0.2984444424510002
+        },
+        {
+          "text": "tujhko",
+          "startMs": 106820,
+          "endMs": 107320,
+          "confidence": 0.3387624341994524
+        },
+        {
+          "text": "takte",
+          "startMs": 107320,
+          "endMs": 107760,
+          "confidence": 0.1414357628673315
+        },
+        {
+          "text": "jana",
+          "startMs": 107760,
+          "endMs": 108360,
+          "confidence": 0.38253792375326157
+        }
+      ]
+    },
+    {
+      "text": "Tera behad sharmana",
+      "startMs": 108840,
+      "endMs": 110600,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Tera",
+          "startMs": 108840,
+          "endMs": 109280,
+          "confidence": 0.27456342056393623
+        },
+        {
+          "text": "behad",
+          "startMs": 109280,
+          "endMs": 110060,
+          "confidence": 0.09546011500060558
+        },
+        {
+          "text": "sharmana",
+          "startMs": 110060,
+          "endMs": 110600,
+          "confidence": 0.038079519756138325
+        }
+      ]
+    },
+    {
+      "text": "Mera khudko rok na pana",
+      "startMs": 111440,
+      "endMs": 113000,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Mera",
+          "startMs": 111440,
+          "endMs": 111580,
+          "confidence": 0.8348711133003235
+        },
+        {
+          "text": "khudko",
+          "startMs": 111580,
+          "endMs": 112080,
+          "confidence": 0.34049034863710403
+        },
+        {
+          "text": "rok",
+          "startMs": 112080,
+          "endMs": 112520,
+          "confidence": 0.006825418211519718
+        },
+        {
+          "text": "na",
+          "startMs": 112520,
+          "endMs": 112780,
+          "confidence": 0.32307153940200806
+        },
+        {
+          "text": "pana",
+          "startMs": 112780,
+          "endMs": 113000,
+          "confidence": 0.006576208397746086
+        }
+      ]
+    },
+    {
+      "text": "Tera mujhko tarsana",
+      "startMs": 113640,
+      "endMs": 115700,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Tera",
+          "startMs": 113640,
+          "endMs": 114100,
+          "confidence": 0.7906556725502014
+        },
+        {
+          "text": "mujhko",
+          "startMs": 114100,
+          "endMs": 114800,
+          "confidence": 0.6309045975406965
+        },
+        {
+          "text": "tarsana",
+          "startMs": 114800,
+          "endMs": 115700,
+          "confidence": 0.4268075426419576
+        }
+      ]
+    },
+    {
+      "text": "Badi laazmi aafat hai tu",
+      "startMs": 116680,
+      "endMs": 118740,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Badi",
+          "startMs": 116680,
+          "endMs": 117000,
+          "confidence": 0.5008402615785599
+        },
+        {
+          "text": "laazmi",
+          "startMs": 117000,
+          "endMs": 117600,
+          "confidence": 0.28851861755053204
+        },
+        {
+          "text": "aafat",
+          "startMs": 117600,
+          "endMs": 118240,
+          "confidence": 0.35031963884830475
+        },
+        {
+          "text": "hai",
+          "startMs": 118240,
+          "endMs": 118440,
+          "confidence": 0.9757047295570374
+        },
+        {
+          "text": "tu",
+          "startMs": 118440,
+          "endMs": 118740,
+          "confidence": 0.38443803787231445
+        }
+      ]
+    },
+    {
+      "text": "Meri aakhri taakat hai tu",
+      "startMs": 119260,
+      "endMs": 121160,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Meri",
+          "startMs": 119260,
+          "endMs": 119560,
+          "confidence": 0.06403233180753887
+        },
+        {
+          "text": "aakhri",
+          "startMs": 119560,
+          "endMs": 120000,
+          "confidence": 0.5211172898610433
+        },
+        {
+          "text": "taakat",
+          "startMs": 120000,
+          "endMs": 120480,
+          "confidence": 0.13107336650136858
+        },
+        {
+          "text": "hai",
+          "startMs": 120480,
+          "endMs": 120800,
+          "confidence": 0.9868741631507874
+        },
+        {
+          "text": "tu",
+          "startMs": 120800,
+          "endMs": 121160,
+          "confidence": 0.8167645931243896
+        }
+      ]
+    },
+    {
+      "text": "Lafzo me wo baat kaha 2 pal",
+      "startMs": 121640,
+      "endMs": 123880,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Lafzo",
+          "startMs": 121640,
+          "endMs": 122060,
+          "confidence": 0.10520253472107773
+        },
+        {
+          "text": "me",
+          "startMs": 122060,
+          "endMs": 122300,
+          "confidence": 0.7683755159378052
+        },
+        {
+          "text": "wo",
+          "startMs": 122300,
+          "endMs": 122420,
+          "confidence": 0.07513079792261124
+        },
+        {
+          "text": "baat",
+          "startMs": 122420,
+          "endMs": 122840,
+          "confidence": 0.5650168657302856
+        },
+        {
+          "text": "kaha",
+          "startMs": 122840,
+          "endMs": 123140,
+          "confidence": 0.17466972768306732
+        },
+        {
+          "text": "2",
+          "startMs": 123140,
+          "endMs": 123500,
+          "confidence": 0.00794532336294651
+        },
+        {
+          "text": "pal",
+          "startMs": 123500,
+          "endMs": 123880,
+          "confidence": 0.11396344006061554
+        }
+      ]
+    },
+    {
+      "text": "Tum Ankhe milakar betho",
+      "startMs": 124080,
+      "endMs": 125800,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Tum",
+          "startMs": 124080,
+          "endMs": 124240,
+          "confidence": 0.5099043250083923
+        },
+        {
+          "text": "Ankhe",
+          "startMs": 124240,
+          "endMs": 124680,
+          "confidence": 0.0012945603061780275
+        },
+        {
+          "text": "milakar",
+          "startMs": 124680,
+          "endMs": 125380,
+          "confidence": 0.265255739291509
+        },
+        {
+          "text": "betho",
+          "startMs": 125380,
+          "endMs": 125800,
+          "confidence": 0.000922903505852446
+        }
+      ]
+    },
+    {
+      "text": "Oh Jaana Oh Jaana tu chalta firta Maikhana",
+      "startMs": 126130,
+      "endMs": 129820,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Oh",
+          "startMs": 126130,
+          "endMs": 126140,
+          "confidence": 0.00789840891957283
+        },
+        {
+          "text": "Jaana",
+          "startMs": 126140,
+          "endMs": 126200,
+          "confidence": 0.3148076720535755
+        },
+        {
+          "text": "Oh",
+          "startMs": 126200,
+          "endMs": 126820,
+          "confidence": 0.016885720193386078
+        },
+        {
+          "text": "Jaana",
+          "startMs": 126820,
+          "endMs": 127400,
+          "confidence": 0.9315592646598816
+        },
+        {
+          "text": "tu",
+          "startMs": 127400,
+          "endMs": 127740,
+          "confidence": 0.03414205461740494
+        },
+        {
+          "text": "chalta",
+          "startMs": 127740,
+          "endMs": 128100,
+          "confidence": 0.33056126441806555
+        },
+        {
+          "text": "firta",
+          "startMs": 128100,
+          "endMs": 128940,
+          "confidence": 0.5398545414209366
+        },
+        {
+          "text": "Maikhana",
+          "startMs": 128940,
+          "endMs": 129820,
+          "confidence": 0.3295345805042113
+        }
+      ]
+    },
+    {
+      "text": "Teri baahon me jo aaya to na mujhko ab jana",
+      "startMs": 130280,
+      "endMs": 134560,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Teri",
+          "startMs": 130280,
+          "endMs": 130760,
+          "confidence": 0.4437847170047462
+        },
+        {
+          "text": "baahon",
+          "startMs": 130760,
+          "endMs": 131320,
+          "confidence": 0.037695625505875796
+        },
+        {
+          "text": "me",
+          "startMs": 131320,
+          "endMs": 131640,
+          "confidence": 0.2950066328048706
+        },
+        {
+          "text": "jo",
+          "startMs": 131640,
+          "endMs": 131980,
+          "confidence": 0.22807511687278748
+        },
+        {
+          "text": "aaya",
+          "startMs": 131980,
+          "endMs": 132440,
+          "confidence": 0.1873126970604062
+        },
+        {
+          "text": "to",
+          "startMs": 132440,
+          "endMs": 132800,
+          "confidence": 0.11047375202178955
+        },
+        {
+          "text": "na",
+          "startMs": 132800,
+          "endMs": 133140,
+          "confidence": 0.8176385760307312
+        },
+        {
+          "text": "mujhko",
+          "startMs": 133140,
+          "endMs": 133760,
+          "confidence": 0.07695929644008477
+        },
+        {
+          "text": "ab",
+          "startMs": 133760,
+          "endMs": 134120,
+          "confidence": 0.7279553413391113
+        },
+        {
+          "text": "jana",
+          "startMs": 134120,
+          "endMs": 134560,
+          "confidence": 0.47678649274166673
+        }
+      ]
+    },
+    {
+      "text": "Oh Jaana Oh Jaana tu chalta firta Maikhana",
+      "startMs": 135120,
+      "endMs": 139440,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Oh",
+          "startMs": 135120,
+          "endMs": 135220,
+          "confidence": 0.8469109535217285
+        },
+        {
+          "text": "Jaana",
+          "startMs": 135220,
+          "endMs": 135840,
+          "confidence": 0.9820178151130676
+        },
+        {
+          "text": "Oh",
+          "startMs": 135840,
+          "endMs": 136440,
+          "confidence": 0.8878867030143738
+        },
+        {
+          "text": "Jaana",
+          "startMs": 136440,
+          "endMs": 137000,
+          "confidence": 0.9811064600944519
+        },
+        {
+          "text": "tu",
+          "startMs": 137000,
+          "endMs": 137320,
+          "confidence": 0.9569941759109497
+        },
+        {
+          "text": "chalta",
+          "startMs": 137320,
+          "endMs": 137700,
+          "confidence": 0.9770466685295105
+        },
+        {
+          "text": "firta",
+          "startMs": 137700,
+          "endMs": 138540,
+          "confidence": 0.9879907667636871
+        },
+        {
+          "text": "Maikhana",
+          "startMs": 138540,
+          "endMs": 139440,
+          "confidence": 0.7825141449769338
+        }
+      ]
+    },
+    {
+      "text": "Teri baahon me jo aaya to na mujhko ab jana",
+      "startMs": 139900,
+      "endMs": 144180,
+      "confidence": null,
+      "words": [
+        {
+          "text": "Teri",
+          "startMs": 139900,
+          "endMs": 140340,
+          "confidence": 0.9858356416225433
+        },
+        {
+          "text": "baahon",
+          "startMs": 140340,
+          "endMs": 140880,
+          "confidence": 0.8634403347969055
+        },
+        {
+          "text": "me",
+          "startMs": 140880,
+          "endMs": 141220,
+          "confidence": 0.9813593626022339
+        },
+        {
+          "text": "jo",
+          "startMs": 141220,
+          "endMs": 141560,
+          "confidence": 0.9727531671524048
+        },
+        {
+          "text": "aaya",
+          "startMs": 141560,
+          "endMs": 142020,
+          "confidence": 0.9847975671291351
+        },
+        {
+          "text": "to",
+          "startMs": 142020,
+          "endMs": 142420,
+          "confidence": 0.9905627965927124
+        },
+        {
+          "text": "na",
+          "startMs": 142420,
+          "endMs": 142720,
+          "confidence": 0.9911993145942688
+        },
+        {
+          "text": "mujhko",
+          "startMs": 142720,
+          "endMs": 143360,
+          "confidence": 0.9457206527392069
+        },
+        {
+          "text": "ab",
+          "startMs": 143360,
+          "endMs": 143700,
+          "confidence": 0.9920297861099243
+        },
+        {
+          "text": "jana",
+          "startMs": 143700,
+          "endMs": 144180,
+          "confidence": 0.9818183779716492
+        }
+      ]
+    }
+  ]
+}

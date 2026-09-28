@@ -96,8 +96,8 @@ class LyricsSynchronizerTest {
 
     @Test
     fun resolveSyncState_withWordTimings_tracksActiveWordsAccurately() {
-        val w1 = com.arclune.domain.model.LyricsWord("Oh", 1000L, 1500L)
-        val w2 = com.arclune.domain.model.LyricsWord("Jaana", 1500L, 2500L)
+        val w1 = com.arclune.domain.model.LyricWord("Oh", 1000L, 500L)
+        val w2 = com.arclune.domain.model.LyricWord("Jaana", 1500L, 1000L)
         val line1 = LyricsLine(
             timestampMs = 1000L,
             text = "Oh Jaana",

@@ -58,7 +58,15 @@ class SavedProviderTrackDataSource @Inject constructor(
         }
 
         val entity = track.toEntity()
-        savedTrackDao.insert(entity)
+        val insertedId = savedTrackDao.insert(entity)
+        if (insertedId > 0) insertedId else (savedTrackDao.findByProviderTrack(track.providerId, track.providerTrackId)?.id ?: insertedId)
+    }
+
+    /**
+     * Get saved entity by provider and provider track id.
+     */
+    suspend fun getSavedEntity(provider: String, providerTrackId: String): SavedProviderTrackEntity? = withContext(ioDispatcher) {
+        savedTrackDao.findByProviderTrack(provider, providerTrackId)
     }
 
     /**
@@ -85,8 +93,8 @@ class SavedProviderTrackDataSource @Inject constructor(
     }
 
     private fun SavedProviderTrackEntity.toSong(providers: List<MusicProvider>): Song? {
-        val musicProvider = providers.find { it.providerId == this.provider }
-        if (musicProvider == null) return null
+        val musicProvider = providers.find { it.providerId.equals(this.provider, ignoreCase = true) }
+        val effectiveProviderId = musicProvider?.providerId ?: this.provider
 
         // Stable identity: "saved_${entity.id}" is deterministic across restarts
         val songId = MediaId("saved_$id")
@@ -99,7 +107,7 @@ class SavedProviderTrackDataSource @Inject constructor(
             album = album?.takeIf { it.isNotBlank() } ?: "Unknown Album",
             durationMs = durationMs,
             source = SongSource.ARCLUNE_DOWNLOAD,
-            uri = Uri.EMPTY, // Will be resolved at playback time via provider
+            uri = previewUrl?.let { Uri.parse(it) } ?: Uri.EMPTY, // Will be resolved at playback time via provider
             artworkUri = artworkUri,
             lyricsUri = null,
             trackNumber = 0,
@@ -108,7 +116,7 @@ class SavedProviderTrackDataSource @Inject constructor(
             sizeBytes = 0L,
             displayName = title,
             relativePath = null,
-            providerId = musicProvider.providerId,
+            providerId = effectiveProviderId,
             providerTrackId = providerTrackId
         )
     }

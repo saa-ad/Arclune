@@ -144,6 +144,36 @@ class PersonalLibraryRepositoryTest {
         assertThat(songs.map { it.id.value }).containsExactly("1")
     }
 
+    @Test
+    fun playlist_savedProviderTrackResolvedInPlaylist() = runTest {
+        val savedTrackDataSource = SavedProviderTrackDataSource(
+            db.savedProviderTrackDao(),
+            emptyList(),
+            Dispatchers.Default
+        )
+        val providerTrack = com.arclune.domain.provider.ProviderTrack(
+            providerId = "jamendo",
+            providerTrackId = "j100",
+            title = "Jam Song",
+            artist = "Jam Artist",
+            album = "Jam Album",
+            previewUrl = "https://example.com/jam.mp3"
+        )
+        val entityId = savedTrackDataSource.saveTrack(providerTrack)
+        val songId = MediaId("saved_$entityId")
+
+        val pid = repository.createPlaylist("Bookmarks")
+        repository.addSongToPlaylist(pid, songId)
+
+        // Verify duplicate add does not create duplicate
+        repository.addSongToPlaylist(pid, songId)
+
+        val playlistSongs = repository.getPlaylistSongs(pid).first()
+        assertThat(playlistSongs).hasSize(1)
+        assertThat(playlistSongs.first().title).isEqualTo("Jam Song")
+        assertThat(playlistSongs.first().artist).isEqualTo("Jam Artist")
+    }
+
     // History
     @Test
     fun history_recordAndOrdering() = runTest {

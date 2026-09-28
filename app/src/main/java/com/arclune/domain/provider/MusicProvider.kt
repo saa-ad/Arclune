@@ -91,7 +91,9 @@ data class ProviderTrack(
     val releaseDate: String? = null,
     val licenseUrl: String? = null,
     /** Provider-specific metadata for capability resolution */
-    val extra: Map<String, String> = emptyMap()
+    val extra: Map<String, String> = emptyMap(),
+    val streamUri: String? = null,
+    val capabilities: List<String> = emptyList()
 ) {
     /** Stable composite identity across sessions */
     val stableId: String = "$providerId:$providerTrackId"
@@ -104,10 +106,20 @@ data class ProviderTrack(
         artist = artist,
         album = album,
         artworkUrl = artworkUrl,
-        durationMs = durationMs,
-        previewUrl = previewUrl,
+        durationMs = com.arclune.core.util.TimeUtils.normalizeDurationMs(durationMs),
+        previewUrl = previewUrl ?: if (providerId.equals("itunes", ignoreCase = true)) streamUri else null,
         licenseUrl = licenseUrl,
-        extra = extra
+        extra = buildMap {
+            putAll(extra)
+            streamUri?.let {
+                put("streamUri", it)
+                put("streamUrl", it)
+                put("audioUrl", it)
+            }
+            if (capabilities.isNotEmpty()) {
+                put("capabilities", capabilities.joinToString(","))
+            }
+        }
     )
 }
 
@@ -118,5 +130,11 @@ data class DownloadInfo(
     val sourceUrl: String,
     val fileName: String,
     val totalBytes: Long? = null,
-    val format: String? = null
+    val format: String? = null,
+    val lyricsLrcUrl: String? = null,
+    val lyricsJsonUrl: String? = null,
+    val lyricsLrcContent: String? = null,
+    val lyricsJsonContent: String? = null,
+    val lyricsLrcPath: String? = null,
+    val lyricsJsonPath: String? = null
 )

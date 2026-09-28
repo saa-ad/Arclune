@@ -9,7 +9,28 @@ class PlaySongUseCase @Inject constructor(
 ) {
     suspend operator fun invoke(song: Song, queue: List<Song> = emptyList()) {
         if (queue.isNotEmpty()) {
-            val startIndex = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+            val index = queue.indexOfFirst { it.id == song.id }
+            val startIndex = if (index >= 0) {
+                index
+            } else {
+                val matchByProviderTrackId = if (!song.providerTrackId.isNullOrBlank()) {
+                    queue.indexOfFirst { it.providerTrackId == song.providerTrackId }
+                } else -1
+
+                if (matchByProviderTrackId >= 0) {
+                    matchByProviderTrackId
+                } else {
+                    val matchByMetadata = queue.indexOfFirst {
+                        it.title == song.title && it.artist == song.artist
+                    }
+                    if (matchByMetadata >= 0) {
+                        matchByMetadata
+                    } else {
+                        playbackController.play(song)
+                        return
+                    }
+                }
+            }
             playbackController.playQueue(queue, startIndex)
         } else {
             playbackController.play(song)

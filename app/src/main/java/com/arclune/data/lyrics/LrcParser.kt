@@ -1,5 +1,6 @@
 package com.arclune.data.lyrics
 
+import com.arclune.domain.model.LyricWord
 import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.LyricsWord
 import javax.inject.Inject
@@ -21,6 +22,8 @@ class LrcParser @Inject constructor() {
     private val wordTagRegex = Regex("""<(\d+):(\d{2})(?:\.(\d+))?>""")
     private val offsetRegex = Regex("""\[offset:\s*([+-]?\d+)\s*\]""", RegexOption.IGNORE_CASE)
     private val metadataRegex = Regex("""^\[[a-zA-Z]+:.*\]$""")
+    private val yrcLineRegex = Regex("""^\[(\d+),(\d+)\](.*)$""")
+    private val yrcWordRegex = Regex("""\((\d+),(\d+)(?:,\d+)?\)([^\(\[\r\n]*)""")
 
     fun parse(lrcContent: String?): List<LyricsLine> {
         if (lrcContent.isNullOrBlank()) return emptyList()
@@ -50,7 +53,59 @@ class LrcParser @Inject constructor() {
                 continue
             }
 
-            // 3. Find all line timestamps on this line
+            // 3. Support YRC format lines: [lineStartMs,lineDurationMs]...
+            val yrcMatch = yrcLineRegex.matchEntire(line)
+            if (yrcMatch != null) {
+                val lineStartMs = (yrcMatch.groupValues[1].toLongOrNull() ?: continue) + globalOffsetMs
+                val lineBody = yrcMatch.groupValues[3].trim()
+                if (lineBody.isEmpty()) continue
+
+                val wordMatches = yrcWordRegex.findAll(lineBody).toList()
+                if (wordMatches.isNotEmpty()) {
+                    val words = mutableListOf<LyricsWord>()
+                    val textBuilder = StringBuilder()
+
+                    for (wMatch in wordMatches) {
+                        val wStart = (wMatch.groupValues[1].toLongOrNull() ?: continue) + globalOffsetMs
+                        val wDuration = wMatch.groupValues[2].toLongOrNull() ?: 0L
+                        val rawWord = wMatch.groupValues[3]
+                        val cleanWord = rawWord.trim()
+
+                        if (cleanWord.isNotEmpty()) {
+                            words.add(LyricWord(text = cleanWord, startOffsetMs = maxOf(0L, wStart), durationMs = maxOf(0L, wDuration)))
+                            if (textBuilder.isNotEmpty()) textBuilder.append(" ")
+                            textBuilder.append(cleanWord)
+                        }
+                    }
+
+                    val fullText = textBuilder.toString().ifEmpty { lineBody.replace(yrcWordRegex, "").trim() }
+                    if (fullText.isNotEmpty()) {
+                        parsedLines.add(
+                            LyricsLine(
+                                timestampMs = maxOf(0L, lineStartMs),
+                                text = fullText,
+                                endTimestampMs = words.lastOrNull()?.endMs,
+                                words = words
+                            )
+                        )
+                    }
+                } else {
+                    val cleanText = lineBody.trim()
+                    if (cleanText.isNotEmpty()) {
+                        parsedLines.add(
+                            LyricsLine(
+                                timestampMs = maxOf(0L, lineStartMs),
+                                text = cleanText,
+                                endTimestampMs = null,
+                                words = emptyList()
+                            )
+                        )
+                    }
+                }
+                continue
+            }
+
+            // 4. Find all line timestamps on this line
             val timestampMatches = timestampRegex.findAll(line).toList()
             if (timestampMatches.isEmpty()) {
                 // Line has no valid timestamps, skip safely without crashing
@@ -117,7 +172,7 @@ class LrcParser @Inject constructor() {
                 } else {
                     startMs + 300L
                 }
-                words.add(LyricsWord(text = wordText, startMs = startMs, endMs = maxOf(startMs, endMs)))
+                words.add(LyricWord(text = wordText, startOffsetMs = startMs, durationMs = maxOf(0L, endMs - startMs)))
             }
         }
 

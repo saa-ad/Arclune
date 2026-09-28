@@ -20,8 +20,17 @@ import retrofit2.converter.gson.GsonConverterFactory
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import java.util.concurrent.TimeUnit
+import com.arclune.core.common.ArcluneDispatchers
+import com.arclune.core.common.Dispatcher
+import com.arclune.data.discovery.html.HtmlMusicParser
+import com.arclune.data.discovery.html.HtmlMusicProvider
+import com.arclune.data.discovery.html.HtmlMusicProviderConfig
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import kotlinx.coroutines.CoroutineDispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+import com.arclune.data.discovery.jiosaavn.JioSaavnNativeProvider
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -60,6 +69,34 @@ object NetworkModule {
     fun provideItunesApiService(retrofit: Retrofit): ItunesApiService =
         retrofit.create(ItunesApiService::class.java)
 
+    @Provides
+    @Singleton
+    fun provideMp3PmMusicProvider(
+        okHttpClient: OkHttpClient,
+        parser: HtmlMusicParser,
+        @Dispatcher(ArcluneDispatchers.IO) ioDispatcher: CoroutineDispatcher
+    ): HtmlMusicProvider {
+        val config = HtmlMusicProviderConfig(
+            providerId = "mp3pm",
+            providerName = "MP3.pm",
+            searchUrl = "https://mp3.pm/search".toHttpUrl(),
+            queryParameterName = "q",
+            defaultQueryParams = mapOf("a" to "redirect"),
+            resultSelector = ".cplayer-sound-item",
+            trackIdAttribute = "data-sound-id",
+            titleSelector = ".cplayer-data-sound-title",
+            artistSelector = ".cplayer-data-sound-author",
+            durationSelector = ".cplayer-data-sound-time",
+            resourceUrlAttribute = "data-sound-url",
+            detailUrlSelector = ".mp3list-btn-download",
+            detailUrlAttribute = "href",
+            baseUrl = "https://mp3.pm/".toHttpUrl(),
+            allowStreaming = true,
+            allowDownloading = false
+        )
+        return HtmlMusicProvider(config, okHttpClient, parser, ioDispatcher)
+    }
+
     /**
      * Exposes the concrete [MusicProvider] implementations as an injectable list
      * for composite routing (SongResolver, playback/download adapters, discovery).
@@ -72,8 +109,25 @@ object NetworkModule {
         internetArchive: ArchiveOrgMusicProvider,
         musopen: MusopenMusicProvider,
         ccMixter: CcMixterMusicProvider,
-        openverse: OpenverseMusicProvider
-    ): List<MusicProvider> = listOf(jamendo, internetArchive, musopen, ccMixter, openverse)
+        openverse: OpenverseMusicProvider,
+        mp3pm: HtmlMusicProvider,
+        jiosaavn: JioSaavnNativeProvider
+    ): List<MusicProvider> {
+        val normalProviders = listOf(
+            jamendo,
+            internetArchive,
+            musopen,
+            ccMixter,
+            openverse,
+            mp3pm,
+            jiosaavn
+        )
+        return if (MP3_PM_ONLY_TEST_MODE) {
+            normalProviders.filter { it.providerId == "mp3pm" }
+        } else {
+            normalProviders
+        }
+    }
 }
 
 @Module

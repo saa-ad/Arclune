@@ -7,6 +7,7 @@ import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerState
+import com.arclune.domain.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,7 +39,8 @@ import javax.inject.Singleton
 @Singleton
 class PcmVisualizerController @Inject constructor(
     @Dispatcher(ArcluneDispatchers.Main) private val mainDispatcher: CoroutineDispatcher,
-    @Dispatcher(ArcluneDispatchers.Default) private val defaultDispatcher: CoroutineDispatcher
+    @Dispatcher(ArcluneDispatchers.Default) private val defaultDispatcher: CoroutineDispatcher,
+    private val settingsRepository: SettingsRepository? = null
 ) : VisualizerController, TeeAudioProcessor.AudioBufferSink {
 
     override val audioBufferSink: TeeAudioProcessor.AudioBufferSink get() = this
@@ -50,7 +52,28 @@ class PcmVisualizerController @Inject constructor(
 
     private val lock = Any()
     @Volatile private var isPlaying: Boolean = false
+    @Volatile private var isVisualizerEnabled: Boolean = true
     @Volatile private var sensitivity: Float = 1.0f
+
+    init {
+        settingsRepository?.let { repo ->
+            scope.launch {
+                repo.isVisualizerEnabled.collect { enabled ->
+                    isVisualizerEnabled = enabled
+                    if (!enabled) {
+                        synchronized(lock) {
+                            currentBands.fill(0f)
+                            previousBands?.fill(0f)
+                        }
+                        _visualizerState.value = VisualizerState(
+                            bands = FloatArray(FftProcessor.DEFAULT_BAND_COUNT),
+                            isActive = false
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     private var sampleRateHz: Int = 44100
     private var channelCount: Int = 2
@@ -82,7 +105,7 @@ class PcmVisualizerController @Inject constructor(
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
-        if (!isPlaying) return
+        if (!isPlaying || !isVisualizerEnabled) return
         val now = System.currentTimeMillis()
         if (now - lastFrameTimeMs < frameIntervalMs) {
             return

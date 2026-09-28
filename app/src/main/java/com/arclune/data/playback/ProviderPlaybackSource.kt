@@ -22,6 +22,12 @@ class ProviderPlaybackSource @Inject constructor(
             return PlaybackCapability.NotPlayable
         }
 
+        // Fast path: if streamUri or streamUrl already in extra, return FullPlayback directly
+        val immediateStream = item.extra["streamUri"] ?: item.extra["streamUrl"] ?: item.extra["audioUrl"]
+        if (!immediateStream.isNullOrBlank()) {
+            return PlaybackCapability.FullPlayback(immediateStream)
+        }
+
         // Try to get the track from the provider to resolve full capability
         val trackResult = provider.getTrack(item.providerItemId)
         return when (trackResult) {

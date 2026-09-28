@@ -196,8 +196,8 @@ class LyricsDataSource @Inject constructor(
      */
     private fun findDownloadedSidecar(song: Song, ext: String): String? {
         val audioFile = try {
-            if (song.uri.scheme != "file") return null
-            File(song.uri.path ?: return null)
+            com.arclune.core.util.FileUtils.resolveToFile(song.uri.toString())
+                ?: if (song.uri.scheme == "file") File(song.uri.path ?: return null) else return null
         } catch (_: Exception) {
             return null
         }

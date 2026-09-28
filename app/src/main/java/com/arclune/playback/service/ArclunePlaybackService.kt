@@ -6,10 +6,12 @@ import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -44,6 +46,8 @@ class ArclunePlaybackService : MediaSessionService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sessionMonitorJob: Job? = null
+    private var fadeInJob: Job? = null
+    private var fadeOutMonitorJob: Job? = null
 
     /**
      * Primary audio session listener via Player.Listener.
@@ -68,8 +72,10 @@ class ArclunePlaybackService : MediaSessionService() {
             visualizerController.setPlaying(isPlaying)
             if (isPlaying) {
                 startSessionIdMonitor()
+                startFadeOutMonitor()
             } else {
                 stopSessionIdMonitor()
+                stopFadeOutMonitor()
             }
         }
 
@@ -77,6 +83,36 @@ class ArclunePlaybackService : MediaSessionService() {
             Log.d(TAG, "onMediaItemTransition → reason=$reason")
             checkAndUpdateSessionId("onMediaItemTransition")
             visualizerController.onTrackChanged()
+
+            // Smooth Fade In: animate player.volume from 0.0f to 1.0f over first 2000ms
+            fadeInJob?.cancel()
+            val activePlayer = player
+            if (activePlayer != null) {
+                fadeInJob = serviceScope.launch {
+                    activePlayer.volume = 0f
+                    val durationMs = 2000L
+                    val stepMs = 50L
+                    val totalSteps = (durationMs / stepMs).toInt()
+                    for (step in 1..totalSteps) {
+                        delay(stepMs)
+                        if (!isActive) break
+                        activePlayer.volume = (step.toFloat() / totalSteps).coerceIn(0f, 1f)
+                    }
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            logPlaybackFailure("audioSessionListener", error)
+        }
+    }
+
+    /**
+     * Dedicated error listener logging playback failures with HTTP code and error details to ARCLUNE_PLAYBACK.
+     */
+    private val playbackErrorListener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            logPlaybackFailure("Player.Listener", error)
         }
     }
 
@@ -95,6 +131,30 @@ class ArclunePlaybackService : MediaSessionService() {
                 stopSessionIdMonitor()
             }
         }
+
+        override fun onPlayerError(
+            eventTime: AnalyticsListener.EventTime,
+            error: PlaybackException
+        ) {
+            logPlaybackFailure("AnalyticsListener", error)
+        }
+    }
+
+    private fun logPlaybackFailure(source: String, error: PlaybackException) {
+        var httpResponseCode: Int? = null
+        var cause: Throwable? = error.cause
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                httpResponseCode = cause.responseCode
+                break
+            }
+            cause = cause.cause
+        }
+        Log.e(
+            "ARCLUNE_PLAYBACK",
+            "Playback failed ($source): exceptionType=${error.javaClass.name}, errorCode=${error.errorCode} (${error.errorCodeName}), httpResponseCode=$httpResponseCode, message=${error.message}",
+            error
+        )
     }
 
     override fun onCreate() {
@@ -106,9 +166,10 @@ class ArclunePlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
+        // Media sources require standard Desktop Chrome User-Agent to prevent HTTP 403 Forbidden.
         // ccMixter's content server blocks hotlinked requests without a Referer.
-        // A single default property is enough — other hosts ignore an extra header.
         val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
             .setDefaultRequestProperties(mapOf("Referer" to "https://ccmixter.org/"))
         val mediaSourceFactory =
             DefaultMediaSourceFactory(DefaultDataSource.Factory(this, httpFactory))
@@ -137,6 +198,7 @@ class ArclunePlaybackService : MediaSessionService() {
             .build()
 
         exoPlayer.addListener(audioSessionListener)
+        exoPlayer.addListener(playbackErrorListener)
         exoPlayer.addAnalyticsListener(analyticsListener)
 
         val initialSessionId = exoPlayer.audioSessionId
@@ -196,6 +258,32 @@ class ArclunePlaybackService : MediaSessionService() {
         sessionMonitorJob = null
     }
 
+    private fun startFadeOutMonitor() {
+        fadeOutMonitorJob?.cancel()
+        fadeOutMonitorJob = serviceScope.launch {
+            while (isActive) {
+                val p = player ?: break
+                if (p.isPlaying) {
+                    val duration = p.duration
+                    val position = p.currentPosition
+                    if (duration > 3000L) {
+                        val remaining = duration - position
+                        if (remaining in 1..2000L && fadeInJob?.isActive != true) {
+                            val volume = (remaining.toFloat() / 2000f).coerceIn(0f, 1f)
+                            p.volume = volume
+                        }
+                    }
+                }
+                delay(100L)
+            }
+        }
+    }
+
+    private fun stopFadeOutMonitor() {
+        fadeOutMonitorJob?.cancel()
+        fadeOutMonitorJob = null
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
@@ -211,7 +299,10 @@ class ArclunePlaybackService : MediaSessionService() {
         Log.d(TAG, "onDestroy")
         visualizerController.release()
         stopSessionIdMonitor()
+        fadeInJob?.cancel()
+        stopFadeOutMonitor()
         serviceScope.cancel()
+        player?.removeListener(playbackErrorListener)
         player?.removeListener(audioSessionListener)
         player?.removeAnalyticsListener(analyticsListener)
         mediaSession?.run {

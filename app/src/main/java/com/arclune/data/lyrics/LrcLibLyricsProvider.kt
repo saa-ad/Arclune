@@ -1,0 +1,226 @@
+package com.arclune.data.lyrics
+
+import com.arclune.core.common.ArcluneDispatchers
+import com.arclune.core.common.Dispatcher
+import com.arclune.domain.model.LyricsState
+import com.arclune.domain.model.SyncedLine
+import com.arclune.domain.provider.ProviderTrack
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Primary lyrics provider for synchronized lyrics via the LRCLIB API.
+ *
+ * Endpoint: GET https://lrclib.net/api/get
+ * Required Header: User-Agent: Arclune/1.0
+ */
+@Singleton
+open class LrcLibLyricsProvider @Inject constructor(
+    okHttpClient: OkHttpClient,
+    private val gson: Gson,
+    @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
+) {
+
+    private val client: OkHttpClient = okHttpClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .writeTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    // Secondary test constructors
+    constructor() : this(
+        okHttpClient = OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build(),
+        gson = Gson(),
+        ioDispatcher = Dispatchers.IO
+    )
+
+    constructor(gson: Gson, ioDispatcher: CoroutineDispatcher) : this(
+        okHttpClient = OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build(),
+        gson = gson,
+        ioDispatcher = ioDispatcher
+    )
+
+    internal var baseUrl: String = BASE_URL
+
+    companion object {
+        const val BASE_URL = "https://lrclib.net/api/get"
+        const val USER_AGENT = "Arclune/1.0"
+
+        private val TIMESTAMP_REGEX = Regex("""\[(\d+):(\d{2})(?:\.(\d+))?\]""")
+        private val METADATA_TAG_REGEX = Regex("""^\[[a-zA-Z]+:.*\]$""")
+        private val OFFSET_TAG_REGEX = Regex("""\[offset:\s*([+-]?\d+)\s*\]""", RegexOption.IGNORE_CASE)
+    }
+
+    private data class LrcLibResponse(
+        @SerializedName("id") val id: Long? = null,
+        @SerializedName("trackName") val trackName: String? = null,
+        @SerializedName("artistName") val artistName: String? = null,
+        @SerializedName("albumName") val albumName: String? = null,
+        @SerializedName("duration") val duration: Double? = null,
+        @SerializedName("instrumental") val instrumental: Boolean? = null,
+        @SerializedName("plainLyrics") val plainLyrics: String? = null,
+        @SerializedName("syncedLyrics") val syncedLyrics: String? = null
+    )
+
+    /**
+     * Resolves lyrics for the given [track] from LRCLIB.
+     */
+    open suspend fun getLyrics(track: ProviderTrack): LyricsState {
+        val durationSeconds = if (track.durationMs > 0L) {
+            (track.durationMs / 1000L).toInt()
+        } else {
+            null
+        }
+        return getLyrics(
+            trackName = track.title,
+            artistName = track.artist,
+            albumName = track.album,
+            durationSeconds = durationSeconds
+        )
+    }
+
+    /**
+     * Resolves lyrics with individual metadata fields.
+     */
+    open suspend fun getLyrics(
+        trackName: String,
+        artistName: String,
+        albumName: String? = null,
+        durationSeconds: Int? = null
+    ): LyricsState = withContext(ioDispatcher) {
+        if (trackName.isBlank() || artistName.isBlank()) {
+            return@withContext LyricsState.Unavailable
+        }
+
+        try {
+            val urlBuilder = baseUrl.toHttpUrlOrNull()?.newBuilder()
+                ?: return@withContext LyricsState.Unavailable
+
+            urlBuilder.addQueryParameter("track_name", trackName.trim())
+            urlBuilder.addQueryParameter("artist_name", artistName.trim())
+
+            if (!albumName.isNullOrBlank()) {
+                urlBuilder.addQueryParameter("album_name", albumName.trim())
+            }
+
+            if (durationSeconds != null && durationSeconds > 0) {
+                urlBuilder.addQueryParameter("duration", durationSeconds.toString())
+            }
+
+            val request = Request.Builder()
+                .url(urlBuilder.build())
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            val response = client.newCall(request).execute()
+            response.use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext LyricsState.Unavailable
+                }
+
+                val body = resp.body?.string() ?: return@withContext LyricsState.Unavailable
+                val lrcResponse = gson.fromJson(body, LrcLibResponse::class.java)
+                    ?: return@withContext LyricsState.Unavailable
+
+                // 1. Prioritize synchronized lyrics
+                val syncedRaw = lrcResponse.syncedLyrics
+                if (!syncedRaw.isNullOrBlank()) {
+                    val syncedLines = parseLrc(syncedRaw)
+                    if (syncedLines.isNotEmpty()) {
+                        return@withContext LyricsState.Synced(syncedLines)
+                    }
+                }
+
+                // 2. Fall back to plain lyrics if syncedLyrics is null/empty
+                val plainRaw = lrcResponse.plainLyrics
+                if (!plainRaw.isNullOrBlank()) {
+                    return@withContext LyricsState.Plain(plainRaw.trim())
+                }
+
+                LyricsState.Unavailable
+            }
+        } catch (_: Exception) {
+            LyricsState.Unavailable
+        }
+    }
+
+    /**
+     * Parses raw LRC content into a sorted list of [SyncedLine]s.
+     * Supports [mm:ss.xx], [mm:ss.xxx], [mm:ss], multiple timestamp tags per line,
+     * and optional [offset:+/-ms] tag.
+     */
+    fun parseLrc(lrcContent: String?): List<SyncedLine> {
+        if (lrcContent.isNullOrBlank()) return emptyList()
+
+        // Extract global offset if present
+        var globalOffsetMs = 0L
+        OFFSET_TAG_REGEX.findAll(lrcContent).forEach { match ->
+            match.groupValues[1].toLongOrNull()?.let { globalOffsetMs = it }
+        }
+
+        val parsedLines = mutableListOf<SyncedLine>()
+        val lines = lrcContent.lineSequence()
+
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            // Skip offset tag line
+            if (OFFSET_TAG_REGEX.containsMatchIn(line)) continue
+
+            // Skip ID3/LRC metadata headers (e.g. [ar:Artist], [ti:Title])
+            if (METADATA_TAG_REGEX.matches(line)) continue
+
+            val timestampMatches = TIMESTAMP_REGEX.findAll(line).toList()
+            if (timestampMatches.isEmpty()) continue
+
+            // Clean line text by stripping timestamp tags
+            val text = line.replace(TIMESTAMP_REGEX, "").trim()
+            if (text.isEmpty()) continue
+
+            for (match in timestampMatches) {
+                val timeMs = parseTimestampToMs(match, globalOffsetMs) ?: continue
+                parsedLines.add(SyncedLine(timeMs = timeMs, text = text))
+            }
+        }
+
+        return parsedLines.sortedBy { it.timeMs }
+    }
+
+    private fun parseTimestampToMs(match: MatchResult, globalOffsetMs: Long): Long? {
+        val minutes = match.groupValues[1].toLongOrNull() ?: return null
+        val seconds = match.groupValues[2].toLongOrNull() ?: return null
+        val fractionStr = match.groups[3]?.value
+        val fractionMs = parseFractionToMs(fractionStr)
+
+        val totalMs = minutes * 60_000L + seconds * 1_000L + fractionMs + globalOffsetMs
+        return totalMs.coerceAtLeast(0L)
+    }
+
+    private fun parseFractionToMs(fractionStr: String?): Long {
+        if (fractionStr.isNullOrEmpty()) return 0L
+        return when (fractionStr.length) {
+            1 -> (fractionStr.toLongOrNull() ?: 0L) * 100L
+            2 -> (fractionStr.toLongOrNull() ?: 0L) * 10L
+            3 -> fractionStr.toLongOrNull() ?: 0L
+            else -> fractionStr.take(3).toLongOrNull() ?: 0L
+        }
+    }
+}

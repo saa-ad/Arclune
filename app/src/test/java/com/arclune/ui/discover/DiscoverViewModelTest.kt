@@ -7,9 +7,14 @@ import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.repository.DiscoveryRepository
 import com.arclune.domain.repository.DownloadRepository
 import com.arclune.domain.repository.PlaybackCapabilityRepository
+import com.arclune.core.model.MediaId
+import com.arclune.domain.usecase.AddSongToPlaylistUseCase
+import com.arclune.domain.usecase.CreatePlaylistUseCase
 import com.arclune.domain.usecase.EnqueueDownloadUseCase
 import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
 import com.arclune.domain.usecase.GetPlaybackCapabilityUseCase
+import com.arclune.domain.usecase.GetPlaylistsUseCase
+import com.arclune.domain.usecase.RemoveSongFromPlaylistUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +54,7 @@ class DiscoverViewModelTest {
 
     @Before
     fun setUp() {
+        com.arclune.data.discovery.MP3_PM_ONLY_TEST_MODE = false
         Dispatchers.setMain(testDispatcher)
         repository = Mockito.mock(DiscoveryRepository::class.java)
         downloadRepository = Mockito.mock(DownloadRepository::class.java)
@@ -84,6 +90,7 @@ class DiscoverViewModelTest {
 
     @After
     fun tearDown() {
+        com.arclune.data.discovery.MP3_PM_ONLY_TEST_MODE = false
         Dispatchers.resetMain()
     }
 
@@ -577,5 +584,87 @@ class DiscoverViewModelTest {
         assertThat(vm.uiState.value.visibleItems).containsExactly(archive)
         // Composite result set is preserved.
         assertThat(vm.uiState.value.items).containsExactly(archive, openverse)
+    }
+
+    @Test
+    fun saveTrack_persistsProviderTrackAndAddsToBookmarksPlaylist() = runTest(testDispatcher) {
+        val provider = mockProvider("jamendo", "Jamendo")
+        val item = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist", "Album", null, 180000)
+        val mockSavedSource = Mockito.mock(SavedProviderTrackDataSource::class.java)
+        whenever(mockSavedSource.saveTrack(org.mockito.kotlin.any())).thenReturn(42L)
+
+        val mockMusicRepo = Mockito.mock(com.arclune.domain.repository.MusicRepository::class.java)
+        whenever(mockMusicRepo.getPlaylists()).thenReturn(kotlinx.coroutines.flow.flowOf(emptyList()))
+        whenever(mockMusicRepo.createPlaylist("Bookmarks")).thenReturn(10L)
+
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repository),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            mockSavedSource,
+            listOf(provider),
+            AddSongToPlaylistUseCase(mockMusicRepo),
+            RemoveSongFromPlaylistUseCase(mockMusicRepo),
+            GetPlaylistsUseCase(mockMusicRepo),
+            CreatePlaylistUseCase(mockMusicRepo)
+        )
+
+        vm.saveTrack(item)
+        advanceUntilIdle()
+
+        assertThat(vm.isSaved(item)).isTrue()
+        assertThat(vm.uiState.value.savedIds).contains("jamendo:j1")
+        verify(mockSavedSource).saveTrack(org.mockito.kotlin.argThat {
+            providerId == "jamendo" && providerTrackId == "j1"
+        })
+        verify(mockMusicRepo).createPlaylist("Bookmarks")
+        verify(mockMusicRepo).addSongToPlaylist(10L, MediaId("saved_42"))
+    }
+
+    @Test
+    fun removeSavedTrack_removesFromPlaylistAndSavedTracks() = runTest(testDispatcher) {
+        val provider = mockProvider("jamendo", "Jamendo")
+        val item = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist", "Album", null, 180000)
+        val mockSavedSource = Mockito.mock(SavedProviderTrackDataSource::class.java)
+        whenever(mockSavedSource.saveTrack(org.mockito.kotlin.any())).thenReturn(42L)
+        val savedEntity = com.arclune.data.db.SavedProviderTrackEntity(
+            id = 42L,
+            provider = "jamendo",
+            providerTrackId = "j1",
+            title = "Jam Track",
+            artist = "Artist"
+        )
+        whenever(mockSavedSource.getSavedEntity("jamendo", "j1")).thenReturn(savedEntity)
+
+        val bookmarksPlaylist = com.arclune.domain.model.Playlist(id = 10L, name = "Bookmarks", createdAt = 0L)
+        val mockMusicRepo = Mockito.mock(com.arclune.domain.repository.MusicRepository::class.java)
+        whenever(mockMusicRepo.getPlaylists()).thenReturn(kotlinx.coroutines.flow.flowOf(listOf(bookmarksPlaylist)))
+
+        val vm = DiscoverViewModel(
+            SearchDiscoveryUseCase(repository),
+            GetDownloadCapabilityUseCase(downloadRepository),
+            GetPlaybackCapabilityUseCase(playbackCapabilityRepository),
+            EnqueueDownloadUseCase(downloadRepository),
+            playbackController,
+            mockSavedSource,
+            listOf(provider),
+            AddSongToPlaylistUseCase(mockMusicRepo),
+            RemoveSongFromPlaylistUseCase(mockMusicRepo),
+            GetPlaylistsUseCase(mockMusicRepo),
+            CreatePlaylistUseCase(mockMusicRepo)
+        )
+
+        vm.saveTrack(item)
+        advanceUntilIdle()
+        assertThat(vm.isSaved(item)).isTrue()
+
+        vm.removeSavedTrack(item)
+        advanceUntilIdle()
+
+        assertThat(vm.isSaved(item)).isFalse()
+        verify(mockMusicRepo).removeSongFromPlaylist(10L, MediaId("saved_42"))
+        verify(mockSavedSource).removeTrack("jamendo", "j1")
     }
 }

@@ -32,6 +32,34 @@ class TimeUtilsTest {
     }
 
     @Test
+    fun normalizeDurationMs_underTenThousandTreatedAsSeconds() {
+        // 120 seconds -> 120,000 ms (2 minutes)
+        assertThat(TimeUtils.normalizeDurationMs(120L)).isEqualTo(120_000L)
+        // 9999 seconds -> 9,999,000 ms
+        assertThat(TimeUtils.normalizeDurationMs(9999L)).isEqualTo(9_999_000L)
+    }
+
+    @Test
+    fun normalizeDurationMs_tenThousandOrMoreTreatedAsMilliseconds() {
+        // 10,000 ms -> 10,000 ms (10 seconds)
+        assertThat(TimeUtils.normalizeDurationMs(10_000L)).isEqualTo(10_000L)
+        // 215,000 ms -> 215,000 ms (3m 35s)
+        assertThat(TimeUtils.normalizeDurationMs(215_000L)).isEqualTo(215_000L)
+    }
+
+    @Test
+    fun normalizeDurationMs_zeroOrNegative_returnsZero() {
+        assertThat(TimeUtils.normalizeDurationMs(0L)).isEqualTo(0L)
+        assertThat(TimeUtils.normalizeDurationMs(-50L)).isEqualTo(0L)
+    }
+
+    @Test
+    fun formatDuration_withSecondsInput_formatsCorrectly() {
+        // 125 seconds = 2:05
+        assertThat(TimeUtils.formatDuration(125L)).isEqualTo("2:05")
+    }
+
+    @Test
     fun formatSize_bytes() {
         assertThat(TimeUtils.formatSize(512)).isEqualTo("512.0 B")
         assertThat(TimeUtils.formatSize(1024 * 1024 * 5)).isEqualTo("5.0 MB")

@@ -83,4 +83,32 @@ class PlaySongUseCaseTest {
         assertThat(fakePlaybackController.lastPlayedQueue).containsExactly(song1, song2, song3).inOrder()
         assertThat(fakePlaybackController.lastStartIndex).isEqualTo(1)
     }
+
+    @Test
+    fun invoke_withSongNotInQueue_playsSongDirectlyWithoutDefaultingToZero() = runTest {
+        val song1 = createSong("1", "Aura")
+        val song2 = createSong("2", "Glue")
+        val foreignSong = createSong("99", "Unlisted")
+        val queue = listOf(song1, song2)
+
+        playSongUseCase(foreignSong, queue)
+
+        assertThat(fakePlaybackController.lastPlayedSong).isEqualTo(foreignSong)
+        assertThat(fakePlaybackController.lastStartIndex).isEqualTo(-1)
+    }
+
+    @Test
+    fun invoke_withSongMatchedByProviderTrackId_usesMatchedIndex() = runTest {
+        val song1 = createSong("1", "Aura").copy(providerTrackId = "yt_11111111")
+        val song2 = createSong("2", "Glue").copy(providerTrackId = "yt_22222222")
+        val queue = listOf(song1, song2)
+
+        // Synthesized song with different MediaId but matching providerTrackId
+        val clickedSong = createSong("diff_id", "Glue").copy(providerTrackId = "yt_22222222")
+
+        playSongUseCase(clickedSong, queue)
+
+        assertThat(fakePlaybackController.lastPlayedQueue).containsExactly(song1, song2).inOrder()
+        assertThat(fakePlaybackController.lastStartIndex).isEqualTo(1)
+    }
 }

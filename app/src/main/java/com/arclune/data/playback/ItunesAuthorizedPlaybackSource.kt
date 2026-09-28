@@ -15,6 +15,9 @@ import javax.inject.Singleton
 @Singleton
 class ItunesAuthorizedPlaybackSource @Inject constructor() : AuthorizedPlaybackSource {
     override suspend fun getCapability(item: DiscoveryItem): PlaybackCapability {
+        if (!item.provider.equals("itunes", ignoreCase = true)) {
+            return PlaybackCapability.NotPlayable
+        }
         return if (item.previewUrl != null) {
             PlaybackCapability.PreviewOnly(item.previewUrl!!)
         } else {

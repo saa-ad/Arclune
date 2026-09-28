@@ -10,3 +10,9 @@ captures/
 .cxx/
 *.apk
 *.aab
+
+shell
+backend/node_modules/
+backend/dist/
+lyrics-source/
+lyrics-work/

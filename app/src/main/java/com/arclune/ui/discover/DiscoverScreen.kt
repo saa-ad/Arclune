@@ -32,7 +32,11 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -45,6 +49,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -80,6 +85,7 @@ fun DiscoverScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var itemForDataDialog by remember { mutableStateOf<DiscoveryItem?>(null) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -238,7 +244,7 @@ fun DiscoverScreen(
                 horizontalArrangement = Arrangement.End
             ) {
                 Text(
-                    text = "All authorized catalogs • Jamendo · iTunes · Internet Archive · Musopen · ccMixter · Openverse",
+                    text = "All authorized catalogs • JioSaavn · Jamendo · iTunes · Internet Archive · Musopen · ccMixter · Openverse",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                     color = ArcluneTheme.colors.textMuted,
                     letterSpacing = 0.8.sp
@@ -316,7 +322,8 @@ fun DiscoverScreen(
                                 onDownloadClick = { viewModel.enqueue(item) },
                                 onPreviewClick = { viewModel.togglePreview(item) },
                                 onFullPlayClick = { viewModel.playFull(item) },
-                                onSaveClick = { if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item) }
+                                onSaveClick = { if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item) },
+                                onLongClick = { itemForDataDialog = item }
                             )
                         }
                     }
@@ -333,9 +340,51 @@ fun DiscoverScreen(
                 }
             }
         }
+
+        if (itemForDataDialog != null) {
+            val item = itemForDataDialog!!
+            AlertDialog(
+                onDismissRequest = { itemForDataDialog = null },
+                containerColor = ArcluneTheme.colors.secondaryBg,
+                title = { Text("Track Details", color = ArcluneTheme.colors.textPrimary, style = MaterialTheme.typography.titleLarge) },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DiscoveryDetailField("Title", item.title)
+                        DiscoveryDetailField("Artist", item.artist)
+                        DiscoveryDetailField("Album", item.album ?: "Unknown Album")
+                        DiscoveryDetailField("Source / Provider", item.provider.uppercase())
+                        DiscoveryDetailField("Provider Item ID", item.providerItemId)
+                        DiscoveryDetailField("Duration", TimeUtils.formatDuration(item.durationMs))
+                        if (!item.previewUrl.isNullOrBlank()) {
+                            DiscoveryDetailField("Preview URL", item.previewUrl)
+                        }
+                        if (!item.licenseUrl.isNullOrBlank()) {
+                            DiscoveryDetailField("License", item.licenseUrl)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { itemForDataDialog = null }) {
+                        Text("Close", color = ArcluneTheme.colors.accent)
+                    }
+                }
+            )
+        }
     }
 }
 
+@Composable
+private fun DiscoveryDetailField(label: String, value: String) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = ArcluneTheme.colors.textPrimary)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DiscoveryItemRow(
     item: DiscoveryItem,
@@ -349,11 +398,18 @@ private fun DiscoveryItemRow(
     onPreviewClick: () -> Unit = {},
     onFullPlayClick: () -> Unit = {},
     onSaveClick: () -> Unit = {},
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .combinedClickable(
+                onClick = {
+                    if (hasFullPlayback) onFullPlayClick() else onPreviewClick()
+                },
+                onLongClick = onLongClick
+            )
             .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -365,10 +421,17 @@ private fun DiscoveryItemRow(
                 .background(ArcluneTheme.colors.secondaryBg),
             contentAlignment = Alignment.Center
         ) {
-            if (item.artworkUrl != null) {
+            val context = LocalContext.current
+            val localCover = java.io.File(context.filesDir, "covers/${item.providerItemId}.jpg")
+            val artworkModel: Any? = if (localCover.exists() && localCover.isFile && localCover.length() > 0) {
+                localCover
+            } else {
+                item.artworkUrl
+            }
+            if (artworkModel != null) {
                 SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(item.artworkUrl)
+                    model = ImageRequest.Builder(context)
+                        .data(artworkModel)
                         .crossfade(true)
                         .build(),
                     contentDescription = "${item.title} artwork",

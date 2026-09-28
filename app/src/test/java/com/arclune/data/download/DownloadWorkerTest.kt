@@ -48,6 +48,7 @@ class DownloadWorkerTest {
         db.close()
         server.shutdown()
         File(context.filesDir, "downloads").deleteRecursively()
+        File(context.filesDir, "covers").deleteRecursively()
     }
 
     private suspend fun createDownload(url: String, fileName: String = "test.mp3"): Long {
@@ -90,9 +91,65 @@ class DownloadWorkerTest {
         val entity = db.downloadDao().getById(id)
         assertThat(entity?.status).isEqualTo(DownloadStatus.COMPLETED.name)
         assertThat(entity?.progress).isEqualTo(100)
+        assertThat(entity?.isDownloaded).isTrue()
         val file = File(entity?.destinationPath!!)
         assertThat(file.exists()).isTrue()
         assertThat(file.readText()).isEqualTo("hello world")
+        assertThat(entity.localAudioUri).isEqualTo("file://${file.absolutePath}")
+    }
+
+    @Test
+    fun successfulDownload_withArtworkUrl_downloadsCoverAndSetsLocalArtworkUri() = runTest {
+        val audioBytes = "audio data".toByteArray()
+        val coverBytes = "fake image bytes".toByteArray()
+
+        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        server.enqueue(MockResponse().setBody(String(coverBytes)).setResponseCode(200))
+
+        val audioUrl = server.url("/audio.mp3").toString()
+        val coverUrl = server.url("/cover.jpg").toString()
+
+        val dest = File(context.filesDir, "downloads/test_art.mp3").absolutePath
+        File(context.filesDir, "downloads").mkdirs()
+        val entity = DownloadEntity(
+            provider = "jiosaavn",
+            providerItemId = "art_test_id",
+            title = "Art Track",
+            artist = "Art Artist",
+            album = "Art Album",
+            durationMs = 120_000L,
+            sourceUrl = audioUrl,
+            destinationPath = dest,
+            status = DownloadStatus.QUEUED.name,
+            progress = 0,
+            totalBytes = null,
+            downloadedBytes = 0L,
+            artworkUrl = coverUrl
+        )
+        val id = db.downloadDao().insert(entity)
+
+        val worker = TestListenableWorkerBuilder<DownloadWorker>(context)
+            .setInputData(workDataOf(DownloadWorker.KEY_DOWNLOAD_ID to id))
+            .setWorkerFactory(object : androidx.work.WorkerFactory() {
+                override fun createWorker(appContext: Context, workerClassName: String, workerParameters: androidx.work.WorkerParameters): ListenableWorker? {
+                    return DownloadWorker(appContext, workerParameters, db.downloadDao(), okHttpClient)
+                }
+            })
+            .build()
+
+        val result = worker.doWork()
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+
+        val updated = db.downloadDao().getById(id)
+        assertThat(updated?.status).isEqualTo(DownloadStatus.COMPLETED.name)
+        assertThat(updated?.isDownloaded).isTrue()
+        assertThat(updated?.durationMs).isEqualTo(120_000L)
+        assertThat(updated?.localAudioUri).isEqualTo("file://$dest")
+
+        val expectedCover = File(context.filesDir, "covers/art_test_id.jpg")
+        assertThat(expectedCover.exists()).isTrue()
+        assertThat(expectedCover.readBytes()).isEqualTo(coverBytes)
+        assertThat(updated?.localArtworkUri).isEqualTo("file://${expectedCover.absolutePath}")
     }
 
     @Test
@@ -235,5 +292,97 @@ class DownloadWorkerTest {
         assertThat(db.downloadDao().getById(id)?.status).isEqualTo(DownloadStatus.FAILED.name)
         assertThat(File(destination.absolutePath + ".tmp").exists()).isFalse()
         assertThat(File(destination, "existing-child").exists()).isTrue()
+    }
+
+    @Test
+    fun artworkFailure_doesNotPreventSuccessfulAudioDownload() = runTest {
+        val audioBytes = "pure audio data".toByteArray()
+        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        server.enqueue(MockResponse().setResponseCode(500)) // Artwork fails with HTTP 500
+
+        val audioUrl = server.url("/audio_only.mp3").toString()
+        val coverUrl = server.url("/failing_cover.jpg").toString()
+
+        val dest = File(context.filesDir, "downloads/audio_only.mp3").absolutePath
+        File(context.filesDir, "downloads").mkdirs()
+        val entity = DownloadEntity(
+            provider = "jiosaavn",
+            providerItemId = "audio_only_id",
+            title = "Audio Only Track",
+            artist = "Audio Artist",
+            album = "Audio Album",
+            durationMs = 90_000L,
+            sourceUrl = audioUrl,
+            destinationPath = dest,
+            status = DownloadStatus.QUEUED.name,
+            progress = 0,
+            totalBytes = null,
+            downloadedBytes = 0L,
+            artworkUrl = coverUrl
+        )
+        val id = db.downloadDao().insert(entity)
+
+        val worker = TestListenableWorkerBuilder<DownloadWorker>(context)
+            .setInputData(workDataOf(DownloadWorker.KEY_DOWNLOAD_ID to id))
+            .setWorkerFactory(object : androidx.work.WorkerFactory() {
+                override fun createWorker(appContext: Context, workerClassName: String, workerParameters: androidx.work.WorkerParameters): ListenableWorker? {
+                    return DownloadWorker(appContext, workerParameters, db.downloadDao(), okHttpClient)
+                }
+            })
+            .build()
+
+        val result = worker.doWork()
+        // Audio download must succeed despite artwork failure
+        assertThat(result).isEqualTo(ListenableWorker.Result.success())
+
+        val updated = db.downloadDao().getById(id)
+        assertThat(updated?.status).isEqualTo(DownloadStatus.COMPLETED.name)
+        assertThat(updated?.isDownloaded).isTrue()
+        assertThat(updated?.localAudioUri).isEqualTo("file://$dest")
+        assertThat(updated?.localArtworkUri).isNull()
+        assertThat(File(dest).exists()).isTrue()
+    }
+
+    @Test
+    fun repeatedExecution_isIdempotent_doesNotDuplicateRecords() = runTest {
+        val audioBytes = "idempotent audio".toByteArray()
+        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+
+        val audioUrl = server.url("/idempotent.mp3").toString()
+        val dest = File(context.filesDir, "downloads/idempotent.mp3").absolutePath
+        File(context.filesDir, "downloads").mkdirs()
+        val entity = DownloadEntity(
+            provider = "jiosaavn",
+            providerItemId = "idempotent_id",
+            title = "Idempotent Track",
+            artist = "Artist",
+            sourceUrl = audioUrl,
+            destinationPath = dest,
+            status = DownloadStatus.QUEUED.name
+        )
+        val id = db.downloadDao().insert(entity)
+
+        fun createWorker() = TestListenableWorkerBuilder<DownloadWorker>(context)
+            .setInputData(workDataOf(DownloadWorker.KEY_DOWNLOAD_ID to id))
+            .setWorkerFactory(object : androidx.work.WorkerFactory() {
+                override fun createWorker(appContext: Context, workerClassName: String, workerParameters: androidx.work.WorkerParameters): ListenableWorker? {
+                    return DownloadWorker(appContext, workerParameters, db.downloadDao(), okHttpClient)
+                }
+            })
+            .build()
+
+        val result1 = createWorker().doWork()
+        assertThat(result1).isEqualTo(ListenableWorker.Result.success())
+
+        val result2 = createWorker().doWork()
+        assertThat(result2).isEqualTo(ListenableWorker.Result.success())
+
+        // Still only 1 record in downloads table
+        assertThat(db.downloadDao().count()).isEqualTo(1)
+        val completed = db.downloadDao().getById(id)
+        assertThat(completed?.status).isEqualTo(DownloadStatus.COMPLETED.name)
+        assertThat(completed?.isDownloaded).isTrue()
+        assertThat(completed?.localAudioUri).isEqualTo("file://$dest")
     }
 }

@@ -89,6 +89,7 @@ class UnifiedMusicRepositoryTest {
         whenever(favoriteDao.observeFavoriteIds()).thenReturn(flowOf(emptyList()))
         whenever(historyDao.observeRecentSongIds(50)).thenReturn(flowOf(emptyList()))
         whenever(playlistDao.observePlaylists()).thenReturn(flowOf(emptyList()))
+        whenever(playlistDao.observePlaylistsWithCounts()).thenReturn(flowOf(emptyList()))
         whenever(downloadedMediaDataSource.observeDownloadedSongs())
             .thenReturn(flowOf(listOf(downloadedSong)))
         whenever(savedProviderTrackDataSource.observeSavedTracks()).thenReturn(flowOf(emptyList()))

@@ -5,6 +5,8 @@ import com.arclune.data.media.MediaStoreDataSource
 import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
 import com.arclune.domain.model.Song
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
@@ -23,16 +25,44 @@ class LocalMusicSource internal constructor(
 
     private val mutex = Mutex()
     private var cachedSongs: List<Song>? = initialSongs
+    private val refreshTrigger = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     override suspend fun getSongs(): List<Song> = getSongs(forceRefresh = false)
 
     suspend fun getSongs(forceRefresh: Boolean = false): List<Song> = mutex.withLock {
         if (!forceRefresh && cachedSongs != null) {
-            return@withLock cachedSongs!!
+            return@withLock filterExistingFiles(cachedSongs!!)
         }
         val songs = mediaStoreDataSource?.querySongs().orEmpty()
-        cachedSongs = songs
-        songs
+        val filtered = filterExistingFiles(songs)
+        cachedSongs = filtered
+        filtered
+    }
+
+    fun observeSongs(): kotlinx.coroutines.flow.Flow<List<Song>> = refreshTrigger.map {
+        getSongs(forceRefresh = it > 0L)
+    }
+
+    private fun filterExistingFiles(songs: List<Song>): List<Song> {
+        return songs.filter { song ->
+            if (song.uri.scheme == "file") {
+                val path = song.uri.path
+                path != null && java.io.File(path).exists()
+            } else {
+                val rel = song.relativePath
+                val name = song.displayName
+                if (!rel.isNullOrBlank() && !name.isNullOrBlank()) {
+                    val candidate = java.io.File(rel, name)
+                    if (candidate.isAbsolute && !candidate.exists()) {
+                        false
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                }
+            }
+        }
     }
 
     override suspend fun getAlbums(): List<Album> {
@@ -51,6 +81,7 @@ class LocalMusicSource internal constructor(
 
     fun clearCache() {
         cachedSongs = null
+        refreshTrigger.update { System.currentTimeMillis() }
     }
 
     companion object {

@@ -50,7 +50,7 @@ class HomeViewModel @Inject constructor(
                 val songs = getSongsUseCase().first()
                 val albums = LocalMusicSource.deriveAlbums(songs)
                 val artists = LocalMusicSource.deriveArtists(songs)
-                val recentlyPlayed = try { getRecentlyPlayedUseCase().first() } catch (_: Exception) { emptyList() }
+                val recentlyPlayed = try { getRecentlyPlayedUseCase().first().take(10) } catch (_: Exception) { emptyList() }
 
                 val recentlyAdded = songs.sortedByDescending { it.dateAdded }.take(5)
                 val topAlbums = albums.take(6)

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.Shuffle
@@ -130,6 +131,7 @@ fun PlayerScreen(
     val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
     val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
     val visualizerMode by viewModel.visualizerMode.collectAsStateWithLifecycle()
+    val isVisualizerEnabled by viewModel.isVisualizerEnabled.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isCurrentFavorite.collectAsStateWithLifecycle()
     val queueInfo = viewModel.getQueuePositionInfo()
 
@@ -138,9 +140,11 @@ fun PlayerScreen(
         lyricsUiState = lyricsUiState,
         visualizerStateProvider = { viewModel.visualizerState.value },
         visualizerMode = visualizerMode,
+        isVisualizerEnabled = isVisualizerEnabled,
         isFavorite = isFavorite,
         queueInfo = queueInfo,
         onToggleFavorite = viewModel::toggleFavorite,
+        onRefreshLyrics = { viewModel.refreshLyrics() },
         onPlayPause = {
             if (playbackState.isPlaying) {
                 viewModel.playbackController.pause()
@@ -167,9 +171,11 @@ fun PlayerContent(
     visualizerState: VisualizerState = VisualizerState(),
     visualizerStateProvider: () -> VisualizerState = { visualizerState },
     visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
+    isVisualizerEnabled: Boolean = true,
     isFavorite: Boolean = false,
     queueInfo: String? = null,
     onToggleFavorite: () -> Unit = {},
+    onRefreshLyrics: () -> Unit = {},
     onPlayPause: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     onSkipPrevious: () -> Unit = {},
@@ -234,6 +240,7 @@ fun PlayerContent(
                     queueInfo = queueInfo,
                     isFavorite = isFavorite,
                     onToggleFavorite = onToggleFavorite,
+                    onRefreshLyrics = onRefreshLyrics,
                     onNavigateBack = onNavigateBack,
                     visualizerMode = visualizerMode,
                     onVisualizerModeChange = onVisualizerModeChange,
@@ -281,18 +288,19 @@ fun PlayerContent(
 
                     Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
 
-                    // Real-time FFT visualizer — 64dp for useful visual space
-                    VisualizerCanvas(
-                        visualizerStateProvider = visualizerStateProvider,
-                        isPlaying = playbackState.isPlaying,
-                        mode = visualizerMode,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(64.dp)
-                            .padding(horizontal = adaptiveLayout.horizontalPadding)
-                    )
-
-                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                    // Real-time FFT visualizer — 64dp for useful visual space (halted when visualizer disabled)
+                    if (isVisualizerEnabled) {
+                        VisualizerCanvas(
+                            visualizerStateProvider = visualizerStateProvider,
+                            isPlaying = playbackState.isPlaying,
+                            mode = visualizerMode,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .padding(horizontal = adaptiveLayout.horizontalPadding)
+                        )
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                    }
 
                     // Synchronized lyrics panel — displays active lyrics, loading, error, or explicit NoLyrics state
                     LyricsPanel(
@@ -349,6 +357,7 @@ private fun PlayerTopBar(
     queueInfo: String?,
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
+    onRefreshLyrics: () -> Unit = {},
     onNavigateBack: () -> Unit,
     visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
     onVisualizerModeChange: (VisualizerMode) -> Unit = {},
@@ -458,6 +467,34 @@ private fun PlayerTopBar(
                             }
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .height(0.5.dp)
+                            .background(ArcluneTheme.colors.border.copy(alpha = 0.4f))
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Refresh Lyrics",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ArcluneTheme.colors.textPrimary
+                            )
+                        },
+                        onClick = {
+                            onRefreshLyrics()
+                            expanded = false
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh Lyrics",
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    )
                 }
             }
         }

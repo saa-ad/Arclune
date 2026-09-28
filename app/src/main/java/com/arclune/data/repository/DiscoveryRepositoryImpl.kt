@@ -28,4 +28,22 @@ class DiscoveryRepositoryImpl @Inject constructor(
             Result.Error(e, e.message ?: "Discovery failed")
         }
     }
+
+    override suspend fun search(query: String, providerFilter: String?): Result<List<DiscoveryItem>> {
+        if (providerFilter == null) {
+            return search(query)
+        }
+        return try {
+            val items = discoveryDataSource.search(query, 25, providerFilter)
+            Result.Success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            // Network/offline
+            Result.Error(e, e.message ?: "Network unavailable")
+        } catch (e: Exception) {
+            // HTTP errors, malformed response, timeout, etc.
+            Result.Error(e, e.message ?: "Discovery failed")
+        }
+    }
 }

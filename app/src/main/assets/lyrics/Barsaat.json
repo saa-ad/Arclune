@@ -1,0 +1,1214 @@
+{
+  "title": "Barsaat",
+  "artist": "Banjaare",
+  "language": "hi",
+  "alignment_version": "1.0",
+  "words": [
+    {
+      "canonical": "छोड़",
+      "start": 13.2,
+      "end": 13.72,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "के",
+      "start": 13.72,
+      "end": 13.92,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "ने",
+      "start": 13.92,
+      "end": 14.18,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "चाल",
+      "start": 14.18,
+      "end": 14.65,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "पड़्या",
+      "start": 14.65,
+      "end": 15.35,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "तू",
+      "start": 15.35,
+      "end": 17.15,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "तोड़",
+      "start": 17.2,
+      "end": 17.65,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "के",
+      "start": 17.65,
+      "end": 17.85,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "ने",
+      "start": 17.85,
+      "end": 18.05,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "चाल",
+      "start": 18.05,
+      "end": 18.55,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "पड़्या",
+      "start": 18.55,
+      "end": 19.25,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "तू",
+      "start": 19.25,
+      "end": 21.0,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "बन",
+      "start": 21.05,
+      "end": 21.4,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "काली",
+      "start": 21.4,
+      "end": 21.9,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "रात",
+      "start": 21.9,
+      "end": 22.45,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "छावेगी",
+      "start": 22.45,
+      "end": 23.85,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "तने",
+      "start": 23.95,
+      "end": 24.35,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 24.35,
+      "end": 24.85,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "याद",
+      "start": 24.85,
+      "end": 25.4,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 25.4,
+      "end": 26.65,
+      "section": "Verse 1"
+    },
+    {
+      "canonical": "के",
+      "start": 27.0,
+      "end": 27.25,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "प्यार",
+      "start": 27.25,
+      "end": 27.8,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "इसा",
+      "start": 27.8,
+      "end": 28.35,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "मिलणा",
+      "start": 28.35,
+      "end": 29.1,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "नहीं",
+      "start": 29.1,
+      "end": 30.65,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "कौन",
+      "start": 31.0,
+      "end": 31.45,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "मेरे",
+      "start": 31.45,
+      "end": 31.95,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "जिसा",
+      "start": 31.95,
+      "end": 32.55,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "छावेगी",
+      "start": 32.55,
+      "end": 34.65,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 35.15,
+      "end": 35.65,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "के",
+      "start": 35.65,
+      "end": 35.85,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "ने",
+      "start": 35.85,
+      "end": 36.05,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "चाल",
+      "start": 36.05,
+      "end": 36.5,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "पड़्या",
+      "start": 36.5,
+      "end": 37.15,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "तू",
+      "start": 37.15,
+      "end": 38.65,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "तने",
+      "start": 38.8,
+      "end": 39.2,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 39.2,
+      "end": 39.65,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "याद",
+      "start": 39.65,
+      "end": 40.2,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 40.2,
+      "end": 41.5,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "के",
+      "start": 41.7,
+      "end": 41.95,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "तने",
+      "start": 41.95,
+      "end": 42.3,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 42.3,
+      "end": 42.75,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "याद",
+      "start": 42.75,
+      "end": 43.3,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 43.3,
+      "end": 44.5,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "तने",
+      "start": 44.8,
+      "end": 45.2,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 45.2,
+      "end": 45.65,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "याद",
+      "start": 45.65,
+      "end": 46.2,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 46.2,
+      "end": 47.5,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 47.85,
+      "end": 48.35,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "के",
+      "start": 48.35,
+      "end": 48.55,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "ने",
+      "start": 48.55,
+      "end": 48.75,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "चाल",
+      "start": 48.75,
+      "end": 49.2,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "पड़्या",
+      "start": 49.2,
+      "end": 49.85,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "तू",
+      "start": 49.85,
+      "end": 51.1,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "तने",
+      "start": 51.1,
+      "end": 51.5,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 51.5,
+      "end": 51.95,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "याद",
+      "start": 51.95,
+      "end": 52.5,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 52.5,
+      "end": 55.6,
+      "section": "Chorus 1"
+    },
+    {
+      "canonical": "या",
+      "start": 68.25,
+      "end": 68.6,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "तो",
+      "start": 68.6,
+      "end": 68.9,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "मन्ने",
+      "start": 68.9,
+      "end": 69.45,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "मार",
+      "start": 69.45,
+      "end": 69.95,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "ज्यांदा",
+      "start": 69.95,
+      "end": 70.8,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "रे",
+      "start": 70.8,
+      "end": 72.25,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "न्यूँ",
+      "start": 72.4,
+      "end": 72.8,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "क्यूँ",
+      "start": 72.8,
+      "end": 73.15,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "मन्ने",
+      "start": 73.15,
+      "end": 73.65,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 73.65,
+      "end": 74.25,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "के",
+      "start": 74.25,
+      "end": 74.55,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "गया",
+      "start": 74.55,
+      "end": 75.8,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "आँसू",
+      "start": 76.0,
+      "end": 76.8,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "मेरे",
+      "start": 76.8,
+      "end": 77.4,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "रुकते",
+      "start": 77.4,
+      "end": 78.1,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "नहीं",
+      "start": 78.1,
+      "end": 79.5,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "इसा",
+      "start": 79.8,
+      "end": 80.4,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "दिल",
+      "start": 80.4,
+      "end": 80.95,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "तोड़",
+      "start": 80.95,
+      "end": 81.65,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "के",
+      "start": 81.65,
+      "end": 81.95,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "गया",
+      "start": 81.95,
+      "end": 83.2,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "मैं",
+      "start": 83.35,
+      "end": 83.7,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "खुल",
+      "start": 83.7,
+      "end": 84.15,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "के",
+      "start": 84.15,
+      "end": 84.4,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "ने",
+      "start": 84.4,
+      "end": 84.7,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "रोया",
+      "start": 84.7,
+      "end": 85.45,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "करूँगी",
+      "start": 85.45,
+      "end": 87.05,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "जब",
+      "start": 87.25,
+      "end": 87.75,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "बरसात",
+      "start": 87.75,
+      "end": 88.95,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 88.95,
+      "end": 90.65,
+      "section": "Verse 2"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 90.75,
+      "end": 91.25,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "के",
+      "start": 91.25,
+      "end": 91.45,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "ने",
+      "start": 91.45,
+      "end": 91.65,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "चाल",
+      "start": 91.65,
+      "end": 92.1,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "पड़्या",
+      "start": 92.1,
+      "end": 92.75,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "तू",
+      "start": 92.75,
+      "end": 94.15,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "तने",
+      "start": 94.4,
+      "end": 94.8,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 94.8,
+      "end": 95.25,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "याद",
+      "start": 95.25,
+      "end": 95.8,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 95.8,
+      "end": 97.2,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "के",
+      "start": 98.2,
+      "end": 98.45,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "प्यार",
+      "start": 98.45,
+      "end": 99.0,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "इसा",
+      "start": 99.0,
+      "end": 99.55,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "मिलणा",
+      "start": 99.55,
+      "end": 100.3,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "नहीं",
+      "start": 100.3,
+      "end": 101.6,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "कौन",
+      "start": 102.15,
+      "end": 102.6,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "मेरे",
+      "start": 102.6,
+      "end": 103.1,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "जिसा",
+      "start": 103.1,
+      "end": 103.7,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "छावेगी",
+      "start": 103.7,
+      "end": 105.3,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 106.3,
+      "end": 106.8,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "के",
+      "start": 106.8,
+      "end": 107.0,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "ने",
+      "start": 107.0,
+      "end": 107.2,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "चाल",
+      "start": 107.2,
+      "end": 107.65,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "पड़्या",
+      "start": 107.65,
+      "end": 108.3,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "तू",
+      "start": 108.3,
+      "end": 109.1,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "हाय",
+      "start": 109.1,
+      "end": 109.65,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "तने",
+      "start": 109.65,
+      "end": 110.05,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 110.05,
+      "end": 110.5,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "याद",
+      "start": 110.5,
+      "end": 111.05,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 111.05,
+      "end": 112.95,
+      "section": "Chorus 2"
+    },
+    {
+      "canonical": "सपने",
+      "start": 113.35,
+      "end": 114.1,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "सजाए",
+      "start": 114.1,
+      "end": 115.0,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "जांदे",
+      "start": 115.0,
+      "end": 115.8,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ना",
+      "start": 115.8,
+      "end": 116.75,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "अपने",
+      "start": 116.8,
+      "end": 117.4,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "भुलाए",
+      "start": 117.4,
+      "end": 118.1,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "जांदे",
+      "start": 118.1,
+      "end": 118.65,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ना",
+      "start": 118.65,
+      "end": 119.25,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "एक",
+      "start": 119.3,
+      "end": 119.7,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "बार",
+      "start": 119.7,
+      "end": 120.15,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 120.15,
+      "end": 120.8,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "गए",
+      "start": 120.8,
+      "end": 121.3,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "जो",
+      "start": 121.3,
+      "end": 122.5,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "मुड",
+      "start": 122.5,
+      "end": 122.9,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "के",
+      "start": 122.9,
+      "end": 123.15,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "दुबारा",
+      "start": 123.15,
+      "end": 124.0,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "आंदे",
+      "start": 124.0,
+      "end": 124.6,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ना",
+      "start": 124.6,
+      "end": 125.75,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "के",
+      "start": 125.8,
+      "end": 126.15,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "सपने",
+      "start": 126.15,
+      "end": 126.9,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "सजाए",
+      "start": 126.9,
+      "end": 127.75,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "जांदे",
+      "start": 127.75,
+      "end": 128.4,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ना",
+      "start": 128.4,
+      "end": 129.2,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "अपने",
+      "start": 129.25,
+      "end": 129.95,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "भुलाए",
+      "start": 129.95,
+      "end": 130.8,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "जांदे",
+      "start": 130.8,
+      "end": 131.55,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ना",
+      "start": 131.55,
+      "end": 132.6,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "एक",
+      "start": 132.65,
+      "end": 133.15,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "बार",
+      "start": 133.15,
+      "end": 133.85,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 133.85,
+      "end": 134.6,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "गए",
+      "start": 134.6,
+      "end": 135.15,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "जो",
+      "start": 135.15,
+      "end": 136.2,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "मुड",
+      "start": 136.2,
+      "end": 136.7,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "के",
+      "start": 136.7,
+      "end": 137.0,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "दुबारा",
+      "start": 137.0,
+      "end": 138.1,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "आंदे",
+      "start": 138.1,
+      "end": 138.85,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ना",
+      "start": 138.85,
+      "end": 139.6,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "मैं",
+      "start": 139.65,
+      "end": 140.1,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "तेरी",
+      "start": 140.1,
+      "end": 140.65,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ए",
+      "start": 140.65,
+      "end": 140.95,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "थी",
+      "start": 140.95,
+      "end": 141.6,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "तेरी",
+      "start": 141.6,
+      "end": 142.15,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "ए",
+      "start": 142.15,
+      "end": 142.45,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "रहूँ",
+      "start": 142.45,
+      "end": 144.2,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "जब",
+      "start": 144.25,
+      "end": 144.75,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "तक",
+      "start": 144.75,
+      "end": 145.2,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "साँस",
+      "start": 145.2,
+      "end": 146.1,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 146.1,
+      "end": 147.6,
+      "section": "Verse 3"
+    },
+    {
+      "canonical": "छोड़",
+      "start": 147.65,
+      "end": 148.15,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "के",
+      "start": 148.15,
+      "end": 148.35,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "ने",
+      "start": 148.35,
+      "end": 148.55,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "चाल",
+      "start": 148.55,
+      "end": 149.0,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "पड़्या",
+      "start": 149.0,
+      "end": 149.65,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "तू",
+      "start": 149.65,
+      "end": 151.1,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "तने",
+      "start": 151.15,
+      "end": 151.6,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 151.6,
+      "end": 152.05,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "याद",
+      "start": 152.05,
+      "end": 152.6,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "आवेगी",
+      "start": 152.6,
+      "end": 154.3,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "के",
+      "start": 154.35,
+      "end": 154.7,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "तने",
+      "start": 154.7,
+      "end": 155.15,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "मेरी",
+      "start": 155.15,
+      "end": 156.4,
+      "section": "Chorus 3"
+    },
+    {
+      "canonical": "तू",
+      "start": 165.25,
+      "end": 165.65,
+      "section": "Outro"
+    },
+    {
+      "canonical": "जड़े",
+      "start": 165.65,
+      "end": 166.2,
+      "section": "Outro"
+    },
+    {
+      "canonical": "रहवे",
+      "start": 166.2,
+      "end": 166.85,
+      "section": "Outro"
+    },
+    {
+      "canonical": "राजी",
+      "start": 166.85,
+      "end": 167.65,
+      "section": "Outro"
+    },
+    {
+      "canonical": "रहिये",
+      "start": 167.65,
+      "end": 168.45,
+      "section": "Outro"
+    },
+    {
+      "canonical": "रे",
+      "start": 168.45,
+      "end": 169.4,
+      "section": "Outro"
+    },
+    {
+      "canonical": "जान",
+      "start": 169.45,
+      "end": 170.2,
+      "section": "Outro"
+    },
+    {
+      "canonical": "तै",
+      "start": 170.2,
+      "end": 170.6,
+      "section": "Outro"
+    },
+    {
+      "canonical": "भी",
+      "start": 170.6,
+      "end": 170.95,
+      "section": "Outro"
+    },
+    {
+      "canonical": "प्यारा",
+      "start": 170.95,
+      "end": 171.85,
+      "section": "Outro"
+    },
+    {
+      "canonical": "था",
+      "start": 171.85,
+      "end": 172.4,
+      "section": "Outro"
+    },
+    {
+      "canonical": "रे",
+      "start": 172.4,
+      "end": 172.85,
+      "section": "Outro"
+    },
+    {
+      "canonical": "तू",
+      "start": 172.85,
+      "end": 174.0,
+      "section": "Outro"
+    },
+    {
+      "canonical": "बसदे",
+      "start": 174.0,
+      "end": 175.2,
+      "section": "Outro"
+    },
+    {
+      "canonical": "उजाड़",
+      "start": 175.2,
+      "end": 176.45,
+      "section": "Outro"
+    },
+    {
+      "canonical": "के",
+      "start": 176.45,
+      "end": 176.85,
+      "section": "Outro"
+    },
+    {
+      "canonical": "गया",
+      "start": 176.85,
+      "end": 178.4,
+      "section": "Outro"
+    },
+    {
+      "canonical": "किसा",
+      "start": 178.5,
+      "end": 179.35,
+      "section": "Outro"
+    },
+    {
+      "canonical": "बंजारा",
+      "start": 179.35,
+      "end": 180.5,
+      "section": "Outro"
+    },
+    {
+      "canonical": "था",
+      "start": 180.5,
+      "end": 181.15,
+      "section": "Outro"
+    },
+    {
+      "canonical": "रे",
+      "start": 181.15,
+      "end": 181.65,
+      "section": "Outro"
+    },
+    {
+      "canonical": "तू",
+      "start": 181.65,
+      "end": 183.85,
+      "section": "Outro"
+    }
+  ]
+}

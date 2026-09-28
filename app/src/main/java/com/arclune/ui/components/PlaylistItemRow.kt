@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import com.arclune.domain.model.Playlist
 import com.arclune.ui.theme.ArcluneTheme
+
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import java.io.File
 
 @Composable
 fun PlaylistItemRow(
@@ -47,12 +54,33 @@ fun PlaylistItemRow(
                 .background(ArcluneTheme.colors.secondaryBg),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Outlined.QueueMusic,
-                contentDescription = null,
-                tint = ArcluneTheme.colors.deepTwilight,
-                modifier = Modifier.size(ArcluneTheme.dimensions.iconMedium)
-            )
+            val coverPath = playlist.coverPath
+            if (!coverPath.isNullOrBlank() && File(coverPath).exists()) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(File(coverPath))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "${playlist.name} cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    error = {
+                        Icon(
+                            imageVector = Icons.Outlined.QueueMusic,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.deepTwilight,
+                            modifier = Modifier.size(ArcluneTheme.dimensions.iconMedium)
+                        )
+                    }
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.QueueMusic,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.deepTwilight,
+                    modifier = Modifier.size(ArcluneTheme.dimensions.iconMedium)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))

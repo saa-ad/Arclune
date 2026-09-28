@@ -39,9 +39,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +79,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var expanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.loadHomeData()
@@ -232,29 +239,47 @@ fun HomeScreen(
                 if (uiState.recentlyAddedSongs.isNotEmpty()) {
                     item {
                         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
-                        Text(
-                            text = "Recently Added",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = adaptiveLayout.horizontalPadding)
-                        )
-                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(ArcluneTheme.cornerRadius.small))
+                                .clickable { expanded = !expanded }
+                                .padding(horizontal = adaptiveLayout.horizontalPadding, vertical = ArcluneTheme.spacing.small),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Available Songs (${uiState.recentlyAddedSongs.size})",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = ArcluneTheme.colors.textPrimary
+                            )
+                            Icon(
+                                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = if (expanded) "Collapse" else "Expand",
+                                tint = ArcluneTheme.colors.textSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
                     }
 
-                    items(
-                        items = uiState.recentlyAddedSongs,
-                        key = { it.id.value }
-                    ) { song ->
-                        SongItemRow(
-                            song = song,
-                            onClick = { viewModel.playSong(song) },
-                            isPlaying = isPlaying && currentPlayingSongId == song.id.value,
-                            isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
-                        )
+                    item {
+                        AnimatedVisibility(visible = expanded) {
+                            Column {
+                                uiState.recentlyAddedSongs.forEach { song ->
+                                    SongItemRow(
+                                        song = song,
+                                        onClick = { viewModel.playSong(song) },
+                                        isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                                        isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
                 if (uiState.recentlyPlayed.isNotEmpty()) {
+                    val displayedRecent = uiState.recentlyPlayed.take(10)
                     item {
                         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
                         Text(
@@ -266,7 +291,7 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                     }
                     items(
-                        items = uiState.recentlyPlayed,
+                        items = displayedRecent,
                         key = { "history_${it.id.value}" }
                     ) { song ->
                         SongItemRow(

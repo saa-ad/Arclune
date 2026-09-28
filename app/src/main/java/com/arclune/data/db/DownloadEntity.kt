@@ -20,8 +20,13 @@ data class DownloadEntity(
     val title: String,
     val artist: String,
     val album: String? = null,
+    val durationMs: Long = 0L,
     val sourceUrl: String? = null,
     val destinationPath: String? = null,
+    val localAudioUri: String? = null,
+    val isDownloaded: Boolean = false,
+    val artworkUrl: String? = null,
+    val localArtworkUri: String? = null,
     val status: String, // DownloadStatus.name
     val progress: Int = 0,
     val totalBytes: Long? = null,
@@ -29,4 +34,6 @@ data class DownloadEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val errorMessage: String? = null
-)
+) {
+    val providerTrackId: String get() = providerItemId
+}

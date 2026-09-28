@@ -56,7 +56,7 @@ private val LightArcluneColors = ArcluneColors(
     textMuted = ArcluneMutedTextLight,
     border = ArcluneBorderLight,
     accent = ArcluneAccentLight,
-    deepTwilight = ArcluneDeepTwilight,
+    deepTwilight = ArcluneDeepTwilightLight,
     error = ArcluneError,
     success = ArcluneSuccess
 )
@@ -67,7 +67,7 @@ private val LocalReducedMotion = staticCompositionLocalOf { false }
 
 private val DarkMaterialColorScheme = darkColorScheme(
     primary = ArcluneAccent,
-    onPrimary = Color.Black,
+    onPrimary = Color.White,
     primaryContainer = ArcluneDeepTwilight,
     onPrimaryContainer = Color.White,
     secondary = ArcluneSecondaryTextDark,
@@ -86,7 +86,7 @@ private val DarkMaterialColorScheme = darkColorScheme(
 private val LightMaterialColorScheme = lightColorScheme(
     primary = ArcluneAccentLight,
     onPrimary = Color.White,
-    primaryContainer = ArcluneDeepTwilight,
+    primaryContainer = ArcluneDeepTwilightLight,
     onPrimaryContainer = Color.White,
     secondary = ArcluneSecondaryTextLight,
     onSecondary = Color.Black,

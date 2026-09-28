@@ -15,5 +15,6 @@ interface PlaybackController {
     fun skipNext()
     fun skipPrevious()
     fun toggleShuffle()
+    fun setShuffleModeEnabled(enabled: Boolean) {}
     fun cycleRepeatMode()
 }

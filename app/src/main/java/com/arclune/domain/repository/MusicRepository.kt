@@ -28,4 +28,6 @@ interface MusicRepository {
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: MediaId)
     suspend fun recordRecentlyPlayed(songId: MediaId)
     suspend fun clearHistory()
+    suspend fun updatePlaylistCover(playlistId: Long, coverPath: String?) {}
+    suspend fun deleteLocalSong(song: Song): Boolean = false
 }

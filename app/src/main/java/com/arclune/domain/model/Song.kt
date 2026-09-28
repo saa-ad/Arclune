@@ -27,4 +27,13 @@ data class Song(
     /** Whether this song is a saved provider track that needs stream resolution */
     val isSavedProviderTrack: Boolean
         get() = providerId != null && providerTrackId != null && uri == Uri.EMPTY
+
+    val isDownloaded: Boolean
+        get() = source == SongSource.ARCLUNE_DOWNLOAD && uri != Uri.EMPTY
+
+    val localAudioUri: String?
+        get() = if (uri != Uri.EMPTY && (uri.scheme == "file" || uri.scheme == "content")) uri.toString() else null
+
+    val localArtworkUri: String?
+        get() = artworkUri?.takeIf { it.scheme == "file" }?.toString()
 }

@@ -12,9 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistSongEntity::class,
         HistoryEntity::class,
         DownloadEntity::class,
-        SavedProviderTrackEntity::class
+        SavedProviderTrackEntity::class,
+        LyricsEntity::class
     ],
-    version = 3,
+    version = 8,
     exportSchema = false
 )
 abstract class ArcluneDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class ArcluneDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
     abstract fun downloadDao(): DownloadDao
     abstract fun savedProviderTrackDao(): SavedProviderTrackDao
+    abstract fun lyricsDao(): LyricsDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -79,6 +81,45 @@ abstract class ArcluneDatabase : RoomDatabase() {
                 )
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_saved_provider_tracks_provider_providerTrackId` ON `saved_provider_tracks` (`provider`, `providerTrackId`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_provider_tracks_savedAt` ON `saved_provider_tracks` (`savedAt`)")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `coverPath` TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `durationMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `localAudioUri` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `isDownloaded` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `artworkUrl` TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE `downloads` ADD COLUMN `localArtworkUri` TEXT DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyrics` (
+                        `providerTrackId` TEXT PRIMARY KEY NOT NULL,
+                        `lyricsType` TEXT NOT NULL,
+                        `plainText` TEXT,
+                        `syncedLyricsJson` TEXT,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_lyrics_providerTrackId` ON `lyrics` (`providerTrackId`)")
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `lyrics` ADD COLUMN `offsetMs` INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

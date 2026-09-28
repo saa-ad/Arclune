@@ -13,10 +13,16 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class SettingsUiState(
+    val themeMode: String = "SYSTEM",
     val isDarkTheme: Boolean = true,
+    val isVisualizerEnabled: Boolean = true,
     val visualizerMode: VisualizerMode = VisualizerMode.ARC_SPECTRUM,
     val visualizerSensitivity: Float = 1.0f,
-    val appVersion: String = "1.0.0-alpha"
+    val appVersion: String = "1.0.0",
+    val buildNumber: String = "1",
+    val developer: String = "0.omni_man.0",
+    val designer: String = "Saaaaad",
+    val downloadPath: String = "Internal Storage/Android/data/com.arclune/files/downloads"
 )
 
 @HiltViewModel
@@ -28,6 +34,18 @@ class SettingsViewModel @Inject constructor(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            settingsRepository.themeMode
+                .collect { mode ->
+                    _uiState.value = _uiState.value.copy(themeMode = mode)
+                }
+        }
+        viewModelScope.launch {
+            settingsRepository.isVisualizerEnabled
+                .collect { enabled ->
+                    _uiState.value = _uiState.value.copy(isVisualizerEnabled = enabled)
+                }
+        }
         viewModelScope.launch {
             settingsRepository.visualizerModeIndex
                 .collect { index ->
@@ -45,6 +63,18 @@ class SettingsViewModel @Inject constructor(
                 .collect { isDark ->
                     _uiState.value = _uiState.value.copy(isDarkTheme = isDark)
                 }
+        }
+    }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch {
+            settingsRepository.setThemeMode(mode)
+        }
+    }
+
+    fun setVisualizerEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setVisualizerEnabled(enabled)
         }
     }
 

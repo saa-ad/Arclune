@@ -22,13 +22,17 @@ class DefaultAuthorizedPlaybackSource @Inject constructor(
             return demoCapability
         }
 
-        // Check provider sources (Jamendo, etc.) for full playback
+        // Check provider sources (Jamendo, JioSaavn, etc.) for full playback
         val providerCapability = providerSource.getCapability(item)
-        if (providerCapability is PlaybackCapability.FullPlayback) {
+        if (providerCapability !is PlaybackCapability.NotPlayable) {
             return providerCapability
         }
 
-        // Fall back to iTunes (preview only)
-        return itunesSource.getCapability(item)
+        // Only fall back to iTunes (preview only) for iTunes items
+        if (item.provider.equals("itunes", ignoreCase = true)) {
+            return itunesSource.getCapability(item)
+        }
+
+        return PlaybackCapability.NotPlayable
     }
 }

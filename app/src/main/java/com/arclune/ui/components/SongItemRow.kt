@@ -1,5 +1,7 @@
 package com.arclune.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,10 +34,12 @@ import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.Song
 import com.arclune.ui.theme.ArcluneTheme
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongItemRow(
     song: Song,
     onClick: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     showFavorite: Boolean = false,
     isFavorite: Boolean = false,
@@ -68,12 +72,20 @@ fun SongItemRow(
     } else {
         Modifier
     }
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(color = backgroundColor, shape = rowShape)
             .then(borderModifier)
-            .clickable(onClick = onClick)
+            .then(clickModifier)
             .semantics {
                 if (stateText != null) stateDescription = stateText
             }

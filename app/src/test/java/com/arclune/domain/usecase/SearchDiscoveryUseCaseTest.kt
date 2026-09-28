@@ -68,4 +68,33 @@ class SearchDiscoveryUseCaseTest {
 
         assertThat(result).isInstanceOf(Result.Error::class.java)
     }
+
+    @Test
+    fun allProviders_sortsByFixedPriority_preservingIntraProviderOrder() = runTest {
+        val archiveTrack1 = DiscoveryItem("internet_archive", "ia1", "Hello Live", "Adele")
+        val itunesTrack1 = DiscoveryItem("itunes", "it1", "Hello Acoustic", "Adele")
+        val jamendoTrack1 = DiscoveryItem("jamendo", "ja1", "Hello CC", "Adele")
+        val jioTrack1 = DiscoveryItem("jiosaavn", "js1", "Hello", "Adele")
+        val jioTrack2 = DiscoveryItem("jiosaavn", "js2", "Hello Remix", "Adele")
+
+        val rawItems = listOf(archiveTrack1, itunesTrack1, jamendoTrack1, jioTrack1, jioTrack2)
+        whenever(repository.search("Hello")).thenReturn(Result.Success(rawItems))
+
+        val result = useCase("Hello")
+        assertThat(result).isInstanceOf(Result.Success::class.java)
+        val sorted = (result as Result.Success).data
+
+        // JioSaavn (priority 1)
+        assertThat(sorted[0].provider).isEqualTo("jiosaavn")
+        assertThat(sorted[1].provider).isEqualTo("jiosaavn")
+
+        // Jamendo (priority 2)
+        assertThat(sorted[2].provider).isEqualTo("jamendo")
+
+        // iTunes (priority 3)
+        assertThat(sorted[3].provider).isEqualTo("itunes")
+
+        // Internet Archive (priority 4)
+        assertThat(sorted[4].provider).isEqualTo("internet_archive")
+    }
 }

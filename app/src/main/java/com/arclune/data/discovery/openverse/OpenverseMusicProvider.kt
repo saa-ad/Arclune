@@ -111,7 +111,7 @@ class OpenverseMusicProvider @Inject constructor(
             artist = artist,
             album = result.audioSet?.title?.trim()?.takeIf { it.isNotBlank() },
             artworkUrl = result.thumbnail?.trim()?.takeIf { it.isNotBlank() },
-            durationMs = result.duration?.takeIf { it > 0 } ?: 0L,
+            durationMs = com.arclune.core.util.TimeUtils.normalizeDurationMs(result.duration?.takeIf { it > 0 } ?: 0L),
             previewUrl = null,
             genres = result.genres ?: emptyList(),
             releaseDate = null,

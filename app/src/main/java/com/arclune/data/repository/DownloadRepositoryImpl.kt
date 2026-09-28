@@ -10,6 +10,7 @@ import com.arclune.core.common.Dispatcher
 import com.arclune.data.db.DownloadDao
 import com.arclune.data.db.DownloadEntity
 import com.arclune.data.download.AuthorizedDownloadSource
+import com.arclune.data.download.DownloadPackage
 import com.arclune.data.download.DownloadWorker
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.Download
@@ -85,15 +86,29 @@ class DownloadRepositoryImpl @Inject constructor(
         }
 
         val sanitized = sanitizeFileName(capability.fileName)
-        val destDir = File(context.filesDir, "downloads")
-        destDir.mkdirs()
-        // Avoid overwriting: if file exists, append id
-        var destFile = File(destDir, sanitized)
-        if (destFile.exists()) {
-            val base = sanitized.substringBeforeLast(".")
-            val ext = sanitized.substringAfterLast(".", "")
-            destFile = File(destDir, "${base}_${System.currentTimeMillis()}.$ext")
+        val baseName = sanitized.substringBeforeLast(".")
+        val ext = sanitized.substringAfterLast(".", "mp3")
+
+        val downloadsDir = File(context.filesDir, "downloads")
+        downloadsDir.mkdirs()
+
+        val packageDirName = sanitizeDirectoryName(baseName)
+        var pkg = DownloadPackage.create(downloadsDir, packageDirName, "$baseName.$ext")
+
+        // Avoid overwriting: if file exists and belongs to a different track, disambiguate
+        if (pkg.audioFile.exists()) {
+            val isSameTrack = downloadDao.findByProviderItem(item.provider, item.providerItemId) != null
+            if (!isSameTrack) {
+                val disambiguatedDirName = "${packageDirName}_${item.providerItemId}"
+                pkg = DownloadPackage.create(
+                    downloadsDir,
+                    disambiguatedDirName,
+                    "${baseName}_${item.providerItemId}.$ext"
+                )
+            }
         }
+        pkg.packageDir.mkdirs()
+        val destFile = pkg.audioFile
 
         val entity = DownloadEntity(
             provider = item.provider,
@@ -101,8 +116,13 @@ class DownloadRepositoryImpl @Inject constructor(
             title = item.title,
             artist = item.artist,
             album = item.album,
+            durationMs = item.durationMs,
             sourceUrl = capability.sourceUrl,
             destinationPath = destFile.absolutePath,
+            localAudioUri = "file://${destFile.absolutePath}",
+            isDownloaded = false,
+            artworkUrl = item.artworkUrl,
+            localArtworkUri = null,
             status = DownloadStatus.QUEUED.name,
             progress = 0,
             totalBytes = capability.totalBytes,
@@ -111,7 +131,37 @@ class DownloadRepositoryImpl @Inject constructor(
             updatedAt = System.currentTimeMillis()
         )
         val id = downloadDao.insert(entity)
-        enqueueWork(id)
+
+        var lrcUrl = capability.lyricsLrcUrl ?: item.extra["lyricsLrcUrl"] ?: item.extra["lyricsUrl"]
+        var jsonUrl = capability.lyricsJsonUrl ?: item.extra["lyricsJsonUrl"]
+        var lrcContent = capability.lyricsLrcContent ?: item.extra["lyricsLrcContent"] ?: item.extra["lyricsLrc"] ?: item.extra["lrcContent"]
+        var jsonContent = capability.lyricsJsonContent ?: item.extra["lyricsJsonContent"] ?: item.extra["lyricsJson"] ?: item.extra["jsonContent"]
+        var lrcPath = capability.lyricsLrcPath ?: item.extra["lyricsLrcPath"] ?: item.extra["lyricsPath"]
+        var jsonPath = capability.lyricsJsonPath ?: item.extra["lyricsJsonPath"]
+
+        // Guard against WorkManager's 10KB Data limit by writing large content to cache files
+        if (lrcContent != null && lrcContent.length > 4000) {
+            val cacheLyrics = File(context.cacheDir, "lyrics_${id}.lrc")
+            cacheLyrics.writeText(lrcContent, Charsets.UTF_8)
+            lrcPath = cacheLyrics.absolutePath
+            lrcContent = null
+        }
+        if (jsonContent != null && jsonContent.length > 4000) {
+            val cacheJson = File(context.cacheDir, "lyrics_${id}.json")
+            cacheJson.writeText(jsonContent, Charsets.UTF_8)
+            jsonPath = cacheJson.absolutePath
+            jsonContent = null
+        }
+
+        enqueueWork(
+            id = id,
+            lrcUrl = lrcUrl,
+            jsonUrl = jsonUrl,
+            lrcContent = lrcContent,
+            jsonContent = jsonContent,
+            lrcPath = lrcPath,
+            jsonPath = jsonPath
+        )
         id
     }
 
@@ -119,9 +169,10 @@ class DownloadRepositoryImpl @Inject constructor(
         workManager.cancelUniqueWork(workName(id))
         val entity = downloadDao.getById(id) ?: return@withContext
         // Delete partial file
-        entity.destinationPath?.let { path ->
-            File("$path.tmp").delete()
-            // Do not delete completed file on cancel of queued? Only temp
+        val file = com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
+            ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri)
+        file?.let {
+            File("${it.absolutePath}.tmp").delete()
         }
         downloadDao.updateStatus(id, DownloadStatus.CANCELLED.name, System.currentTimeMillis())
     }
@@ -134,7 +185,9 @@ class DownloadRepositoryImpl @Inject constructor(
 
         downloadDao.updateStatus(id, DownloadStatus.PAUSED.name, System.currentTimeMillis())
         workManager.cancelUniqueWork(workName(id))
-        entity.destinationPath?.let { File("$it.tmp").delete() }
+        val file = com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
+            ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri)
+        file?.let { File("${it.absolutePath}.tmp").delete() }
         Unit
     }
 
@@ -153,31 +206,69 @@ class DownloadRepositoryImpl @Inject constructor(
         workManager.cancelUniqueWork(workName(id))
         val entity = downloadDao.getById(id) ?: return@withContext
         // Delete owned files only
-        entity.destinationPath?.let { path ->
-            File(path).delete()
-            File("$path.tmp").delete()
+        val file = com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
+            ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri)
+        file?.let {
+            val pkg = DownloadPackage.fromAudioFile(it)
+            pkg.audioFile.delete()
+            File("${pkg.audioFile.absolutePath}.tmp").delete()
+            pkg.lrcFile.delete()
+            pkg.jsonFile.delete()
+            if (pkg.packageDir.name != "downloads" && pkg.packageDir.parentFile?.name == "downloads") {
+                val remaining = pkg.packageDir.listFiles()
+                if (remaining.isNullOrEmpty()) {
+                    pkg.packageDir.delete()
+                }
+            }
         }
+        val coverFile = File(context.filesDir, "covers/${entity.providerItemId}.jpg")
+        if (coverFile.exists()) coverFile.delete()
         downloadDao.delete(id)
     }
 
     override suspend fun clearCompleted() = withContext(ioDispatcher) {
-        val all = downloadDao.observeAll().let { flow ->
-            // Collect once
-            var result: List<DownloadEntity> = emptyList()
-            // Use getByStatuses for completed
-            result = downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name))
-            result
-        }
+        val all = downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name))
         for (entity in all) {
-            entity.destinationPath?.let { File(it).delete() }
+            val file = com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
+                ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri)
+            file?.let {
+                val pkg = DownloadPackage.fromAudioFile(it)
+                pkg.audioFile.delete()
+                File("${pkg.audioFile.absolutePath}.tmp").delete()
+                pkg.lrcFile.delete()
+                pkg.jsonFile.delete()
+                if (pkg.packageDir.name != "downloads" && pkg.packageDir.parentFile?.name == "downloads") {
+                    val remaining = pkg.packageDir.listFiles()
+                    if (remaining.isNullOrEmpty()) {
+                        pkg.packageDir.delete()
+                    }
+                }
+            }
+            val coverFile = File(context.filesDir, "covers/${entity.providerItemId}.jpg")
+            if (coverFile.exists()) coverFile.delete()
             downloadDao.delete(entity.id)
         }
     }
 
-    private fun enqueueWork(id: Long) {
-        val data = Data.Builder().putLong(DownloadWorker.KEY_DOWNLOAD_ID, id).build()
+    private fun enqueueWork(
+        id: Long,
+        lrcUrl: String? = null,
+        jsonUrl: String? = null,
+        lrcContent: String? = null,
+        jsonContent: String? = null,
+        lrcPath: String? = null,
+        jsonPath: String? = null
+    ) {
+        val dataBuilder = Data.Builder().putLong(DownloadWorker.KEY_DOWNLOAD_ID, id)
+        lrcUrl?.let { dataBuilder.putString(DownloadWorker.KEY_LRC_URL, it) }
+        jsonUrl?.let { dataBuilder.putString(DownloadWorker.KEY_JSON_URL, it) }
+        lrcContent?.let { dataBuilder.putString(DownloadWorker.KEY_LRC_CONTENT, it) }
+        jsonContent?.let { dataBuilder.putString(DownloadWorker.KEY_JSON_CONTENT, it) }
+        lrcPath?.let { dataBuilder.putString(DownloadWorker.KEY_LRC_SOURCE_PATH, it) }
+        jsonPath?.let { dataBuilder.putString(DownloadWorker.KEY_JSON_SOURCE_PATH, it) }
+
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setInputData(data)
+            .setInputData(dataBuilder.build())
             .addTag("download_$id")
             .build()
         workManager.enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, request)
@@ -195,14 +286,35 @@ class DownloadRepositoryImpl @Inject constructor(
         return sanitized
     }
 
+    private fun sanitizeDirectoryName(name: String): String {
+        var sanitized = name.replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        sanitized = sanitized.replace(Regex("\\.\\."), "_")
+        sanitized = sanitized.trim()
+        if (sanitized.isBlank()) sanitized = "download_${System.currentTimeMillis()}"
+        if (sanitized.length > 100) sanitized = sanitized.take(100)
+        return sanitized
+    }
+
     private fun DownloadEntity.toDomain(): Download {
         val status = try { DownloadStatus.valueOf(status) } catch (_: Exception) { DownloadStatus.QUEUED }
-        // Detect missing file for completed: if file disappeared, treat as FAILED state for UI
+        // Safely resolve the local file path/URI without assuming raw filesystem vs file:/// prefix
+        val file = com.arclune.core.util.FileUtils.resolveToFile(destinationPath)
+            ?: com.arclune.core.util.FileUtils.resolveToFile(localAudioUri)
         val fileExists = if (status == DownloadStatus.COMPLETED) {
-            destinationPath?.let { File(it).isFile } ?: false
+            file?.exists() == true && file.isFile
         } else true
         val effectiveStatus = if (status == DownloadStatus.COMPLETED && !fileExists) DownloadStatus.FAILED else status
-        val effectiveError = if (effectiveStatus == DownloadStatus.FAILED && fileExists == false) "File missing" else errorMessage
+        val effectiveError = if (effectiveStatus == DownloadStatus.FAILED && !fileExists) "File missing" else errorMessage
+
+        val artUri = localArtworkUri
+            ?: run {
+                val cover = File(context.filesDir, "covers/${providerItemId}.jpg")
+                if (cover.exists() && cover.isFile && cover.length() > 0) "file://${cover.absolutePath}" else null
+            }
+            ?: artworkUrl
+
+        val canonicalAudioUri = localAudioUri ?: file?.let { "file://${it.absolutePath}" } ?: destinationPath?.let { "file://$it" }
+
         return Download(
             id = id,
             provider = provider,
@@ -210,8 +322,13 @@ class DownloadRepositoryImpl @Inject constructor(
             title = title,
             artist = artist,
             album = album,
+            durationMs = durationMs,
             sourceUrl = sourceUrl,
-            destinationPath = destinationPath,
+            destinationPath = destinationPath ?: file?.absolutePath,
+            localAudioUri = canonicalAudioUri,
+            isDownloaded = (effectiveStatus == DownloadStatus.COMPLETED && fileExists),
+            artworkUrl = artworkUrl,
+            localArtworkUri = artUri,
             status = effectiveStatus,
             progress = progress,
             totalBytes = totalBytes,

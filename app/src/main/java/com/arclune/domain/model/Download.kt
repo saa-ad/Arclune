@@ -11,8 +11,13 @@ data class Download(
     val title: String,
     val artist: String,
     val album: String? = null,
+    val durationMs: Long = 0L,
     val sourceUrl: String? = null,
     val destinationPath: String? = null,
+    val localAudioUri: String? = null,
+    val isDownloaded: Boolean = false,
+    val artworkUrl: String? = null,
+    val localArtworkUri: String? = null,
     val status: DownloadStatus = DownloadStatus.QUEUED,
     val progress: Int = 0, // 0..100, 100 = complete, -1 = indeterminate
     val totalBytes: Long? = null,
@@ -20,7 +25,9 @@ data class Download(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val errorMessage: String? = null
-)
+) {
+    val providerTrackId: String get() = providerItemId
+}
 
 enum class DownloadStatus {
     QUEUED,
@@ -39,6 +46,12 @@ sealed interface DownloadCapability {
     data class Downloadable(
         val sourceUrl: String,
         val fileName: String,
-        val totalBytes: Long? = null
+        val totalBytes: Long? = null,
+        val lyricsLrcUrl: String? = null,
+        val lyricsJsonUrl: String? = null,
+        val lyricsLrcContent: String? = null,
+        val lyricsJsonContent: String? = null,
+        val lyricsLrcPath: String? = null,
+        val lyricsJsonPath: String? = null
     ) : DownloadCapability
 }

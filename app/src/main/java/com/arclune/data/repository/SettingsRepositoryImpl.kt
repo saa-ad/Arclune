@@ -16,19 +16,40 @@ class SettingsRepositoryImpl @Inject constructor(
 
     private val sharedPrefs: SharedPreferences = context.getSharedPreferences("arclune_settings", Context.MODE_PRIVATE)
 
+    private val _themeMode = MutableStateFlow(sharedPrefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM")
     private val _isDarkTheme = MutableStateFlow(sharedPrefs.getBoolean("is_dark_theme", true))
+    private val _isVisualizerEnabled = MutableStateFlow(sharedPrefs.getBoolean("is_visualizer_enabled", true))
     private val _visualizerModeIndex = MutableStateFlow(sharedPrefs.getInt("visualizer_mode_index", 0))
     private val _visualizerSensitivity = MutableStateFlow(sharedPrefs.getFloat("visualizer_sensitivity", 1.0f))
 
+    override val themeMode: Flow<String> = _themeMode
+
     override val isDarkTheme: Flow<Boolean> = _isDarkTheme
+
+    override val isVisualizerEnabled: Flow<Boolean> = _isVisualizerEnabled
 
     override val visualizerModeIndex: Flow<Int> = _visualizerModeIndex
 
     override val visualizerSensitivity: Flow<Float> = _visualizerSensitivity
 
+    override suspend fun setThemeMode(mode: String) {
+        sharedPrefs.edit().putString("theme_mode", mode).apply()
+        _themeMode.value = mode
+        if (mode == "DARK") {
+            setDarkTheme(true)
+        } else if (mode == "LIGHT") {
+            setDarkTheme(false)
+        }
+    }
+
     override suspend fun setDarkTheme(isDark: Boolean) {
         sharedPrefs.edit().putBoolean("is_dark_theme", isDark).apply()
         _isDarkTheme.value = isDark
+    }
+
+    override suspend fun setVisualizerEnabled(enabled: Boolean) {
+        sharedPrefs.edit().putBoolean("is_visualizer_enabled", enabled).apply()
+        _isVisualizerEnabled.value = enabled
     }
 
     override suspend fun setVisualizerModeIndex(index: Int) {

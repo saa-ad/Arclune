@@ -32,27 +32,46 @@ class CompositeDiscoveryDataSource @Inject constructor(
     private val searchSemaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
 
     override suspend fun search(query: String, limit: Int): List<DiscoveryItem> {
-        val itunesResults = try {
-            itunes.search(query, limit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw e
+        return search(query, limit, null)
+    }
+
+    override suspend fun search(query: String, limit: Int, providerFilter: String?): List<DiscoveryItem> {
+        val shouldSearchItunes = !MP3_PM_ONLY_TEST_MODE && (providerFilter == null || providerFilter.equals("itunes", ignoreCase = true))
+        val itunesResults = if (shouldSearchItunes) {
+            try {
+                itunes.search(query, limit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (providerFilter != null) throw e else emptyList()
+            }
+        } else {
+            emptyList()
         }
 
-        val providerItems = coroutineScope {
-            providers.asyncProbe {
-                withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) {
-                    it.search(query, limit)
-                }
-            }.mapNotNull { result ->
-                when (result) {
-                    is Result.Success -> result.data.map { it.toDiscoveryItem() }
-                    is Result.Error -> emptyList()
-                    is Result.Loading -> emptyList()
-                    null -> emptyList()
-                }
-            }.flatten()
+        val targetProviders = if (providerFilter == null) {
+            providers
+        } else {
+            providers.filter { it.providerId.equals(providerFilter, ignoreCase = true) }
+        }
+
+        val providerItems = if (targetProviders.isEmpty()) {
+            emptyList()
+        } else {
+            coroutineScope {
+                targetProviders.asyncProbe {
+                    withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) {
+                        it.search(query, limit)
+                    }
+                }.mapNotNull { result ->
+                    when (result) {
+                        is Result.Success -> result.data.map { it.toDiscoveryItem() }
+                        is Result.Error -> emptyList()
+                        is Result.Loading -> emptyList()
+                        null -> emptyList()
+                    }
+                }.flatten()
+            }
         }
 
         return (itunesResults + providerItems)
