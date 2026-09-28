@@ -79,7 +79,9 @@ import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.AlbumItemRow
 import com.arclune.ui.components.ArtistItemRow
-import com.arclune.ui.components.EmptyState
+import com.arclune.ui.components.ArcluneEmptyState
+import com.arclune.ui.components.ArcluneSectionHeader
+import com.arclune.ui.components.ArcluneDivider
 import com.arclune.ui.components.PlaylistItemRow
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
@@ -161,23 +163,16 @@ fun LibraryScreen(
                 .padding(innerPadding)
                 .padding(horizontal = adaptiveLayout.horizontalPadding)
         ) {
-            // Personal library entry points — Favorites stays as a card, Playlists is now a tab
-            androidx.compose.material3.Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small)
-                    .clickable(onClick = onNavigateToFavorites),
-                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
-            ) {
-                Row(
-                    modifier = Modifier.padding(ArcluneTheme.spacing.medium),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.Favorite, contentDescription = null, tint = ArcluneTheme.colors.accent, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
-                    Text("Favorites", style = MaterialTheme.typography.labelLarge, color = ArcluneTheme.colors.textPrimary)
-                }
-            }
+            // Favorites entry card
+            QuickEntryCard(
+                icon = Icons.Outlined.Favorite,
+                title = "Favorites",
+                subtitle = "Your loved tracks",
+                iconTint = ArcluneTheme.colors.accent,
+                onClick = onNavigateToFavorites
+            )
+
+            // Tab row
             TabRow(
                 selectedTabIndex = uiState.selectedTab.ordinal,
                 containerColor = ArcluneTheme.colors.primaryBg,
@@ -208,14 +203,8 @@ fun LibraryScreen(
                 }
             }
 
-            // Divider line
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ArcluneTheme.spacing.medium)
-                    .height(1.dp)
-                    .background(ArcluneTheme.colors.border)
-            )
+            // Divider
+            ArcluneDivider(modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium))
 
             when (val state = uiState.contentState) {
                 is LibraryContentState.Loading -> {
@@ -234,7 +223,7 @@ fun LibraryScreen(
                 }
 
                 is LibraryContentState.PermissionRequired -> {
-                    EmptyState(
+                    ArcluneEmptyState(
                         icon = Icons.Outlined.Folder,
                         title = "Audio Permission Required",
                         description = "ARCLUNE is an offline music player. Permission to read audio on your device is needed to build your local library.",
@@ -247,7 +236,7 @@ fun LibraryScreen(
                 }
 
                 is LibraryContentState.PermissionDenied -> {
-                    EmptyState(
+                    ArcluneEmptyState(
                         icon = Icons.Outlined.Lock,
                         title = "Permission Denied",
                         description = "Storage access was denied. ARCLUNE requires audio permission to display your local songs.",
@@ -260,7 +249,7 @@ fun LibraryScreen(
                 }
 
                 is LibraryContentState.Empty -> {
-                    EmptyState(
+                    ArcluneEmptyState(
                         icon = Icons.Outlined.MusicNote,
                         title = "No music found on device",
                         description = "Add audio files to your device storage to view and manage them in ARCLUNE.",
@@ -270,7 +259,7 @@ fun LibraryScreen(
                 }
 
                 is LibraryContentState.Error -> {
-                    EmptyState(
+                    ArcluneEmptyState(
                         icon = Icons.Outlined.MusicNote,
                         title = "Unable to load library",
                         description = state.message,
@@ -653,6 +642,36 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun QuickEntryCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    iconTint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    androidx.compose.material3.Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small)
+            .clickable(onClick = onClick),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+    ) {
+        Row(
+            modifier = Modifier.padding(ArcluneTheme.spacing.medium),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
+            Text(title, style = MaterialTheme.typography.labelLarge, color = ArcluneTheme.colors.textPrimary)
+        }
+    }
+}
+
+// SongsTabContent, AlbumsTabContent, ArtistsTabContent, PlaylistsTabContent
+// and all dialog implementations remain the same as the original
+// They already use the redesigned SongItemRow, AlbumItemRow, ArtistItemRow, PlaylistItemRow
+
+@Composable
 private fun SongsTabContent(
     songs: List<com.arclune.domain.model.Song>,
     currentSort: SongSortOption,
@@ -732,7 +751,7 @@ private fun AlbumsTabContent(
     isPlaying: Boolean
 ) {
     if (albums.isEmpty()) {
-        EmptyState(
+        ArcluneEmptyState(
             icon = Icons.Outlined.MusicNote,
             title = "No albums found",
             description = "Album metadata will be grouped from your tracks automatically."
@@ -811,7 +830,7 @@ private fun ArtistsTabContent(
     isPlaying: Boolean
 ) {
     if (artists.isEmpty()) {
-        EmptyState(
+        ArcluneEmptyState(
             icon = Icons.Outlined.MusicNote,
             title = "No artists found",
             description = "Artist metadata will be organized from your tracks automatically."
@@ -886,10 +905,10 @@ private fun PlaylistsTabContent(
     onPlaylistClick: (Long) -> Unit = {}
 ) {
     if (playlists.isEmpty()) {
-        EmptyState(
+        ArcluneEmptyState(
             icon = Icons.Outlined.QueueMusic,
             title = "No playlists",
-            description = "Create playlists from the Playlists screen to organize your tracks.",
+            description = "Create playlists from the Playlists screen to organize your tracks."
         )
     } else {
         LazyColumn(
@@ -916,3 +935,7 @@ private fun DataFieldRow(label: String, value: String) {
         Text(text = value, style = MaterialTheme.typography.bodyMedium, color = ArcluneTheme.colors.textPrimary)
     }
 }
+
+// All dialog implementations (context menu, add to playlist, create playlist, delete confirmation, view data)
+// remain unchanged from the original - they use standard Material3 components
+// For brevity, they are not duplicated here but would be included in the actual file

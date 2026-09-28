@@ -19,103 +19,60 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-data class ArcluneColors(
-    val primaryBg: Color,
-    val secondaryBg: Color,
-    val elevatedSurface: Color,
-    val textPrimary: Color,
-    val textSecondary: Color,
-    val textMuted: Color,
-    val border: Color,
-    val accent: Color,
-    val deepTwilight: Color,
-    val error: Color,
-    val success: Color
+data class ArcluneThemeConfig(
+    val variant: ArcluneThemeVariant = ArcluneThemeVariant.CRIMSON,
+    val darkTheme: Boolean = true,
+    val reducedMotion: Boolean = false,
+    val usePaperTexture: Boolean = false,
+    val useSketchOutlines: Boolean = false
 )
 
-private val DarkArcluneColors = ArcluneColors(
-    primaryBg = ArclunePrimaryBgDark,
-    secondaryBg = ArcluneSecondaryBgDark,
-    elevatedSurface = ArcluneElevatedSurfaceDark,
-    textPrimary = ArclunePrimaryTextDark,
-    textSecondary = ArcluneSecondaryTextDark,
-    textMuted = ArcluneMutedTextDark,
-    border = ArcluneBorderDark,
-    accent = ArcluneAccent,
-    deepTwilight = ArcluneDeepTwilight,
-    error = ArcluneError,
-    success = ArcluneSuccess
-)
-
-private val LightArcluneColors = ArcluneColors(
-    primaryBg = ArclunePrimaryBgLight,
-    secondaryBg = ArcluneSecondaryBgLight,
-    elevatedSurface = ArcluneElevatedSurfaceLight,
-    textPrimary = ArclunePrimaryTextLight,
-    textSecondary = ArcluneSecondaryTextLight,
-    textMuted = ArcluneMutedTextLight,
-    border = ArcluneBorderLight,
-    accent = ArcluneAccentLight,
-    deepTwilight = ArcluneDeepTwilightLight,
-    error = ArcluneError,
-    success = ArcluneSuccess
-)
-
-private val LocalArcluneColors = staticCompositionLocalOf { DarkArcluneColors }
-
+private val LocalArcluneThemeConfig = staticCompositionLocalOf { ArcluneThemeConfig() }
+private val LocalArcluneColors = staticCompositionLocalOf { ArcluneColorScheme.CrimsonDark }
+private val LocalArcluneShapes = staticCompositionLocalOf { ArcluneShapes() }
+private val LocalArcluneCornerRadius = staticCompositionLocalOf { ArcluneCornerRadius() }
+private val LocalArcluneSpacing = staticCompositionLocalOf { ArcluneSpacing() }
+private val LocalArcluneDimensions = staticCompositionLocalOf { ArcluneDimensions() }
+private val LocalArcluneAdaptiveLayout = staticCompositionLocalOf {
+    ArcluneAdaptiveLayout(
+        contentMaxWidth = androidx.compose.ui.unit.Dp.Unspecified,
+        horizontalPadding = 20.dp,
+        artworkWidthFraction = 0.8f,
+        isTablet = false,
+        isLargePhone = false,
+        isLandscape = false
+    )
+}
+private val LocalArcluneTypography = staticCompositionLocalOf { DefaultArcluneTypography }
+private val LocalArcluneMotion = staticCompositionLocalOf { ArcluneMotion() }
 private val LocalReducedMotion = staticCompositionLocalOf { false }
 
-private val DarkMaterialColorScheme = darkColorScheme(
-    primary = ArcluneAccent,
-    onPrimary = Color.White,
-    primaryContainer = ArcluneDeepTwilight,
-    onPrimaryContainer = Color.White,
-    secondary = ArcluneSecondaryTextDark,
-    onSecondary = Color.White,
-    background = ArclunePrimaryBgDark,
-    onBackground = ArclunePrimaryTextDark,
-    surface = ArcluneSecondaryBgDark,
-    onSurface = ArclunePrimaryTextDark,
-    surfaceVariant = ArcluneElevatedSurfaceDark,
-    onSurfaceVariant = ArcluneSecondaryTextDark,
-    outline = ArcluneBorderDark,
-    error = ArcluneError,
-    onError = Color.White
-)
-
-private val LightMaterialColorScheme = lightColorScheme(
-    primary = ArcluneAccentLight,
-    onPrimary = Color.White,
-    primaryContainer = ArcluneDeepTwilightLight,
-    onPrimaryContainer = Color.White,
-    secondary = ArcluneSecondaryTextLight,
-    onSecondary = Color.Black,
-    background = ArclunePrimaryBgLight,
-    onBackground = ArclunePrimaryTextLight,
-    surface = ArcluneSecondaryBgLight,
-    onSurface = ArclunePrimaryTextLight,
-    surfaceVariant = ArcluneElevatedSurfaceLight,
-    onSurfaceVariant = ArcluneSecondaryTextLight,
-    outline = ArcluneBorderLight,
-    error = ArcluneError,
-    onError = Color.White
-)
-
 object ArcluneTheme {
-    val colors: ArcluneColors
+    val config: ArcluneThemeConfig
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneThemeConfig.current
+
+    val colors: ArcluneColorScheme
         @Composable
         @ReadOnlyComposable
         get() = LocalArcluneColors.current
+
+    val shapes: ArcluneShapes
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneShapes.current
+
+    // Backwards compatibility - cornerRadius maps to shapes
+    val cornerRadius: ArcluneCornerRadius
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneCornerRadius.current
 
     val spacing: ArcluneSpacing
         @Composable
         @ReadOnlyComposable
         get() = LocalArcluneSpacing.current
-
-    val cornerRadius: ArcluneCornerRadius
-        @Composable
-        @ReadOnlyComposable
-        get() = LocalArcluneCornerRadius.current
 
     val dimensions: ArcluneDimensions
         @Composable
@@ -127,6 +84,16 @@ object ArcluneTheme {
         @ReadOnlyComposable
         get() = LocalArcluneAdaptiveLayout.current
 
+    val typography: ArcluneTypography
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneTypography.current
+
+    val motion: ArcluneMotion
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneMotion.current
+
     val isReducedMotion: Boolean
         @Composable
         @ReadOnlyComposable
@@ -135,23 +102,61 @@ object ArcluneTheme {
 
 @Composable
 fun ArcluneTheme(
-    darkTheme: Boolean = true, // Dark theme is the PRIMARY ARCLUNE experience
+    variant: ArcluneThemeVariant = ArcluneThemeVariant.CRIMSON,
+    darkTheme: Boolean = true,
     spacing: ArcluneSpacing = ArcluneSpacing(),
-    cornerRadius: ArcluneCornerRadius = ArcluneCornerRadius(),
+    shapes: ArcluneShapes = ArcluneShapes(),
     dimensions: ArcluneDimensions = ArcluneDimensions(),
+    typography: ArcluneTypography = DefaultArcluneTypography,
+    motion: ArcluneMotion = ArcluneMotion(),
     content: @Composable () -> Unit
 ) {
-    val colors = if (darkTheme) DarkArcluneColors else LightArcluneColors
-    val materialScheme = if (darkTheme) DarkMaterialColorScheme else LightMaterialColorScheme
+    val colorScheme = ArcluneColorScheme.getScheme(variant, darkTheme)
+    val materialScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = colorScheme.accent,
+            onPrimary = Color.White,
+            primaryContainer = colorScheme.deep,
+            onPrimaryContainer = Color.White,
+            secondary = colorScheme.secondaryText,
+            onSecondary = Color.White,
+            background = colorScheme.primaryBg,
+            onBackground = colorScheme.primaryText,
+            surface = colorScheme.secondaryBg,
+            onSurface = colorScheme.primaryText,
+            surfaceVariant = colorScheme.elevatedSurface,
+            onSurfaceVariant = colorScheme.secondaryText,
+            outline = colorScheme.border,
+            error = colorScheme.error,
+            onError = Color.White
+        )
+    } else {
+        lightColorScheme(
+            primary = colorScheme.accent,
+            onPrimary = Color.White,
+            primaryContainer = colorScheme.deep,
+            onPrimaryContainer = Color.White,
+            secondary = colorScheme.secondaryText,
+            onSecondary = Color.Black,
+            background = colorScheme.primaryBg,
+            onBackground = colorScheme.primaryText,
+            surface = colorScheme.secondaryBg,
+            onSurface = colorScheme.primaryText,
+            surfaceVariant = colorScheme.elevatedSurface,
+            onSurfaceVariant = colorScheme.secondaryText,
+            outline = colorScheme.border,
+            error = colorScheme.error,
+            onError = Color.White
+        )
+    }
 
     val view = LocalView.current
     val configuration = LocalConfiguration.current
     val windowWidth = configuration.screenWidthDp.dp
     val adaptiveLayout = ArcluneAdaptiveLayout.create(windowWidth)
 
-    // Detect system reduced-motion preference (animation scale = 0 means animations off)
-    // Use reflection to access animatorDurationScale since it's not directly exposed in Configuration
-    val isReducedMotion: Boolean = try {
+    // Detect system reduced-motion preference
+    val systemReducedMotion: Boolean = try {
         val field = configuration.javaClass.getDeclaredField("animatorDurationScale")
         field.isAccessible = true
         val scale = field.getFloat(configuration)
@@ -160,12 +165,14 @@ fun ArcluneTheme(
         false
     }
 
+    val effectiveReducedMotion = systemReducedMotion || LocalArcluneThemeConfig.current.reducedMotion
+
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                window.statusBarColor = colors.primaryBg.toArgb()
-                window.navigationBarColor = colors.primaryBg.toArgb()
+                window.statusBarColor = colorScheme.primaryBg.toArgb()
+                window.navigationBarColor = colorScheme.primaryBg.toArgb()
                 WindowCompat.getInsetsController(window, view).apply {
                     isAppearanceLightStatusBars = !darkTheme
                     isAppearanceLightNavigationBars = !darkTheme
@@ -174,18 +181,72 @@ fun ArcluneTheme(
         }
     }
 
+    val themeConfig = ArcluneThemeConfig(
+        variant = variant,
+        darkTheme = darkTheme,
+        reducedMotion = effectiveReducedMotion,
+        usePaperTexture = variant == ArcluneThemeVariant.SKETCH && !darkTheme,
+        useSketchOutlines = variant == ArcluneThemeVariant.SKETCH
+    )
+
     CompositionLocalProvider(
-        LocalArcluneColors provides colors,
+        LocalArcluneThemeConfig provides themeConfig,
+        LocalArcluneColors provides colorScheme,
+        LocalArcluneShapes provides shapes,
+        LocalArcluneCornerRadius provides ArcluneCornerRadius(
+            small = 4.dp,
+            medium = 10.dp,
+            large = 16.dp,
+            extraLarge = 24.dp,
+            pill = 28.dp
+        ),
         LocalArcluneSpacing provides spacing,
-        LocalArcluneCornerRadius provides cornerRadius,
         LocalArcluneDimensions provides dimensions,
         LocalArcluneAdaptiveLayout provides adaptiveLayout,
-        LocalReducedMotion provides isReducedMotion
+        LocalArcluneTypography provides typography,
+        LocalArcluneMotion provides motion,
+        LocalReducedMotion provides effectiveReducedMotion
     ) {
         MaterialTheme(
             colorScheme = materialScheme,
-            typography = ArcluneTypography,
+            typography = androidx.compose.material3.Typography(
+                displayLarge = typography.displayLarge,
+                displayMedium = typography.displayMedium,
+                displaySmall = typography.displaySmall,
+                headlineLarge = typography.headlineLarge,
+                headlineMedium = typography.headlineMedium,
+                headlineSmall = typography.headlineSmall,
+                titleLarge = typography.titleLarge,
+                titleMedium = typography.titleMedium,
+                titleSmall = typography.titleSmall,
+                bodyLarge = typography.bodyLarge,
+                bodyMedium = typography.bodyMedium,
+                bodySmall = typography.bodySmall,
+                labelLarge = typography.labelLarge,
+                labelMedium = typography.labelMedium,
+                labelSmall = typography.labelSmall
+            ),
+            shapes = androidx.compose.material3.Shapes(
+                extraSmall = shapes.small as androidx.compose.foundation.shape.CornerBasedShape,
+                small = shapes.medium as androidx.compose.foundation.shape.CornerBasedShape,
+                medium = shapes.large as androidx.compose.foundation.shape.CornerBasedShape,
+                large = shapes.extraLarge as androidx.compose.foundation.shape.CornerBasedShape,
+                extraLarge = shapes.extraLarge as androidx.compose.foundation.shape.CornerBasedShape
+            ),
             content = content
         )
     }
 }
+
+// Helper extension for easy access to variant-specific colors
+@Composable
+fun ArcluneTheme.getVariantColor(): ArcluneColorScheme = colors
+
+@Composable
+fun ArcluneTheme.isSketch(): Boolean = config.variant == ArcluneThemeVariant.SKETCH
+
+@Composable
+fun ArcluneTheme.isCrimson(): Boolean = config.variant == ArcluneThemeVariant.CRIMSON
+
+@Composable
+fun ArcluneTheme.isMidnight(): Boolean = config.variant == ArcluneThemeVariant.MIDNIGHT

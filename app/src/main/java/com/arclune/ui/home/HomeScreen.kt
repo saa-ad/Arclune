@@ -61,7 +61,8 @@ import com.arclune.core.model.MediaId
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.ArcluneArtwork
-import com.arclune.ui.components.EmptyState
+import com.arclune.ui.components.ArcluneEmptyState
+import com.arclune.ui.components.ArcluneSectionHeader
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
 
@@ -144,7 +145,7 @@ fun HomeScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                EmptyState(
+                ArcluneEmptyState(
                     icon = Icons.Outlined.LibraryMusic,
                     title = "Offline Music Library",
                     description = "Grant audio storage permissions in the Library tab to scan and play your device tracks.",
@@ -158,7 +159,7 @@ fun HomeScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                EmptyState(
+                ArcluneEmptyState(
                     icon = Icons.Outlined.MusicNote,
                     title = "No local music found",
                     description = "Add audio files to your device storage to view them in ARCLUNE.",
@@ -194,41 +195,35 @@ fun HomeScreen(
                             .padding(horizontal = adaptiveLayout.horizontalPadding, vertical = ArcluneTheme.spacing.small),
                         horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small)
                     ) {
-                        androidx.compose.material3.Card(
-                            modifier = Modifier.weight(1f).clickable(onClick = onNavigateToFavorites),
-                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
-                        ) {
-                            Column(Modifier.padding(ArcluneTheme.spacing.medium)) {
-                                Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = ArcluneTheme.colors.accent, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.height(ArcluneTheme.spacing.extraSmall))
-                                Text("Favorites", style = MaterialTheme.typography.titleSmall, color = ArcluneTheme.colors.textPrimary)
-                                Text("Your loved tracks", style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
-                            }
+                        Box(Modifier.weight(1f)) {
+                            QuickActionCard(
+                                icon = Icons.Outlined.FavoriteBorder,
+                                title = "Favorites",
+                                subtitle = "Your loved tracks",
+                                iconTint = ArcluneTheme.colors.accent,
+                                onClick = onNavigateToFavorites
+                            )
                         }
-                        androidx.compose.material3.Card(
-                            modifier = Modifier.weight(1f).clickable(onClick = onNavigateToPlaylists),
-                            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
-                        ) {
-                            Column(Modifier.padding(ArcluneTheme.spacing.medium)) {
-                                Icon(Icons.Outlined.QueueMusic, contentDescription = null, tint = ArcluneTheme.colors.deepTwilight, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.height(ArcluneTheme.spacing.extraSmall))
-                                Text("Playlists", style = MaterialTheme.typography.titleSmall, color = ArcluneTheme.colors.textPrimary)
-                                Text("Personal mixes", style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
-                            }
+                        Box(Modifier.weight(1f)) {
+                            QuickActionCard(
+                                icon = Icons.Outlined.QueueMusic,
+                                title = "Playlists",
+                                subtitle = "Personal mixes",
+                                iconTint = ArcluneTheme.colors.deepTwilight,
+                                onClick = onNavigateToPlaylists
+                            )
                         }
                     }
                 }
 
                 if (uiState.albums.isNotEmpty()) {
                     item {
-                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
-                        Text(
-                            text = "Albums",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = adaptiveLayout.horizontalPadding)
+                        ArcluneSectionHeader(
+                            title = "Albums",
+                            actionText = "View all",
+                            onAction = onNavigateToLibrary,
+                            modifier = Modifier.padding(start = adaptiveLayout.horizontalPadding, top = ArcluneTheme.spacing.medium, end = adaptiveLayout.horizontalPadding, bottom = ArcluneTheme.spacing.small)
                         )
-                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                         AlbumsHorizontalRow(
                             albums = uiState.albums,
                             onAlbumClick = onNavigateToLibrary
@@ -238,41 +233,18 @@ fun HomeScreen(
 
                 if (uiState.recentlyAddedSongs.isNotEmpty()) {
                     item {
-                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(ArcluneTheme.cornerRadius.small))
-                                .clickable { expanded = !expanded }
-                                .padding(horizontal = adaptiveLayout.horizontalPadding, vertical = ArcluneTheme.spacing.small),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Available Songs (${uiState.recentlyAddedSongs.size})",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = ArcluneTheme.colors.textPrimary
-                            )
-                            Icon(
-                                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = if (expanded) "Collapse" else "Expand",
-                                tint = ArcluneTheme.colors.textSecondary
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
-                    }
-
-                    item {
-                        AnimatedVisibility(visible = expanded) {
-                            Column {
-                                uiState.recentlyAddedSongs.forEach { song ->
-                                    SongItemRow(
-                                        song = song,
-                                        onClick = { viewModel.playSong(song) },
-                                        isPlaying = isPlaying && currentPlayingSongId == song.id.value,
-                                        isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
-                                    )
-                                }
+                        ArcluneSectionHeader(
+                            title = "Available Songs (${uiState.recentlyAddedSongs.size})",
+                            modifier = Modifier.padding(start = adaptiveLayout.horizontalPadding, top = ArcluneTheme.spacing.medium, end = adaptiveLayout.horizontalPadding, bottom = ArcluneTheme.spacing.small)
+                        )
+                        Column {
+                            uiState.recentlyAddedSongs.forEach { song ->
+                                SongItemRow(
+                                    song = song,
+                                    onClick = { viewModel.playSong(song) },
+                                    isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                                    isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
+                                )
                             }
                         }
                     }
@@ -281,14 +253,10 @@ fun HomeScreen(
                 if (uiState.recentlyPlayed.isNotEmpty()) {
                     val displayedRecent = uiState.recentlyPlayed.take(10)
                     item {
-                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
-                        Text(
-                            text = "Recently Played",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = ArcluneTheme.colors.textPrimary,
-                            modifier = Modifier.padding(horizontal = adaptiveLayout.horizontalPadding)
+                        ArcluneSectionHeader(
+                            title = "Recently Played",
+                            modifier = Modifier.padding(start = adaptiveLayout.horizontalPadding, top = ArcluneTheme.spacing.medium, end = adaptiveLayout.horizontalPadding, bottom = ArcluneTheme.spacing.small)
                         )
-                        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
                     }
                     items(
                         items = displayedRecent,
@@ -384,11 +352,35 @@ private fun StatItem(
 }
 
 @Composable
+private fun QuickActionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    iconTint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    androidx.compose.material3.Card(
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(ArcluneTheme.spacing.medium)
+            .fillMaxWidth(),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+    ) {
+        Column {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.height(ArcluneTheme.spacing.extraSmall))
+            Text(title, style = MaterialTheme.typography.titleSmall, color = ArcluneTheme.colors.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
+        }
+    }
+}
+
+@Composable
 private fun AlbumsHorizontalRow(
     albums: List<Album>,
     onAlbumClick: () -> Unit
 ) {
-    Row(
+    androidx.compose.foundation.layout.Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
@@ -398,13 +390,14 @@ private fun AlbumsHorizontalRow(
         albums.forEach { album ->
             Column(
                 modifier = Modifier
-                    .width(120.dp)
+                    .width(140.dp)
                     .clickable(onClick = onAlbumClick)
             ) {
                 ArcluneArtwork(
                     artworkUri = album.artworkUri,
                     contentDescription = album.title,
-                    modifier = Modifier.size(120.dp)
+                    modifier = Modifier.size(140.dp),
+                    variant = com.arclune.ui.components.ArtworkVariant.CAROUSEL
                 )
                 Spacer(modifier = Modifier.height(ArcluneTheme.spacing.extraSmall))
                 Text(
@@ -412,14 +405,16 @@ private fun AlbumsHorizontalRow(
                     style = MaterialTheme.typography.bodyMedium,
                     color = ArcluneTheme.colors.textPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
                 Text(
                     text = album.artist,
                     style = MaterialTheme.typography.labelSmall,
                     color = ArcluneTheme.colors.textSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
             }
         }
