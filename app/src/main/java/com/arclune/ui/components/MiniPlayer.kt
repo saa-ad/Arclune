@@ -26,11 +26,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.arclune.ui.theme.ArcluneTheme
-import com.arclune.ui.theme.ArcluneThemeVariant
 import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.ArtworkVariant
 
@@ -47,43 +47,43 @@ fun MiniPlayer(
 ) {
     if (title == null) return
 
-    val isMidnight = ArcluneTheme.config.variant == ArcluneThemeVariant.MIDNIGHT
-    val isCrimson = ArcluneTheme.config.variant == ArcluneThemeVariant.CRIMSON
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(ArcluneTheme.dimensions.miniPlayerHeight)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .clickable(onClick = onClick),
         color = ArcluneTheme.colors.elevatedSurface,
-        shape = RoundedCornerShape(
-            topStart = ArcluneTheme.cornerRadius.large,
-            topEnd = ArcluneTheme.cornerRadius.large
-        ),
+        shape = RoundedCornerShape(10.dp),
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            ArcluneTheme.colors.border.copy(alpha = 0.5f)
+            ArcluneTheme.colors.border.copy(alpha = 0.6f)
         ),
-        shadowElevation = 8.dp
+        shadowElevation = 6.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = ArcluneTheme.spacing.medium),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.medium)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ArcluneArtwork(
                 artworkUri = artworkUri,
                 contentDescription = "$title artwork",
-                modifier = Modifier.size(ArcluneTheme.dimensions.artworkThumbnailSmall),
+                modifier = Modifier.size(40.dp),
                 variant = ArtworkVariant.STANDARD
             )
 
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
                     color = ArcluneTheme.colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -92,7 +92,7 @@ fun MiniPlayer(
                 if (!artist.isNullOrBlank()) {
                     Text(
                         text = artist,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                         color = ArcluneTheme.colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -100,21 +100,21 @@ fun MiniPlayer(
                 }
             }
 
-            IconButton(onClick = onPlayPauseClick) {
+            IconButton(onClick = onPlayPauseClick, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
                     tint = ArcluneTheme.colors.accent,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            IconButton(onClick = onSkipNextClick) {
+            IconButton(onClick = onSkipNextClick, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = Icons.Outlined.SkipNext,
                     contentDescription = "Skip Next",
                     tint = ArcluneTheme.colors.textSecondary,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }

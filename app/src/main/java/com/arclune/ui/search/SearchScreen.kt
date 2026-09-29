@@ -37,6 +37,7 @@ import com.arclune.core.model.MediaId
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.EmptyState
+import com.arclune.ui.components.CrimsonIconButton
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
 
@@ -57,13 +58,14 @@ fun SearchScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = ArcluneTheme.colors.textPrimary
-                        )
-                    }
+                    CrimsonIconButton(
+                        onClick = onNavigateBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
                 },
                 title = {
                     TextField(

@@ -6,10 +6,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Stable
-enum class ArcluneThemeVariant(val id: String, val displayName: String) {
-    CRIMSON("crimson", "Crimson"),
-    MIDNIGHT("midnight", "Midnight"),
-    SKETCH("sketch", "Sketch")
+enum class ArcluneThemeVariant(val id: String, val displayName: String, val defaultDarkTheme: Boolean) {
+    CRIMSON("crimson", "Crimson", true),
+    MIDNIGHT("midnight", "Midnight", true),
+    SKETCH("sketch", "Sketch", false);
+
+    companion object {
+        /**
+         * Maps a persisted theme_mode string to a variant.
+         * Legacy SYSTEM / DARK / LIGHT values (and any unknown/missing value)
+         * fall back deterministically to CRIMSON.
+         */
+        fun fromPersisted(value: String?): ArcluneThemeVariant {
+            return when (value?.trim()?.lowercase()) {
+                "crimson" -> CRIMSON
+                "midnight" -> MIDNIGHT
+                "sketch" -> SKETCH
+                else -> CRIMSON
+            }
+        }
+    }
 }
 
 @Stable

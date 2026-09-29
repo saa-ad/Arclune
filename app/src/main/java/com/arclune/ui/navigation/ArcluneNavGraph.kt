@@ -7,21 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -30,6 +20,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.arclune.domain.model.Song
+import com.arclune.ui.components.CrimsonBottomBar
 import com.arclune.ui.discover.DiscoverScreen
 import com.arclune.ui.discover.DiscoverViewModel
 import com.arclune.ui.downloads.DownloadsScreen
@@ -93,48 +84,18 @@ fun ArcluneNavGraph(
                 }
 
                 if (showBottomBar) {
-                    NavigationBar(
-                        containerColor = ArcluneTheme.colors.secondaryBg,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.height(ArcluneTheme.dimensions.bottomBarHeight)
-                    ) {
-                        Screen.bottomNavItems.forEach { screen ->
-                            val selected = currentRoute == screen.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    screen.icon?.let { icon ->
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = screen.title
-                                        )
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = screen.title,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = ArcluneTheme.colors.accent,
-                                    unselectedIconColor = ArcluneTheme.colors.textMuted,
-                                    selectedTextColor = ArcluneTheme.colors.accent,
-                                    unselectedTextColor = ArcluneTheme.colors.textMuted,
-                                    indicatorColor = Color.Transparent
-                                )
-                            )
+                    CrimsonBottomBar(
+                        currentRoute = currentRoute,
+                        onNavigate = { route ->
+                            navController.navigate(route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
-                    }
+                    )
                 }
             }
         }
@@ -185,7 +146,8 @@ fun ArcluneNavGraph(
             ) {
                 PlayerScreen(
                     viewModel = playerViewModel,
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenVisualizerSettings = { navController.navigate(Screen.Settings.route) }
                 )
             }
             composable(Screen.Search.route) {
@@ -202,7 +164,8 @@ fun ArcluneNavGraph(
                 SettingsScreen(
                     viewModel = viewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    onNavigateToAbout = { navController.navigate(Screen.About.route) }
+                    onNavigateToAbout = { navController.navigate(Screen.About.route) },
+                    onNavigateToDownloads = { navController.navigate(Screen.Downloads.route) }
                 )
             }
             composable(Screen.About.route) {

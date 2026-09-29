@@ -1,6 +1,7 @@
 package com.arclune.ui.home
 
 import com.arclune.domain.model.Album
+import com.arclune.domain.model.Artist
 import com.arclune.domain.model.Song
 
 data class HomeUiState(
@@ -11,5 +12,6 @@ data class HomeUiState(
     val totalArtists: Int = 0,
     val recentlyAddedSongs: List<Song> = emptyList(),
     val recentlyPlayed: List<Song> = emptyList(),
-    val albums: List<Album> = emptyList()
+    val albums: List<Album> = emptyList(),
+    val artists: List<Artist> = emptyList()
 )

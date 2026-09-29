@@ -20,7 +20,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arclune.ui.components.CrimsonIconButton
 import com.arclune.ui.theme.ArcluneTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,13 +51,14 @@ fun AboutScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = ArcluneTheme.colors.textPrimary
-                        )
-                    }
+                    CrimsonIconButton(
+                        onClick = onNavigateBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
                 },
                 title = {
                     Text(

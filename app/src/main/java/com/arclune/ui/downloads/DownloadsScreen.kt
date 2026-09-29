@@ -1,5 +1,10 @@
 package com.arclune.ui.downloads
 
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,36 +25,40 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.net.Uri
-import androidx.compose.ui.platform.LocalContext
 import java.io.File
 import com.arclune.domain.model.Download
 import com.arclune.domain.model.DownloadStatus
 import com.arclune.ui.components.ArcluneArtwork
+import com.arclune.ui.components.CrimsonIconButton
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.theme.ArcluneTheme
 
+/**
+ * Crimson Downloads screen.
+ *
+ * Visual rebuild only — the download backend (Worker, Reconciler, Room
+ * state, provider behavior, file verification, persistence) is untouched.
+ * All actions reuse the existing DownloadsViewModel callbacks.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(
@@ -62,19 +71,26 @@ fun DownloadsScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = ArcluneTheme.colors.primaryBg,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Downloads",
-                        style = MaterialTheme.typography.displayLarge,
-                        color = ArcluneTheme.colors.textPrimary,
-                        fontWeight = FontWeight.Light
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ArcluneTheme.colors.primaryBg
+            // Compact centered DOWNLOADS header (Crimson density)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "DOWNLOADS",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.sp,
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = ArcluneTheme.colors.textPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
                 )
-            )
+            }
         }
     ) { innerPadding ->
         when {
@@ -106,8 +122,8 @@ fun DownloadsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(ArcluneTheme.spacing.small)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(items = uiState.downloads, key = { it.id }) { download ->
                         DownloadItemCard(
@@ -135,135 +151,171 @@ private fun DownloadItemCard(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium),
-        colors = CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg),
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, ArcluneTheme.colors.border)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(ArcluneTheme.colors.elevatedSurface)
+            .border(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .padding(10.dp)
     ) {
-        Column(modifier = Modifier.padding(ArcluneTheme.spacing.medium)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val context = LocalContext.current
-                val artworkUri = download.localArtworkUri?.let { Uri.parse(it) }
-                    ?: run {
-                        val file = File(context.filesDir, "covers/${download.providerItemId}.jpg")
-                        if (file.exists() && file.isFile && file.length() > 0) Uri.fromFile(file) else null
-                    }
-                    ?: download.artworkUrl?.let { Uri.parse(it) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val context = LocalContext.current
+            val artworkUri = download.localArtworkUri?.let { Uri.parse(it) }
+                ?: run {
+                    val file = File(context.filesDir, "covers/${download.providerItemId}.jpg")
+                    if (file.exists() && file.isFile && file.length() > 0) Uri.fromFile(file) else null
+                }
+                ?: download.artworkUrl?.let { Uri.parse(it) }
 
-                ArcluneArtwork(
-                    artworkUri = artworkUri,
-                    contentDescription = "${download.title} artwork",
-                    modifier = Modifier.size(ArcluneTheme.dimensions.artworkThumbnailSmall)
+            ArcluneArtwork(
+                artworkUri = artworkUri,
+                contentDescription = "${download.title} artwork",
+                modifier = Modifier.size(48.dp),
+                shape = RoundedCornerShape(8.dp)
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = download.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = ArcluneTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-
-                Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
-
-                Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = download.artist + if (!download.album.isNullOrBlank()) " • ${download.album}" else "",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = ArcluneTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = when (download.status) {
+                            DownloadStatus.COMPLETED -> Icons.Outlined.CheckCircle
+                            DownloadStatus.FAILED -> Icons.Outlined.ErrorOutline
+                            DownloadStatus.PAUSED -> Icons.Outlined.PauseCircle
+                            else -> Icons.Outlined.CloudDownload
+                        },
+                        contentDescription = null,
+                        tint = when (download.status) {
+                            DownloadStatus.COMPLETED -> ArcluneTheme.colors.success
+                            DownloadStatus.FAILED -> ArcluneTheme.colors.error
+                            else -> ArcluneTheme.colors.accent
+                        },
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = download.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ArcluneTheme.colors.textPrimary,
+                        text = when (download.status) {
+                            DownloadStatus.QUEUED -> "Queued • ${download.provider}"
+                            DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}% • ${download.provider}" else "Downloading • ${download.provider}"
+                            DownloadStatus.PAUSED -> "Paused • ${download.provider}"
+                            DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
+                            DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
+                            DownloadStatus.CANCELLED -> "Cancelled"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = ArcluneTheme.colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = download.artist + if (!download.album.isNullOrBlank()) " • ${download.album}" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ArcluneTheme.colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = when (download.status) {
-                                DownloadStatus.COMPLETED -> Icons.Outlined.CheckCircle
-                                DownloadStatus.FAILED -> Icons.Outlined.ErrorOutline
-                                DownloadStatus.PAUSED -> Icons.Outlined.PauseCircle
-                                else -> Icons.Outlined.CloudDownload
-                            },
-                            contentDescription = null,
-                            tint = when (download.status) {
-                                DownloadStatus.COMPLETED -> ArcluneTheme.colors.success
-                                DownloadStatus.FAILED -> ArcluneTheme.colors.error
-                                else -> ArcluneTheme.colors.accent
-                            },
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = when (download.status) {
-                                DownloadStatus.QUEUED -> "Queued • ${download.provider}"
-                                DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}% • ${download.provider}" else "Downloading • ${download.provider}"
-                                DownloadStatus.PAUSED -> "Paused • ${download.provider}"
-                                DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
-                                DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
-                                DownloadStatus.CANCELLED -> "Cancelled"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ArcluneTheme.colors.textMuted
-                        )
-                    }
-                }
-            }
-
-            if (download.status == DownloadStatus.DOWNLOADING) {
-                Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
-                if (download.progress >= 0) {
-                    LinearProgressIndicator(
-                        progress = { download.progress / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = ArcluneTheme.colors.accent,
-                        trackColor = ArcluneTheme.colors.border
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = ArcluneTheme.colors.accent,
-                        trackColor = ArcluneTheme.colors.border
                     )
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End
-            ) {
-                when (download.status) {
-                    DownloadStatus.QUEUED -> {
-                        TextButton(onClick = onCancel) { Text("Cancel", color = ArcluneTheme.colors.textMuted) }
-                    }
-                    DownloadStatus.DOWNLOADING -> {
-                        TextButton(onClick = onPause) { Text("Pause", color = ArcluneTheme.colors.accent) }
-                        TextButton(onClick = onCancel) { Text("Cancel", color = ArcluneTheme.colors.textMuted) }
-                    }
-                    DownloadStatus.FAILED -> {
-                        TextButton(onClick = onRetry) { Text("Retry", color = ArcluneTheme.colors.accent) }
-                        TextButton(onClick = onRemove) { Text("Delete", color = ArcluneTheme.colors.textMuted) }
-                    }
-                    DownloadStatus.COMPLETED -> {
-                        TextButton(onClick = onPlay) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Play",
-                                tint = ArcluneTheme.colors.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("Play", color = ArcluneTheme.colors.accent)
-                        }
-                        TextButton(onClick = onRemove) { Text("Delete", color = ArcluneTheme.colors.textMuted) }
-                    }
-                    DownloadStatus.CANCELLED -> {
-                        TextButton(onClick = onRetry) { Text("Retry", color = ArcluneTheme.colors.accent) }
-                        TextButton(onClick = onRemove) { Text("Delete", color = ArcluneTheme.colors.textMuted) }
-                    }
-                    DownloadStatus.PAUSED -> {
-                        TextButton(onClick = onRetry) { Text("Resume", color = ArcluneTheme.colors.accent) }
-                        TextButton(onClick = onCancel) { Text("Cancel", color = ArcluneTheme.colors.textMuted) }
-                    }
+            // Completed tracks get the Crimson play control
+            if (download.status == DownloadStatus.COMPLETED) {
+                CrimsonIconButton(
+                    onClick = onPlay,
+                    icon = Icons.Filled.PlayArrow,
+                    contentDescription = "Play ${download.title}",
+                    tint = ArcluneTheme.colors.accent,
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+            }
+        }
+
+        if (download.status == DownloadStatus.DOWNLOADING) {
+            Spacer(modifier = Modifier.height(8.dp))
+            if (download.progress >= 0) {
+                LinearProgressIndicator(
+                    progress = { download.progress / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = ArcluneTheme.colors.accent,
+                    trackColor = ArcluneTheme.colors.secondaryBg
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = ArcluneTheme.colors.accent,
+                    trackColor = ArcluneTheme.colors.secondaryBg
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (download.status) {
+                DownloadStatus.QUEUED -> {
+                    DownloadTextAction(label = "Cancel", onClick = onCancel)
+                }
+                DownloadStatus.DOWNLOADING -> {
+                    DownloadTextAction(label = "Pause", accent = true, onClick = onPause)
+                    DownloadTextAction(label = "Cancel", onClick = onCancel)
+                }
+                DownloadStatus.FAILED -> {
+                    DownloadTextAction(label = "Retry", accent = true, onClick = onRetry)
+                    DownloadTextAction(label = "Delete", onClick = onRemove)
+                }
+                DownloadStatus.COMPLETED -> {
+                    DownloadTextAction(label = "Delete", onClick = onRemove)
+                }
+                DownloadStatus.CANCELLED -> {
+                    DownloadTextAction(label = "Retry", accent = true, onClick = onRetry)
+                    DownloadTextAction(label = "Delete", onClick = onRemove)
+                }
+                DownloadStatus.PAUSED -> {
+                    DownloadTextAction(label = "Resume", accent = true, onClick = onRetry)
+                    DownloadTextAction(label = "Cancel", onClick = onCancel)
                 }
             }
         }
     }
+}
+
+/**
+ * Compact Crimson text action (replaces default Material TextButtons).
+ */
+@Composable
+private fun DownloadTextAction(
+    label: String,
+    onClick: () -> Unit,
+    accent: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+        color = if (accent) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    )
 }

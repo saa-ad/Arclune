@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
@@ -42,7 +44,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -67,14 +68,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arclune.core.model.MediaId
-import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.ui.components.AlbumItemRow
@@ -82,6 +84,9 @@ import com.arclune.ui.components.ArtistItemRow
 import com.arclune.ui.components.ArcluneEmptyState
 import com.arclune.ui.components.ArcluneSectionHeader
 import com.arclune.ui.components.ArcluneDivider
+import com.arclune.ui.components.CrimsonIconButton
+import com.arclune.ui.components.CrimsonRailHeader
+import com.arclune.ui.components.SongDataDialog
 import com.arclune.ui.components.PlaylistItemRow
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
@@ -121,35 +126,40 @@ fun LibraryScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = ArcluneTheme.colors.primaryBg,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Library",
-                        style = MaterialTheme.typography.displayLarge,
-                        color = ArcluneTheme.colors.textPrimary,
-                        fontWeight = FontWeight.Light
-                    )
-                },
-                actions = {
-                    IconButton(onClick = onNavigateToSearch) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = "Search Library",
-                            tint = ArcluneTheme.colors.textSecondary
-                        )
-                    }
-                    IconButton(onClick = viewModel::refresh) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh Library",
-                            tint = ArcluneTheme.colors.textSecondary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ArcluneTheme.colors.primaryBg
+            // Compact LIBRARY header (Crimson density)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Library",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = ArcluneTheme.colors.textPrimary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1
                 )
-            )
+                CrimsonIconButton(
+                    onClick = onNavigateToSearch,
+                    icon = Icons.Outlined.Search,
+                    contentDescription = "Search Library",
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                CrimsonIconButton(
+                    onClick = viewModel::refresh,
+                    icon = Icons.Outlined.Refresh,
+                    contentDescription = "Refresh Library",
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+            }
         }
     ) { innerPadding ->
         val adaptiveLayout = ArcluneTheme.adaptiveLayout
@@ -163,14 +173,48 @@ fun LibraryScreen(
                 .padding(innerPadding)
                 .padding(horizontal = adaptiveLayout.horizontalPadding)
         ) {
-            // Favorites entry card
-            QuickEntryCard(
-                icon = Icons.Outlined.Favorite,
-                title = "Favorites",
-                subtitle = "Your loved tracks",
-                iconTint = ArcluneTheme.colors.accent,
-                onClick = onNavigateToFavorites
-            )
+            // Favorites + Playlists share one visual level: compact paired cards.
+            // Favorites no longer consumes a full section; the recovered space
+            // goes to the playlist spotlight below.
+            val loadedPlaylists =
+                (uiState.contentState as? LibraryContentState.Loaded)?.playlists.orEmpty()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LibraryHalfCard(
+                    icon = Icons.Outlined.Favorite,
+                    title = "Favorites",
+                    subtitle = "Loved tracks",
+                    onClick = onNavigateToFavorites,
+                    modifier = Modifier.weight(1f)
+                )
+                LibraryHalfCard(
+                    icon = Icons.Outlined.QueueMusic,
+                    title = "Playlists",
+                    subtitle = if (uiState.contentState is LibraryContentState.Loaded) {
+                        val n = loadedPlaylists.size
+                        if (n == 1) "1 mix" else "$n mixes"
+                    } else {
+                        "Your mixes"
+                    },
+                    onClick = { viewModel.selectTab(LibraryTab.PLAYLISTS) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Playlist spotlight — saved collections get primary hierarchy.
+            // Creation lives inside the Playlists section (PlaylistsScreen);
+            // the PLAYLISTS tab below keeps the full management list.
+            if (uiState.contentState is LibraryContentState.Loaded) {
+                PlaylistSpotlightRail(
+                    playlists = loadedPlaylists,
+                    onPlaylistClick = onPlaylistClick,
+                    onSeeAll = { viewModel.selectTab(LibraryTab.PLAYLISTS) }
+                )
+            }
 
             // Tab row
             TabRow(
@@ -599,71 +643,128 @@ fun LibraryScreen(
             )
         }
 
-        // ── 5. View Data Dialog ─────────────────────────────────────────────
+        // ── 5. View Data Dialog (shared song metadata implementation) ──────
         if (songForDataDialog != null) {
             val song = songForDataDialog!!
-            val sourceLabel = when {
-                song.providerId != null -> "${song.source.name} (${song.providerId})"
-                song.source == SongSource.DEVICE -> "Device Storage (Local)"
-                song.source == SongSource.ARCLUNE_DOWNLOAD -> "Arclune Download (Local)"
-                else -> song.source.name
-            }
-            AlertDialog(
-                onDismissRequest = { songForDataDialog = null },
-                containerColor = ArcluneTheme.colors.secondaryBg,
-                title = { Text("Song Metadata", color = ArcluneTheme.colors.textPrimary, style = MaterialTheme.typography.titleLarge) },
-                text = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DataFieldRow(label = "Title", value = song.title)
-                        DataFieldRow(label = "Artist", value = song.artist)
-                        DataFieldRow(label = "Album", value = song.album.ifBlank { "Unknown Album" })
-                        DataFieldRow(label = "Source / Provider", value = sourceLabel)
-                        DataFieldRow(label = "File Path / URI", value = song.uri.toString().ifBlank { song.id.value })
-                        DataFieldRow(label = "Duration", value = TimeUtils.formatDuration(song.durationMs))
-                        if (song.sizeBytes > 0) {
-                            DataFieldRow(
-                                label = "File Size",
-                                value = String.format(java.util.Locale.US, "%.2f MB", song.sizeBytes / (1024.0 * 1024.0))
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { songForDataDialog = null }) {
-                        Text("Close", color = ArcluneTheme.colors.accent)
-                    }
-                }
+            SongDataDialog(
+                song = song,
+                onDismiss = { songForDataDialog = null }
             )
         }
     }
 }
 
+/**
+ * Playlist spotlight rail: saved collections get primary Library hierarchy
+ * with a distinct crimson card treatment. Tapping opens the playlist detail;
+ * "See all" jumps to the PLAYLISTS tab (full management list preserved).
+ */
 @Composable
-private fun QuickEntryCard(
+private fun PlaylistSpotlightRail(
+    playlists: List<com.arclune.domain.model.Playlist>,
+    onPlaylistClick: (Long) -> Unit,
+    onSeeAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (playlists.isEmpty()) return
+    Column(modifier = modifier.fillMaxWidth()) {
+        CrimsonRailHeader(
+            title = "Playlists",
+            onAction = onSeeAll,
+            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.medium)
+        )
+        androidx.compose.foundation.lazy.LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = ArcluneTheme.spacing.medium, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(playlists, key = { it.id }) { playlist ->
+                Column(
+                    modifier = Modifier
+                        .width(150.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ArcluneTheme.colors.accent.copy(alpha = 0.12f))
+                        .border(
+                            1.dp,
+                            ArcluneTheme.colors.accent.copy(alpha = 0.35f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable(onClick = { onPlaylistClick(playlist.id) })
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.QueueMusic,
+                        contentDescription = null,
+                        tint = ArcluneTheme.colors.accent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        text = playlist.name,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = ArcluneTheme.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (playlist.songCount == 1) "1 track" else "${playlist.songCount} tracks",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = ArcluneTheme.colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+/**
+ * Compact half-width top-level card: Favorites and Playlists share one
+ * Y-level instead of Favorites owning a full section.
+ */
+@Composable
+private fun LibraryHalfCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
-    iconTint: androidx.compose.ui.graphics.Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    androidx.compose.material3.Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small)
-            .clickable(onClick = onClick),
-        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = ArcluneTheme.colors.secondaryBg)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(ArcluneTheme.colors.secondaryBg.copy(alpha = 0.6f))
+            .border(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(ArcluneTheme.spacing.medium),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
-            Text(title, style = MaterialTheme.typography.labelLarge, color = ArcluneTheme.colors.textPrimary)
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ArcluneTheme.colors.accent,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = ArcluneTheme.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = ArcluneTheme.colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -925,14 +1026,6 @@ private fun PlaylistsTabContent(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun DataFieldRow(label: String, value: String) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
-        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = ArcluneTheme.colors.textPrimary)
     }
 }
 

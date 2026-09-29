@@ -23,6 +23,8 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     }
 
     companion object {
-        val bottomNavItems = listOf(Home, Library, Discover, Downloads)
+        // Design-sheet bottom navigation: Home / Discover / Library.
+        // Downloads remains a full destination, reachable from Settings.
+        val bottomNavItems = listOf(Home, Discover, Library)
     }
 }

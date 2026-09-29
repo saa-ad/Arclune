@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MusicNote
@@ -31,14 +32,11 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +64,10 @@ import com.arclune.core.model.MediaId
 import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
+import com.arclune.ui.components.ArcluneButton
+import com.arclune.ui.components.ButtonSize
+import com.arclune.ui.components.ButtonVariant
+import com.arclune.ui.components.CrimsonIconButton
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
@@ -107,19 +109,42 @@ fun PlaylistDetailScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Text("‹", color = ArcluneTheme.colors.textPrimary) }
+                    CrimsonIconButton(
+                        onClick = onBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
                 },
                 actions = {
-                    IconButton(onClick = { showAdd = true }) {
-                        Icon(Icons.Outlined.Add, contentDescription = "Add song", tint = ArcluneTheme.colors.accent)
-                    }
+                    CrimsonIconButton(
+                        onClick = { showAdd = true },
+                        icon = Icons.Outlined.Add,
+                        contentDescription = "Add song",
+                        tint = ArcluneTheme.colors.accent,
+                        size = 36.dp,
+                        iconSize = 18.dp
+                    )
                     if (uiState.songs.isNotEmpty()) {
-                        IconButton(onClick = viewModel::shufflePlay) {
-                            Icon(Icons.Outlined.Shuffle, contentDescription = "Shuffle", tint = ArcluneTheme.colors.accent)
-                        }
-                        IconButton(onClick = viewModel::playAll) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = "Play all", tint = ArcluneTheme.colors.accent)
-                        }
+                        CrimsonIconButton(
+                            onClick = viewModel::shufflePlay,
+                            icon = Icons.Outlined.Shuffle,
+                            contentDescription = "Shuffle",
+                            tint = ArcluneTheme.colors.accent,
+                            size = 36.dp,
+                            iconSize = 18.dp
+                        )
+                        CrimsonIconButton(
+                            onClick = viewModel::playAll,
+                            icon = Icons.Outlined.PlayArrow,
+                            contentDescription = "Play all",
+                            tint = ArcluneTheme.colors.accent,
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = ArcluneTheme.colors.primaryBg)
@@ -306,48 +331,37 @@ private fun PlaylistHeader(
 
         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
 
-        // Action Buttons Row
+        // Action Buttons Row (shared Arclune button system)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
+            ArcluneButton(
+                text = "Play All",
                 onClick = onPlayAll,
-                enabled = trackCount > 0,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ArcluneTheme.colors.accent,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(ArcluneTheme.cornerRadius.small)
-            ) {
-                Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Play All")
-            }
+                variant = ButtonVariant.PRIMARY,
+                size = ButtonSize.SMALL,
+                icon = Icons.Outlined.PlayArrow,
+                enabled = trackCount > 0
+            )
 
-            Button(
+            ArcluneButton(
+                text = "Shuffle",
                 onClick = onShufflePlay,
-                enabled = trackCount > 0,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ArcluneTheme.colors.secondaryBg,
-                    contentColor = ArcluneTheme.colors.accent
-                ),
-                shape = RoundedCornerShape(ArcluneTheme.cornerRadius.small)
-            ) {
-                Icon(Icons.Outlined.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Shuffle")
-            }
+                variant = ButtonVariant.SECONDARY,
+                size = ButtonSize.SMALL,
+                icon = Icons.Outlined.Shuffle,
+                enabled = trackCount > 0
+            )
 
-            OutlinedButton(
+            ArcluneButton(
+                text = "Add",
                 onClick = onAddSong,
-                shape = RoundedCornerShape(ArcluneTheme.cornerRadius.small)
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add")
-            }
+                variant = ButtonVariant.OUTLINE,
+                size = ButtonSize.SMALL,
+                icon = Icons.Outlined.Add
+            )
         }
     }
 }

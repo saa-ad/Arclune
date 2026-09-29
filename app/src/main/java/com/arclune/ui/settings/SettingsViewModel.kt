@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.visualizer.VisualizerMode
+import com.arclune.ui.theme.ArcluneThemeVariant
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +14,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 data class SettingsUiState(
-    val themeMode: String = "SYSTEM",
+    val themeVariant: ArcluneThemeVariant = ArcluneThemeVariant.CRIMSON,
     val isDarkTheme: Boolean = true,
     val isVisualizerEnabled: Boolean = true,
     val visualizerMode: VisualizerMode = VisualizerMode.ARC_SPECTRUM,
@@ -37,7 +38,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.themeMode
                 .collect { mode ->
-                    _uiState.value = _uiState.value.copy(themeMode = mode)
+                    _uiState.value = _uiState.value.copy(themeVariant = ArcluneThemeVariant.fromPersisted(mode))
                 }
         }
         viewModelScope.launch {
@@ -66,9 +67,16 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setThemeVariant(variant: ArcluneThemeVariant) {
+        viewModelScope.launch {
+            settingsRepository.setThemeMode(variant.id)
+        }
+    }
+
+    /** Kept for compatibility; normalizes legacy values to a variant id. */
     fun setThemeMode(mode: String) {
         viewModelScope.launch {
-            settingsRepository.setThemeMode(mode)
+            settingsRepository.setThemeMode(ArcluneThemeVariant.fromPersisted(mode).id)
         }
     }
 

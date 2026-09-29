@@ -16,8 +16,31 @@ class SettingsRepositoryImpl @Inject constructor(
 
     private val sharedPrefs: SharedPreferences = context.getSharedPreferences("arclune_settings", Context.MODE_PRIVATE)
 
-    private val _themeMode = MutableStateFlow(sharedPrefs.getString("theme_mode", "SYSTEM") ?: "SYSTEM")
-    private val _isDarkTheme = MutableStateFlow(sharedPrefs.getBoolean("is_dark_theme", true))
+    /**
+     * Canonical Arclune theme ids: "crimson" | "midnight" | "sketch".
+     * Legacy SYSTEM / DARK / LIGHT values migrate deterministically to "crimson".
+     */
+    private fun normalizeThemeMode(raw: String?): String {
+        return when (raw?.trim()?.lowercase()) {
+            "crimson" -> "crimson"
+            "midnight" -> "midnight"
+            "sketch" -> "sketch"
+            else -> "crimson"
+        }
+    }
+
+    private fun isDarkForTheme(normalized: String): Boolean {
+        return when (normalized) {
+            "sketch" -> false
+            else -> true
+        }
+    }
+
+    private val _themeMode = MutableStateFlow(normalizeThemeMode(sharedPrefs.getString("theme_mode", "crimson")))
+    private val _isDarkTheme = MutableStateFlow(
+        // Brightness is derived from the Arclune variant, not the system setting.
+        isDarkForTheme(normalizeThemeMode(sharedPrefs.getString("theme_mode", "crimson")))
+    )
     private val _isVisualizerEnabled = MutableStateFlow(sharedPrefs.getBoolean("is_visualizer_enabled", true))
     private val _visualizerModeIndex = MutableStateFlow(sharedPrefs.getInt("visualizer_mode_index", 0))
     private val _visualizerSensitivity = MutableStateFlow(sharedPrefs.getFloat("visualizer_sensitivity", 1.0f))
@@ -33,13 +56,10 @@ class SettingsRepositoryImpl @Inject constructor(
     override val visualizerSensitivity: Flow<Float> = _visualizerSensitivity
 
     override suspend fun setThemeMode(mode: String) {
-        sharedPrefs.edit().putString("theme_mode", mode).apply()
-        _themeMode.value = mode
-        if (mode == "DARK") {
-            setDarkTheme(true)
-        } else if (mode == "LIGHT") {
-            setDarkTheme(false)
-        }
+        val normalized = normalizeThemeMode(mode)
+        sharedPrefs.edit().putString("theme_mode", normalized).apply()
+        _themeMode.value = normalized
+        setDarkTheme(isDarkForTheme(normalized))
     }
 
     override suspend fun setDarkTheme(isDark: Boolean) {

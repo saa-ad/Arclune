@@ -81,6 +81,22 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Standalone playlist creation (existing database path).
+     * The playlist list refreshes through the existing load flow,
+     * so counts and the detail destination update in real time.
+     */
+    fun createPlaylist(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            try {
+                createPlaylistUseCase(trimmed)
+                loadMusic(forceRefresh = false)
+            } catch (_: Exception) {}
+        }
+    }
+
     fun deleteLocalSong(song: Song) {
         viewModelScope.launch {
             try {

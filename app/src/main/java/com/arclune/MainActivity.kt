@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -13,6 +12,7 @@ import com.arclune.data.download.DownloadReconciler
 import com.arclune.domain.repository.SettingsRepository
 import com.arclune.ui.navigation.ArcluneNavGraph
 import com.arclune.ui.theme.ArcluneTheme
+import com.arclune.ui.theme.ArcluneThemeVariant
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,14 +40,11 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val themeMode by settingsRepository.themeMode.collectAsStateWithLifecycle(initialValue = "SYSTEM")
-            val systemInDark = isSystemInDarkTheme()
-            val isDark = when (themeMode) {
-                "DARK" -> true
-                "LIGHT" -> false
-                else -> systemInDark
-            }
-            ArcluneTheme(darkTheme = isDark) {
+            val themeMode by settingsRepository.themeMode.collectAsStateWithLifecycle(
+                initialValue = ArcluneThemeVariant.CRIMSON.id
+            )
+            val variant = ArcluneThemeVariant.fromPersisted(themeMode)
+            ArcluneTheme(variant = variant, darkTheme = variant.defaultDarkTheme) {
                 ArcluneNavGraph()
             }
         }
