@@ -14,6 +14,9 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Phase 1.2: normal-level permission backing ExoPlayer's partial wake
+        lock during playback (no prompt, no UX change). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:name=".ArcluneApplication"

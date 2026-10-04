@@ -196,6 +196,11 @@ class ArclunePlaybackService : MediaSessionService() {
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        // Phase 1.2: hold a partial wake lock during playback so the CPU
+        // cannot sleep mid-track when the screen is off (foreground service
+        // alone does not guarantee this on all devices). Released with the
+        // player; no UX or API-surface change.
+        exoPlayer.setWakeMode(C.WAKE_MODE_LOCAL)
 
         exoPlayer.addListener(audioSessionListener)
         exoPlayer.addListener(playbackErrorListener)
@@ -302,15 +307,40 @@ class ArclunePlaybackService : MediaSessionService() {
         fadeInJob?.cancel()
         stopFadeOutMonitor()
         serviceScope.cancel()
-        player?.removeListener(playbackErrorListener)
-        player?.removeListener(audioSessionListener)
-        player?.removeAnalyticsListener(analyticsListener)
-        mediaSession?.run {
-            player.release()
-            release()
-            mediaSession = null
+        try {
+            player?.removeListener(playbackErrorListener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to remove playback error listener", e)
         }
+        try {
+            player?.removeListener(audioSessionListener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to remove audio session listener", e)
+        }
+        try {
+            player?.removeAnalyticsListener(analyticsListener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to remove analytics listener", e)
+        }
+        // Phase 1.2: release independently. The old `mediaSession?.run{}`
+        // shape skipped the player release entirely when the session was
+        // null (partial init failure), leaking ExoPlayer past service death.
+        // Order preserved (player, then session); each guarded so one
+        // failing release cannot block the other.
+        val sessionToRelease = mediaSession
+        mediaSession = null
+        val playerToRelease = player
         player = null
+        try {
+            playerToRelease?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to release player", e)
+        }
+        try {
+            sessionToRelease?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to release media session", e)
+        }
         audioSessionBroadcaster.onSessionId(0)
         super.onDestroy()
     }

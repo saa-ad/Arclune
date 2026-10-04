@@ -38,6 +38,11 @@ import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+private const val TAG = "PlaybackController"
+
+/** Consecutive-error budget before auto-advance gives up on a poison queue. */
+private const val MAX_CONSECUTIVE_ERROR_SKIPS = 3
+
 @UnstableApi
 @Singleton
 class PlaybackControllerImpl @Inject constructor(
@@ -59,6 +64,23 @@ class PlaybackControllerImpl @Inject constructor(
     private val prefs = context.getSharedPreferences("arclune_playback_prefs", Context.MODE_PRIVATE)
     private var progressTickerJob: Job? = null
     private var currentAudioSessionId: Int = 0
+    // Phase 1.2: consecutive playback errors driving the bounded auto-advance.
+    // Main-confined (player callbacks arrive on the application looper).
+    private var consecutivePlaybackErrors = 0
+    // Phase 1.2: serializes concurrent playQueue calls so overlapping play
+    // requests apply in call order (newest wins) instead of racing.
+    private val playQueueMutex = Mutex()
+
+    /**
+     * Phase 1.2: session-death signal. The framework invokes this when the
+     * service side goes away; the cached controller is then stale forever, so
+     * drop it here instead of letting every later command fail on it.
+     */
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            scope.launch { invalidateController() }
+        }
+    }
 
     init {
         // Subscribe to the in-process AudioSessionBroadcaster which receives the
@@ -98,6 +120,8 @@ class PlaybackControllerImpl @Inject constructor(
                         queueManager.setCurrentIndex(index)
                     }
                 }
+                // A transition means playback is progressing: the error streak ends.
+                consecutivePlaybackErrors = 0
                 _playbackState.update { it.copy(currentSong = matchedSong ?: queueManager.currentSong) }
             }
 
@@ -125,45 +149,145 @@ class PlaybackControllerImpl @Inject constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            consecutivePlaybackErrors++
             _playbackState.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false
                 )
             }
-            if (mediaController?.hasNextMediaItem() == true) {
-                mediaController?.seekToNextMediaItem()
-                mediaController?.prepare()
-                mediaController?.play()
+            // Phase 1.2: bound the auto-advance. A poison queue (offline box of
+            // dead URLs) used to loop seek/prepare/play at error rate forever.
+            if (consecutivePlaybackErrors > MAX_CONSECUTIVE_ERROR_SKIPS) {
+                android.util.Log.w(TAG, "Too many consecutive playback errors; stopping auto-advance")
+                return
+            }
+            try {
+                val controller = mediaController
+                if (controller?.hasNextMediaItem() == true) {
+                    controller.seekToNextMediaItem()
+                    controller.prepare()
+                    controller.play()
+                }
+            } catch (e: Exception) {
+                // Recovery IPCs on a dead controller throw on the callback
+                // thread. Invalidate so the next command reconnects cleanly.
+                android.util.Log.w(TAG, "Error recovery on unavailable controller; invalidating", e)
+                scope.launch { invalidateController() }
             }
         }
     }
 
-    private suspend fun getController(): MediaController = controllerMutex.withLock {
-        mediaController?.let { return it }
+    private suspend fun getController(): MediaController {
+        val controller = controllerMutex.withLock {
+            mediaController?.let { return@withLock it }
 
-        suspendCancellableCoroutine { continuation ->
-            val sessionToken = SessionToken(
-                context,
-                ComponentName(context, ArclunePlaybackService::class.java)
-            )
-            val controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
-            controllerFuture.addListener(
-                {
-                    try {
-                        val controller = controllerFuture.get()
-                        mediaController = controller
-                        controller.addListener(playerListener)
-                        val persistentShuffle = prefs.getBoolean("shuffle_mode", false)
-                        controller.shuffleModeEnabled = persistentShuffle
-                        updateStateFromPlayer(controller)
-                        continuation.resume(controller)
-                    } catch (e: Exception) {
-                        continuation.resumeWithException(e)
-                    }
-                },
-                ContextCompat.getMainExecutor(context)
-            )
+            suspendCancellableCoroutine { continuation ->
+                val sessionToken = SessionToken(
+                    context,
+                    ComponentName(context, ArclunePlaybackService::class.java)
+                )
+                val controllerFuture = MediaController.Builder(context, sessionToken)
+                    .setListener(controllerListener)
+                    .buildAsync()
+                continuation.invokeOnCancellation { controllerFuture.cancel(false) }
+                controllerFuture.addListener(
+                    {
+                        try {
+                            val fresh = controllerFuture.get()
+                            if (!continuation.isActive) {
+                                // Superseded while connecting (caller cancelled):
+                                // release the orphan so it never becomes a stale
+                                // cached reference.
+                                try {
+                                    fresh.release()
+                                } catch (_: Exception) {
+                                }
+                                return@addListener
+                            }
+                            mediaController = fresh
+                            fresh.addListener(playerListener)
+                            val persistentShuffle = prefs.getBoolean("shuffle_mode", false)
+                            fresh.shuffleModeEnabled = persistentShuffle
+                            // Phase 1.2: repeat, like shuffle, survives service
+                            // recreation instead of silently resetting to OFF.
+                            fresh.repeatMode =
+                                prefs.getInt("repeat_mode", Player.REPEAT_MODE_OFF)
+                            updateStateFromPlayer(fresh)
+                            continuation.resume(fresh)
+                        } catch (e: Exception) {
+                            if (continuation.isActive) continuation.resumeWithException(e)
+                        }
+                    },
+                    ContextCompat.getMainExecutor(context)
+                )
+            }
+        }
+        // Fresh connection only: re-feed a surviving in-process queue when the
+        // new player came up empty (service recreation inside a live process).
+        restoreQueueIfNeeded(controller)
+        return controller
+    }
+
+    /**
+     * Phase 1.2: drops a dead controller reference. The next command rebuilds
+     * via [getController] (binding restarts the service when needed), so the
+     * UI can never wedge permanently on a dead session.
+     */
+    private suspend fun invalidateController() {
+        val stale = controllerMutex.withLock {
+            val current = mediaController
+            mediaController = null
+            current
+        }
+        if (stale != null) {
+            try {
+                stale.removeListener(playerListener)
+            } catch (_: Exception) {
+            }
+            try {
+                stale.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private suspend fun currentController(): MediaController? =
+        controllerMutex.withLock { mediaController }
+
+    /**
+     * Phase 1.2 restore trigger: the app process (and its queue) survived but
+     * the player is a fresh empty instance — exactly the service-recreation
+     * shape. Pure predicate, unit-tested.
+     */
+    internal fun shouldRestorePlaybackQueue(mediaItemCount: Int): Boolean =
+        queueManager.size > 0 && mediaItemCount == 0
+
+    private suspend fun restoreQueueIfNeeded(controller: MediaController) {
+        if (!shouldRestorePlaybackQueue(controller.mediaItemCount)) return
+        try {
+            val songs = queueManager.queue
+            if (songs.isEmpty()) return
+            val currentId = _playbackState.value.currentSong?.id?.value
+            val startIndex = (currentId?.let { queueManager.findSongIndexById(it) }
+                ?.takeIf { it >= 0 } ?: 0).coerceIn(0, songs.lastIndex)
+            val savedPosition = _playbackState.value.currentPositionMs.coerceAtLeast(0L)
+            val mediaItems = withContext(ioDispatcher) {
+                songs.map { SongMediaItemMapper.toMediaItem(it) }
+            }
+            // Re-check: a concurrent play may have populated the player first.
+            if (!shouldRestorePlaybackQueue(controller.mediaItemCount)) return
+            queueManager.setCurrentIndex(startIndex)
+            controller.setMediaItems(mediaItems, startIndex, savedPosition)
+            controller.prepare()
+            consecutivePlaybackErrors = 0
+            // Restored paused at the last known position: honest state, and no
+            // audio starts without an explicit user action after a service death.
+            _playbackState.update { it.copy(isPlaying = false, currentPositionMs = savedPosition) }
+            android.util.Log.d(TAG, "Restored ${songs.size} queue items at index $startIndex after service recreation")
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Queue restore failed; invalidating controller", e)
+            invalidateController()
         }
     }
 
@@ -199,78 +323,110 @@ class PlaybackControllerImpl @Inject constructor(
 
     override suspend fun playQueue(songs: List<Song>, startIndex: Int) {
         if (songs.isEmpty()) return
-        // Resolve any saved provider tracks to get playable URIs
-        val resolvedSongs = songResolver.resolveQueue(songs)
-        // Phase 1.1: MediaItem mapping allocates a Bundle + extras per item.
-        // For large queues that is 50-150ms of CPU — build it off Main and
-        // enter the Main block only for the controller IPC sequence.
-        val mediaItems = withContext(ioDispatcher) {
-            resolvedSongs.map { SongMediaItemMapper.toMediaItem(it) }
-        }
-        withContext(mainDispatcher) {
-            val controller = getController()
-            val safeStartIndex = startIndex.coerceIn(0, resolvedSongs.lastIndex)
-            queueManager.setQueue(resolvedSongs, safeStartIndex)
+        // Phase 1.2: serialize overlapping play requests so rapid taps apply
+        // in call order (newest wins) instead of interleaving queue/prepare.
+        playQueueMutex.withLock {
+            // Resolve any saved provider tracks to get playable URIs
+            val resolvedSongs = songResolver.resolveQueue(songs)
+            // Phase 1.1: MediaItem mapping allocates a Bundle + extras per item.
+            // For large queues that is 50-150ms of CPU — build it off Main and
+            // enter the Main block only for the controller IPC sequence.
+            val mediaItems = withContext(ioDispatcher) {
+                resolvedSongs.map { SongMediaItemMapper.toMediaItem(it) }
+            }
+            withContext(mainDispatcher) {
+                val controller = getController()
+                val safeStartIndex = startIndex.coerceIn(0, resolvedSongs.lastIndex)
+                queueManager.setQueue(resolvedSongs, safeStartIndex)
 
-            controller.setMediaItems(mediaItems, safeStartIndex, 0L)
-            controller.prepare()
-            controller.play()
+                controller.setMediaItems(mediaItems, safeStartIndex, 0L)
+                controller.prepare()
+                controller.play()
+                consecutivePlaybackErrors = 0
 
-            _playbackState.update {
-                it.copy(
-                    currentSong = resolvedSongs[safeStartIndex],
-                    isPlaying = true
-                )
+                _playbackState.update {
+                    it.copy(
+                        currentSong = resolvedSongs[safeStartIndex],
+                        isPlaying = true
+                    )
+                }
             }
         }
     }
 
     override fun pause() {
         scope.launch {
-            mediaController?.pause()
+            try {
+                currentController()?.pause()
+            } catch (e: Exception) {
+                // Dead binder on a stale controller must never crash playback
+                // commands; drop the reference so the next one reconnects.
+                android.util.Log.w(TAG, "pause: controller unavailable, invalidating", e)
+                invalidateController()
+            }
         }
     }
 
     override fun resume() {
         scope.launch {
-            mediaController?.play()
+            try {
+                currentController()?.play()
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "resume: controller unavailable, invalidating", e)
+                invalidateController()
+            }
         }
     }
 
     override fun seekTo(positionMs: Long) {
         scope.launch {
-            val controller = mediaController ?: return@launch
-            controller.seekTo(positionMs.coerceAtLeast(0L))
-            _playbackState.update { it.copy(currentPositionMs = positionMs) }
+            try {
+                val controller = currentController() ?: return@launch
+                controller.seekTo(positionMs.coerceAtLeast(0L))
+                _playbackState.update { it.copy(currentPositionMs = positionMs) }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "seekTo: controller unavailable, invalidating", e)
+                invalidateController()
+            }
         }
     }
 
     override fun skipNext() {
         scope.launch {
-            val controller = mediaController ?: return@launch
-            if (controller.hasNextMediaItem()) {
-                controller.seekToNextMediaItem()
-            } else if (controller.shuffleModeEnabled && controller.mediaItemCount > 1) {
-                // When shuffle mode is enabled and at end of queue, pick a random next track
-                val currentIndex = controller.currentMediaItemIndex
-                val nextRandomIndex = (0 until controller.mediaItemCount).filter { it != currentIndex }.randomOrNull()
-                    ?: (0 until controller.mediaItemCount).random()
-                controller.seekTo(nextRandomIndex, 0L)
-            } else if (controller.repeatMode == Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0) {
-                controller.seekTo(0, 0L)
+            try {
+                val controller = currentController() ?: return@launch
+                if (controller.hasNextMediaItem()) {
+                    controller.seekToNextMediaItem()
+                } else if (controller.shuffleModeEnabled && controller.mediaItemCount > 1) {
+                    // When shuffle mode is enabled and at end of queue, pick a random next track
+                    val currentIndex = controller.currentMediaItemIndex
+                    val nextRandomIndex = (0 until controller.mediaItemCount).filter { it != currentIndex }.randomOrNull()
+                        ?: (0 until controller.mediaItemCount).random()
+                    controller.seekTo(nextRandomIndex, 0L)
+                } else if (controller.repeatMode == Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0) {
+                    controller.seekTo(0, 0L)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "skipNext: controller unavailable, invalidating", e)
+                invalidateController()
             }
         }
     }
 
     override fun skipPrevious() {
         scope.launch {
-            val controller = mediaController ?: return@launch
-            if (controller.currentPosition > 3000L) {
-                controller.seekTo(0L)
-            } else if (controller.hasPreviousMediaItem()) {
-                controller.seekToPreviousMediaItem()
-            } else {
-                controller.seekTo(0L)
+            try {
+                val controller = currentController() ?: return@launch
+                if (controller.currentPosition > 3000L) {
+                    controller.seekTo(0L)
+                } else if (controller.hasPreviousMediaItem()) {
+                    controller.seekToPreviousMediaItem()
+                } else {
+                    controller.seekTo(0L)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "skipPrevious: controller unavailable, invalidating", e)
+                invalidateController()
             }
         }
     }
@@ -288,7 +444,8 @@ class PlaybackControllerImpl @Inject constructor(
                 prefs.edit().putBoolean("shuffle_mode", newShuffle).apply()
                 updateStateFromPlayer(controller)
             } catch (e: Exception) {
-                android.util.Log.w("PlaybackController", "toggleShuffle: controller unavailable", e)
+                android.util.Log.w(TAG, "toggleShuffle: controller unavailable", e)
+                invalidateController()
             }
         }
     }
@@ -301,22 +458,30 @@ class PlaybackControllerImpl @Inject constructor(
                 prefs.edit().putBoolean("shuffle_mode", enabled).apply()
                 updateStateFromPlayer(controller)
             } catch (e: Exception) {
-                android.util.Log.w("PlaybackController", "setShuffleModeEnabled: controller unavailable", e)
+                android.util.Log.w(TAG, "setShuffleModeEnabled: controller unavailable", e)
+                invalidateController()
             }
         }
     }
 
     override fun cycleRepeatMode() {
         scope.launch {
-            val controller = mediaController ?: return@launch
-            val nextMode = when (controller.repeatMode) {
-                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
-                else -> Player.REPEAT_MODE_OFF
+            try {
+                val controller = currentController() ?: return@launch
+                val nextMode = when (controller.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    Player.REPEAT_MODE_ONE -> Player.REPEAT_MODE_OFF
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                controller.repeatMode = nextMode
+                // Phase 1.2: persist like shuffle so recreation restores it.
+                prefs.edit().putInt("repeat_mode", nextMode).apply()
+                updateStateFromPlayer(controller)
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "cycleRepeatMode: controller unavailable, invalidating", e)
+                invalidateController()
             }
-            controller.repeatMode = nextMode
-            updateStateFromPlayer(controller)
         }
     }
 }
