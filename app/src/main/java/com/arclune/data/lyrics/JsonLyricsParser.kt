@@ -3,6 +3,7 @@ package com.arclune.data.lyrics
 import com.arclune.domain.model.LyricWord
 import com.arclune.domain.model.SyncedLine
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,7 +42,12 @@ class JsonLyricsParser @Inject constructor() {
                         val wText = wordObj.get("text")?.asString?.trim().orEmpty()
                         if (wText.isEmpty()) continue
 
-                        val wStart = wordObj.get("startMs")?.asLong ?: lineStartMs
+                        // Phase 1.4: never invent word timings. A word without
+                        // an explicit startMs carries no timing evidence — keep
+                        // the line (as line-only if no timed words remain)
+                        // rather than fabricating a 0-duration word that would
+                        // flip the line to fake word-sync downstream.
+                        val wStart = wordObj.get("startMs")?.asLong ?: continue
                         val wEnd = wordObj.get("endMs")?.asLong ?: wStart
                         val durationMs = maxOf(0L, wEnd - wStart)
                         val confidence = if (wordObj.has("confidence") && !wordObj.get("confidence").isJsonNull) {
@@ -69,6 +75,8 @@ class JsonLyricsParser @Inject constructor() {
                 )
             }
             result.sortedBy { it.timeMs }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }

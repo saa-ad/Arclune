@@ -21,6 +21,7 @@ import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -115,7 +116,12 @@ class MainPlayerViewModel @Inject constructor(
         syncOffsetPersistJob = viewModelScope.launch {
             delay(300L)
             try {
-                lyricsRepository.setLyricsOffsetMs(deterministicKey, _syncOffsetMs.value)
+                // Phase 1.4: persist the snapshot from drag time, not the live
+                // value. A track change inside the debounce window must not
+                // write the new track's offset under the old track's key.
+                lyricsRepository.setLyricsOffsetMs(deterministicKey, clamped)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
         }
     }
@@ -276,10 +282,17 @@ class MainPlayerViewModel @Inject constructor(
                         val artist = song.artist
                         val durationMs = song.durationMs
                         val deterministicKey = LyricsEntity.getDeterministicId(trackId, title, artist)
+                        val loadSongId = songId
                         launch {
                             try {
                                 val savedOffset = lyricsRepository.getLyricsOffsetMs(deterministicKey)
-                                _syncOffsetMs.value = savedOffset
+                                // Phase 1.4: a late offset load for track A must
+                                // not overwrite track B's already-loaded offset.
+                                if (lastSongId == loadSongId) {
+                                    _syncOffsetMs.value = savedOffset
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {}
                         }
                         loadLyricsForSong(song)
@@ -342,8 +355,13 @@ class MainPlayerViewModel @Inject constructor(
         _lyricsUiState.value = LyricsUiState.Loading
 
         lyricsLoadJob = viewModelScope.launch {
+            val loadSongId = song.id.value
             try {
                 val lyrics = getLyricsUseCase(song)
+                // Phase 1.4: a superseded load past its last suspension point
+                // (cancellation can no longer retract it) must not overwrite
+                // the newly selected track's state.
+                if (!isCurrentSong(loadSongId)) return@launch
                 currentLyrics = lyrics
                 _lyricsUiState.value = if (lyrics.isEmpty()) {
                     LyricsUiState.Empty
@@ -397,6 +415,8 @@ class MainPlayerViewModel @Inject constructor(
                     is LyricsState.NotFound -> emptyList()
                 }
 
+                // Phase 1.4: same superseded-load guard as loadLyricsForSong.
+                if (!isCurrentSong(song.id.value)) return@launch
                 currentLyrics = converted
                 _lyricsUiState.value = if (converted.isEmpty()) {
                     LyricsUiState.Empty
@@ -416,6 +436,15 @@ class MainPlayerViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * Phase 1.4 publish-guard predicate, unit-tested: a superseded load that
+     * already passed its last suspension point (cancellation can no longer
+     * retract it) must not overwrite the newly selected track's state.
+     */
+    internal fun isCurrentSong(songId: String?): Boolean =
+        songId == null ||
+            playbackController.playbackState.value.currentSong?.id?.value == songId
 
     // ── Existing API (unchanged) ──────────────────────────────────────────────
 

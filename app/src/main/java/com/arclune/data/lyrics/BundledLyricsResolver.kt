@@ -30,17 +30,22 @@ class BundledLyricsResolver @Inject constructor(
      * Resolves bundled lyrics for the given [title] and [artist].
      * Returns [LyricsArtifacts] containing LRC and/or JSON content if available,
      * or null if no bundled lyrics exist for this track.
+     *
+     * Phase 1.4: when [artist] is known, a title match is additionally checked
+     * against the candidate file's `[ar:]` tag (when present). Bundled lyrics
+     * become authoritative sidecars downstream, so a same-title remix/cover by
+     * another artist must not inherit them on title text alone.
      */
     fun resolveLyrics(title: String, artist: String = ""): LyricsArtifacts? {
         val cleanTitle = cleanTitle(title)
         if (cleanTitle.isBlank()) return null
 
         // 1. Try reading from Android AssetManager
-        val fromAssets = resolveFromAssets(cleanTitle)
+        val fromAssets = resolveFromAssets(cleanTitle, artist)
         if (fromAssets != null) return fromAssets
 
         // 2. Try reading from filesystem (JVM tests / dev fallback)
-        return resolveFromFileSystem(cleanTitle)
+        return resolveFromFileSystem(cleanTitle, artist)
     }
 
     private fun cleanTitle(title: String): String {
@@ -52,7 +57,7 @@ class BundledLyricsResolver @Inject constructor(
             .trim()
     }
 
-    private fun resolveFromAssets(cleanTitle: String): LyricsArtifacts? {
+    private fun resolveFromAssets(cleanTitle: String, artist: String): LyricsArtifacts? {
         return try {
             val assetManager = context.assets ?: return null
             val fileList = assetManager.list("lyrics") ?: return null
@@ -70,6 +75,7 @@ class BundledLyricsResolver @Inject constructor(
                 jsonContent = readAssetString("lyrics/$targetBaseName.json")
             }
 
+            if (!artistMatchesFile(lrcContent, artist)) return null
             if (lrcContent != null || jsonContent != null) {
                 LyricsArtifacts(lrcContent, jsonContent)
             } else {
@@ -90,7 +96,7 @@ class BundledLyricsResolver @Inject constructor(
         }
     }
 
-    private fun resolveFromFileSystem(cleanTitle: String): LyricsArtifacts? {
+    private fun resolveFromFileSystem(cleanTitle: String, artist: String): LyricsArtifacts? {
         val candidateDirs = listOf(
             File("app/src/main/assets/lyrics"),
             File("../app/src/main/assets/lyrics"),
@@ -111,6 +117,7 @@ class BundledLyricsResolver @Inject constructor(
                 val jsonFile = File(dir, "$matchedBase.json")
                 val lrc = if (lrcFile.exists() && lrcFile.isFile) lrcFile.readText() else null
                 val json = if (jsonFile.exists() && jsonFile.isFile) jsonFile.readText() else null
+                if (!artistMatchesFile(lrc, artist)) continue
                 if (lrc != null || json != null) {
                     return LyricsArtifacts(lrc, json)
                 }
@@ -123,6 +130,7 @@ class BundledLyricsResolver @Inject constructor(
                     val jsonFile = File(subDir, "${subDir.name}.json")
                     val lrc = if (lrcFile.exists() && lrcFile.isFile) lrcFile.readText() else null
                     val json = if (jsonFile.exists() && jsonFile.isFile) jsonFile.readText() else null
+                    if (!artistMatchesFile(lrc, artist)) continue
                     if (lrc != null || json != null) {
                         return LyricsArtifacts(lrc, json)
                     }
@@ -160,5 +168,23 @@ class BundledLyricsResolver @Inject constructor(
         val t = title.lowercase(Locale.ROOT).trim()
         val c = candidate.lowercase(Locale.ROOT).trim()
         return t == c || t.contains(c) || c.contains(t)
+    }
+
+    /**
+     * Phase 1.4 artist consistency for a title match. Unknown/blank requested
+     * artists and files without an `[ar:]` tag keep the previous accept
+     * behavior; a present tag that clearly names someone else rejects.
+     */
+    internal fun artistMatchesFile(lrcContent: String?, artist: String): Boolean {
+        val wanted = artist.lowercase(Locale.ROOT).trim()
+        if (wanted.isEmpty() || wanted == "unknown artist") return true
+        val tag = AR_TAG_REGEX.find(lrcContent.orEmpty())?.groupValues?.getOrNull(1)
+            ?.lowercase(Locale.ROOT)?.trim().orEmpty()
+        if (tag.isEmpty()) return true
+        return tag == wanted || tag.contains(wanted) || wanted.contains(tag)
+    }
+
+    private companion object {
+        val AR_TAG_REGEX = Regex("""\[ar\s*:\s*([^\]]+)\]""", RegexOption.IGNORE_CASE)
     }
 }
