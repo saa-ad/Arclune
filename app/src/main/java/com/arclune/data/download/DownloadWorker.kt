@@ -255,7 +255,24 @@ class DownloadWorker @AssistedInject constructor(
             Log.i(TAG, "DownloadWorker: artwork path/URI=$localArtworkUri, artwork exists=${coverFile?.exists() == true}")
             Log.i(TAG, "DownloadWorker: Room upsert begins for ID=${entity.id}")
 
-            // 2C: Room upsert
+            // 2C: Room upsert — re-check ownership first. The row may have been
+            // deleted after the download finished (user tapped delete during
+            // artwork/sidecar persistence): upserting then would resurrect a
+            // COMPLETED record for a download the user just removed.
+            if (downloadDao.getById(downloadId) == null) {
+                // Phase 1.3: remove the now-orphaned files this run produced so
+                // no untracked audio/cover/sidecar litter survives in storage.
+                finalFile.delete()
+                File("${finalFile.absolutePath}.tmp").delete()
+                coverFile?.takeIf { it.exists() }?.delete()
+                try {
+                    val orphanPkg = DownloadPackage.fromAudioFile(finalFile)
+                    orphanPkg.lrcFile.delete()
+                    orphanPkg.jsonFile.delete()
+                } catch (_: Exception) {}
+                Log.i(TAG, "Download $downloadId was deleted mid-flight; orphan files cleaned, nothing recorded")
+                return Result.success()
+            }
             val completedEntity = entity.copy(
                 status = DownloadStatus.COMPLETED.name,
                 destinationPath = finalFile.absolutePath,

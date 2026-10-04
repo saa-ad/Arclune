@@ -56,7 +56,10 @@ class DownloadReconciler @Inject constructor(
             val resolvedFile = FileUtils.resolveToFile(record.destinationPath)
                 ?: FileUtils.resolveToFile(record.localAudioUri)
 
-            val exists = resolvedFile?.exists() == true && resolvedFile.isFile
+            val exists = resolvedFile?.exists() == true && resolvedFile.isFile &&
+                // Phase 1.3: zero-byte files are never playable; treat them as
+                // missing so they converge to the same recoverable state.
+                resolvedFile.length() > 0L
 
             Log.d(
                 TAG,

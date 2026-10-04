@@ -122,5 +122,18 @@ abstract class ArcluneDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `lyrics` ADD COLUMN `offsetMs` INTEGER NOT NULL DEFAULT 0")
             }
         }
+
+        /**
+         * Phase 1.3: version 6 and 7 share an identical schema (the 3→8 jump
+         * added no 6→7 delta), but without this step Room has no upgrade path
+         * and `fallbackToDestructiveMigration` would silently wipe the whole
+         * database for any pre-existing v6-or-earlier install. No-op by
+         * correctness, not by omission.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Intentionally empty: no schema change between 6 and 7.
+            }
+        }
     }
 }

@@ -100,7 +100,9 @@ class DownloadedMediaDataSource @Inject constructor(
         val file = com.arclune.core.util.FileUtils.resolveToFile(destinationPath)
             ?: com.arclune.core.util.FileUtils.resolveToFile(localAudioUri)
             ?: return null
-        if (!file.exists() || !file.isFile) return null
+        // Phase 1.3: a zero-byte file satisfies exists()/isFile but is never
+        // playable — same bar the worker enforces before recording COMPLETED.
+        if (!file.exists() || !file.isFile || file.length() <= 0L) return null
 
         // Stable identity: "download_${entity.id}" is deterministic across restarts
         val songId = MediaId("download_$id")

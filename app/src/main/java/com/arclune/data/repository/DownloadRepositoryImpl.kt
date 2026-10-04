@@ -134,7 +134,16 @@ class DownloadRepositoryImpl @Inject constructor(
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis()
         )
-        val id = downloadDao.insert(entity)
+        // Phase 1.3: the pre-check above races a concurrent enqueue for the
+        // same provider item (double-tap): both see no row, then the unique
+        // index rejects the second insert. Converge deterministically on the
+        // winner's id instead of surfacing a constraint crash.
+        val id = try {
+            downloadDao.insert(entity)
+        } catch (e: android.database.sqlite.SQLiteConstraintException) {
+            downloadDao.findByProviderItem(item.provider, item.providerItemId)?.id
+                ?: throw e
+        }
 
         var lrcUrl = capability.lyricsLrcUrl ?: item.extra["lyricsLrcUrl"] ?: item.extra["lyricsUrl"]
         var jsonUrl = capability.lyricsJsonUrl ?: item.extra["lyricsJsonUrl"]
@@ -203,6 +212,17 @@ class DownloadRepositoryImpl @Inject constructor(
         downloadDao.updateStatus(id, DownloadStatus.QUEUED.name, System.currentTimeMillis())
         // Clear error
         downloadDao.updateFailed(id, DownloadStatus.QUEUED.name, null, System.currentTimeMillis())
+        // Phase 1.3: restart counters too — the worker re-downloads from byte
+        // zero (no range resume), so stale progress/bytes from the failed
+        // attempt must not linger on the fresh attempt.
+        downloadDao.updateProgress(
+            id,
+            DownloadStatus.QUEUED.name,
+            0,
+            0L,
+            entity.totalBytes,
+            System.currentTimeMillis()
+        )
         enqueueWork(id)
     }
 
@@ -304,8 +324,11 @@ class DownloadRepositoryImpl @Inject constructor(
         // Safely resolve the local file path/URI without assuming raw filesystem vs file:/// prefix
         val file = com.arclune.core.util.FileUtils.resolveToFile(destinationPath)
             ?: com.arclune.core.util.FileUtils.resolveToFile(localAudioUri)
+        // Phase 1.3: zero-byte files are as unusable as missing ones (a 0-byte
+        // audio file can never play); surface the same recoverable state.
+        val fileUsable = file != null && file.exists() && file.isFile && file.length() > 0L
         val fileExists = if (status == DownloadStatus.COMPLETED) {
-            file?.exists() == true && file.isFile
+            fileUsable
         } else true
         val effectiveStatus = if (status == DownloadStatus.COMPLETED && !fileExists) DownloadStatus.FAILED else status
         val effectiveError = if (effectiveStatus == DownloadStatus.FAILED && !fileExists) "File missing" else errorMessage

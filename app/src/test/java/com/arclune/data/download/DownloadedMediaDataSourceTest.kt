@@ -56,7 +56,10 @@ class DownloadedMediaDataSourceTest {
     }
 
     private fun createTempFile(name: String): File {
-        return File(tempDir!!, name).apply { createNewFile() }
+        // Phase 1.3: fixtures representing *valid* downloads must be non-empty —
+        // zero-byte files are never playable and are now excluded like missing
+        // files. (Tests for missing/null/incomplete paths are unaffected.)
+        return File(tempDir!!, name).apply { writeBytes("audio-payload".toByteArray()) }
     }
 
     private fun createEntity(
