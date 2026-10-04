@@ -42,12 +42,18 @@ class DownloadRepositoryImpl @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     init {
-        // Recovery: DOWNLOADING → QUEUED on restart
+        // Recovery: DOWNLOADING → QUEUED on restart, with WorkManager re-enqueue.
+        // Phase 1.5: resetting the status alone left the row QUEUED forever with
+        // no worker (stuck download, retry only via manual user action). The
+        // worker died with the process, so each reset row must get fresh work.
         scope.launch {
             try {
                 val stuck = downloadDao.getByStatuses(listOf(DownloadStatus.DOWNLOADING.name))
                 for (entity in stuck) {
-                    downloadDao.updateStatus(entity.id, DownloadStatus.QUEUED.name, System.currentTimeMillis())
+                    try {
+                        downloadDao.updateStatus(entity.id, DownloadStatus.QUEUED.name, System.currentTimeMillis())
+                        enqueueWork(entity.id)
+                    } catch (_: Exception) {}
                 }
             } catch (_: Exception) {}
         }

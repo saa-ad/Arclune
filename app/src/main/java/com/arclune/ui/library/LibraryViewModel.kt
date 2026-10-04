@@ -18,11 +18,14 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 import com.arclune.core.model.MediaId
+import com.arclune.domain.model.Download
+import com.arclune.domain.model.SongDownloadMenuState
 import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.usecase.AddSongToPlaylistUseCase
 import com.arclune.domain.usecase.CreatePlaylistUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
+import com.arclune.ui.downloads.SongDownloadHelper
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
@@ -39,11 +42,29 @@ class LibraryViewModel @Inject constructor(
     private val addSongToPlaylistUseCase: AddSongToPlaylistUseCase,
     private val removeDownloadUseCase: RemoveDownloadUseCase,
     private val createPlaylistUseCase: CreatePlaylistUseCase,
+    private val songDownloadHelper: SongDownloadHelper,
     private val musicRepository: MusicRepository
 ) : ViewModel() {
 
     val favoriteSongIds: StateFlow<Set<MediaId>> = musicRepository.getFavoriteSongIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    /**
+     * Top interacted playlists (local playback history only). At most 3;
+     * empty until the user actually plays playlist tracks.
+     */
+    /**
+     * Canonical download records for the context-menu download affordance.
+     */
+    val songDownloads: StateFlow<List<Download>> = songDownloadHelper.observeDownloads()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun downloadMenuState(song: Song): SongDownloadMenuState =
+        songDownloadHelper.menuState(song, songDownloads.value)
+
+    fun downloadSong(song: Song) {
+        viewModelScope.launch { songDownloadHelper.download(song) }
+    }
 
     private val _uiState = MutableStateFlow(LibraryUiState())
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -198,14 +219,25 @@ class LibraryViewModel @Inject constructor(
                         isRefreshing = false
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Superseded load (forceRefresh cancels the prior job): stay
+                // silent so the stale job can never clear a newer load's state.
+                throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        contentState = LibraryContentState.Error(
-                            e.localizedMessage ?: "Failed to load audio library"
-                        ),
-                        isRefreshing = false
-                    )
+                // Phase 1.5: a failed refresh must not destroy previously valid
+                // data. Keep the existing Loaded content and just end the
+                // refresh; only surface Error when there is nothing to show.
+                _uiState.update { current ->
+                    if (current.contentState is LibraryContentState.Loaded) {
+                        current.copy(isRefreshing = false)
+                    } else {
+                        current.copy(
+                            contentState = LibraryContentState.Error(
+                                e.localizedMessage ?: "Failed to load audio library"
+                            ),
+                            isRefreshing = false
+                        )
+                    }
                 }
             }
         }

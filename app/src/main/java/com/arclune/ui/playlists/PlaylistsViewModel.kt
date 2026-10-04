@@ -1,5 +1,6 @@
 package com.arclune.ui.playlists
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.model.MediaId
@@ -7,13 +8,23 @@ import com.arclune.domain.model.Playlist
 import com.arclune.domain.usecase.AddSongToPlaylistUseCase
 import com.arclune.domain.usecase.CreatePlaylistUseCase
 import com.arclune.domain.usecase.DeletePlaylistUseCase
+import com.arclune.domain.usecase.GetPlaylistSongsUseCase
 import com.arclune.domain.usecase.GetPlaylistsUseCase
 import com.arclune.domain.usecase.RenamePlaylistUseCase
+import com.arclune.domain.usecase.SetPlaylistCoverUseCase
+import com.arclune.ui.components.selectPlaylistCollageArtworks
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -30,11 +41,40 @@ class PlaylistsViewModel @Inject constructor(
     private val getPlaylistsUseCase: GetPlaylistsUseCase,
     private val createPlaylistUseCase: CreatePlaylistUseCase,
     private val renamePlaylistUseCase: RenamePlaylistUseCase,
-    private val deletePlaylistUseCase: DeletePlaylistUseCase
+    private val deletePlaylistUseCase: DeletePlaylistUseCase,
+    private val getPlaylistSongsUseCase: GetPlaylistSongsUseCase,
+    private val setPlaylistCoverUseCase: SetPlaylistCoverUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PlaylistsUiState())
     val uiState: StateFlow<PlaylistsUiState> = _uiState.asStateFlow()
+
+    /**
+     * Generated default artwork per playlist: first 4 distinct track artworks
+     * in playlist order. Emitted from live song flows, so it updates
+     * automatically when contents change. Custom covers ([Playlist.coverPath])
+     * live on the model and are never touched here.
+     * Phase 1.5: one failing playlist flow must not kill every cover — each
+     * inner flow falls back to an empty song list in isolation.
+     */
+    val covers: StateFlow<Map<Long, List<Uri>>> =
+        getPlaylistsUseCase()
+            .flatMapLatest { playlists ->
+                if (playlists.isEmpty()) {
+                    flowOf(emptyMap())
+                } else {
+                    combine(
+                        playlists.map { playlist ->
+                            getPlaylistSongsUseCase(playlist.id)
+                                .map { songs ->
+                                    playlist.id to selectPlaylistCollageArtworks(songs)
+                                }
+                                .catch { emit(playlist.id to emptyList()) }
+                        }
+                    ) { pairs -> pairs.toMap() }
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     init {
         observePlaylists()
@@ -70,6 +110,12 @@ class PlaylistsViewModel @Inject constructor(
     fun deletePlaylist(id: Long) {
         viewModelScope.launch {
             try { deletePlaylistUseCase(id) } catch (_: Exception) {}
+        }
+    }
+
+    fun setCustomCover(playlistId: Long, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try { setPlaylistCoverUseCase(playlistId, uri) } catch (_: Exception) {}
         }
     }
 }

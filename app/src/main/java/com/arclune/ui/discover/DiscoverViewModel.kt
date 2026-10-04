@@ -8,66 +8,54 @@ import com.arclune.core.model.MediaId
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.PlaybackCapability
+import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
+import com.arclune.domain.usecase.AddProviderTrackToPlaylistUseCase
 import com.arclune.domain.usecase.AddSongToPlaylistUseCase
 import com.arclune.domain.usecase.CreatePlaylistUseCase
 import com.arclune.domain.usecase.EnqueueDownloadUseCase
+import com.arclune.domain.usecase.FavoriteProviderTrackUseCase
 import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
 import com.arclune.domain.usecase.GetPlaybackCapabilityUseCase
 import com.arclune.domain.usecase.GetPlaylistsUseCase
 import com.arclune.domain.usecase.RemoveSongFromPlaylistUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.arclune.playback.PlaybackController
-import com.arclune.data.discovery.MP3_PM_ONLY_TEST_MODE
 import com.arclune.data.sources.SavedProviderTrackDataSource
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
 
 /**
- * Provider filter for the Discover catalog.
- *
- * The canonical provider IDs (`jamendo`, `itunes`, ...) remain the source of truth for
- * matching: [providerId] reuses those exact values. Items are matched
- * case-insensitively to tolerate legacy casing in stored items (e.g. "iTunes").
- *
- * The list of filters is built dynamically from the registered [MusicProvider]s plus
- * the legacy iTunes catalog (see [DiscoverViewModel.providerFilters]).
+ * Discover shows one unified music discovery experience. Provider identity
+ * (`provider + providerItemId`) remains an internal architectural concept used
+ * for persistence, capabilities, playback resolution, and downloads — it is
+ * simply no longer exposed as user-facing selection UI.
  */
-data class DiscoverProviderFilter(
-    val label: String,
-    val providerId: String? = null
-) {
-    fun matches(item: DiscoveryItem): Boolean {
-        if (providerId == null) return true
-        if (item.provider.equals(providerId, ignoreCase = true)) return true
-        val alternates = item.extra["alternateProviders"] ?: return false
-        return alternates.split(",").any { it.trim().equals(providerId, ignoreCase = true) }
-    }
-
-    companion object {
-        val ALL = DiscoverProviderFilter(label = "All Providers")
-        val JAMENDO = DiscoverProviderFilter(label = "Jamendo", providerId = "jamendo")
-        val ITUNES = DiscoverProviderFilter(label = "iTunes", providerId = "itunes")
-    }
-}
-
 data class DiscoverUiState(
     val query: String = "",
-    /** Full composite search result. The provider filter is applied for display. */
+    /** Full composite search result across all aggregated providers. */
     val items: List<DiscoveryItem> = emptyList(),
-    val selectedProvider: DiscoverProviderFilter = DiscoverProviderFilter.ALL,
     val isLoading: Boolean = false,
+    /**
+     * Contextual micro-copy for the active search. Chosen once when the
+     * search starts and held stable until it completes — never re-picked
+     * per recomposition.
+     */
+    val loadingMessage: String? = null,
     val errorMessage: String? = null,
     val isOffline: Boolean = false,
     val hasSearched: Boolean = false,
@@ -84,10 +72,9 @@ data class DiscoverUiState(
     /** Composite identities of items that are saved to the Arclune library. */
     val savedIds: Set<String> = emptySet(),
 ) {
-    /** Items after applying [selectedProvider]. */
+    /** All aggregated results — Discover no longer filters by provider. */
     val visibleItems: List<DiscoveryItem>
-        get() = if (selectedProvider.providerId == null) items
-            else items.filter(selectedProvider::matches)
+        get() = items
 
     val isInitial: Boolean get() = !hasSearched && !isLoading && errorMessage == null
     val isEmpty: Boolean get() = hasSearched && !isLoading && visibleItems.isEmpty() && errorMessage == null
@@ -131,7 +118,9 @@ class DiscoverViewModel @Inject constructor(
     private val addSongToPlaylistUseCase: AddSongToPlaylistUseCase,
     private val removeSongFromPlaylistUseCase: RemoveSongFromPlaylistUseCase,
     private val getPlaylistsUseCase: GetPlaylistsUseCase,
-    private val createPlaylistUseCase: CreatePlaylistUseCase
+    private val createPlaylistUseCase: CreatePlaylistUseCase,
+    private val addProviderTrackToPlaylistUseCase: AddProviderTrackToPlaylistUseCase,
+    private val favoriteProviderTrackUseCase: FavoriteProviderTrackUseCase
 ) : ViewModel() {
 
     // Backward-compatible secondary constructor for existing tests
@@ -154,45 +143,25 @@ class DiscoverViewModel @Inject constructor(
         AddSongToPlaylistUseCase(NoOpMusicRepository),
         RemoveSongFromPlaylistUseCase(NoOpMusicRepository),
         GetPlaylistsUseCase(NoOpMusicRepository),
-        CreatePlaylistUseCase(NoOpMusicRepository)
+        CreatePlaylistUseCase(NoOpMusicRepository),
+        AddProviderTrackToPlaylistUseCase(savedTrackDataSource, NoOpMusicRepository),
+        FavoriteProviderTrackUseCase(savedTrackDataSource, NoOpMusicRepository)
     )
 
     // Test hook for URI parsing in JVM unit tests where android.net.Uri is mocked
     internal var uriParser: (String) -> Uri = { Uri.parse(it) }
 
-    /**
-     * Data-driven provider filters: "All Providers", one entry per registered
-     * [MusicProvider], and the legacy iTunes catalog. Built once from the injected
-     * provider list so the UI never hardcodes provider names.
-     * When [MP3_PM_ONLY_TEST_MODE] is true, exposes exclusively MP3.pm.
-     */
-    val providerFilters: List<DiscoverProviderFilter> = buildList {
-        if (!MP3_PM_ONLY_TEST_MODE) {
-            add(DiscoverProviderFilter.ALL)
-        }
-        addAll(
-            providers.map {
-                DiscoverProviderFilter(
-                    label = it.providerName ?: it.providerId,
-                    providerId = it.providerId
-                )
-            }
-        )
-        if (!MP3_PM_ONLY_TEST_MODE) {
-            add(DiscoverProviderFilter.ITUNES)
-        }
-    }.distinctBy { it.providerId }
-
-    private val _uiState = MutableStateFlow(
-        DiscoverUiState(
-            selectedProvider = if (MP3_PM_ONLY_TEST_MODE) {
-                providerFilters.firstOrNull() ?: DiscoverProviderFilter(label = "MP3.pm", providerId = "mp3pm")
-            } else {
-                DiscoverProviderFilter.ALL
-            }
-        )
-    )
+    private val _uiState = MutableStateFlow(DiscoverUiState())
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
+
+    /**
+     * User playlists for the shared Add-to-Playlist chooser. Favorites is always
+     * offered by the chooser as the permanent system entry (backed by the
+     * Favorites store, not a playlist row — single source of truth), so it is
+     * available even when no custom playlist exists yet.
+     */
+    val playlists: StateFlow<List<Playlist>> = getPlaylistsUseCase()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var searchJob: Job? = null
     private var currentQuery: String = ""
@@ -200,16 +169,6 @@ class DiscoverViewModel @Inject constructor(
     fun onQueryChange(newQuery: String) {
         _uiState.update { it.copy(query = newQuery, errorMessage = null, isOffline = false) }
         // Do not auto-search on every keystroke; UI will call search() on IME action
-    }
-
-    /**
-     * Changes the provider filter. No new network requests are made — the filter is
-     * applied against the existing composite result set via [DiscoverUiState.visibleItems].
-     */
-    fun onProviderFilterChange(filter: DiscoverProviderFilter) {
-        if (_uiState.value.selectedProvider != filter) {
-            _uiState.update { it.copy(selectedProvider = filter) }
-        }
     }
 
     fun search(query: String = _uiState.value.query) {
@@ -224,6 +183,7 @@ class DiscoverViewModel @Inject constructor(
                 it.copy(
                     query = query,
                     isLoading = false,
+                    loadingMessage = null,
                     items = emptyList(),
                     errorMessage = null,
                     isOffline = false,
@@ -238,6 +198,8 @@ class DiscoverViewModel @Inject constructor(
                 it.copy(
                     query = query,
                     isLoading = true,
+                    // Picked once per search; stable until completion.
+                    loadingMessage = SearchLoadingMessages.pick(),
                     errorMessage = null,
                     isOffline = false,
                     hasSearched = true
@@ -246,6 +208,9 @@ class DiscoverViewModel @Inject constructor(
 
             val result = try {
                 searchDiscoveryUseCase(trimmed)
+            } catch (e: CancellationException) {
+                // Superseded by a newer search: stay silent, preserve cancellation.
+                throw e
             } catch (e: Exception) {
                 // Should not happen as use case handles, but keep
                 Result.Error(e)
@@ -258,87 +223,29 @@ class DiscoverViewModel @Inject constructor(
                 is Result.Success -> {
                     val items = result.data
 
-                    // Eagerly pre-populate capabilities to prevent UI flicker
-                    val initialFullPlayback = items.filter { item ->
-                        val stream = item.extra["streamUri"] ?: item.extra["streamUrl"] ?: item.extra["audioUrl"]
-                        val caps = item.extra["capabilities"]?.split(",") ?: emptyList()
-                        !stream.isNullOrBlank() ||
-                                caps.contains("STREAM") ||
-                                item.provider.equals("jiosaavn", ignoreCase = true) ||
-                                item.provider.equals("jamendo", ignoreCase = true) ||
-                                item.provider.equals("mp3pm", ignoreCase = true)
-                    }.map { it.identityKey }.toSet()
-
-                    val initialDownloadable = items.filter { item ->
-                        val caps = item.extra["capabilities"]?.split(",") ?: emptyList()
-                        caps.contains("STREAM") ||
-                                item.provider.equals("jiosaavn", ignoreCase = true) ||
-                                item.provider.equals("jamendo", ignoreCase = true) ||
-                                item.provider.equals("mp3pm", ignoreCase = true)
-                    }.map { it.identityKey }.toSet()
-
-                    val initialPreviewPlayback = items.filter { item ->
-                        item.provider.equals("itunes", ignoreCase = true) && item.previewUrl != null
-                    }.map { it.identityKey }.toSet()
+                    // Eagerly pre-populate capabilities to prevent UI flicker.
+                    // Single pass over the result list (was three full passes).
+                    val initial = initialCapabilityIds(items)
 
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            loadingMessage = null,
                             items = items,
                             errorMessage = null,
                             isOffline = false,
-                            fullPlaybackIds = initialFullPlayback,
-                            previewPlaybackIds = initialPreviewPlayback,
-                            downloadableIds = initialDownloadable
+                            fullPlaybackIds = initial.fullPlayback,
+                            previewPlaybackIds = initial.previewPlayback,
+                            downloadableIds = initial.downloadable
                         )
                     }
-                    // Compute download capabilities for each item (authorized vs not)
+                    // Compute download capabilities for each item (authorized vs not).
+                    // Search owns these sets: a new search replaces them.
+                    // Phase 1.5: guard the late enrichment publish so a stale
+                    // search's capabilities can never overwrite a newer search.
+                    val expectedQuery = trimmed
                     launch {
-                        val downloadable = initialDownloadable.toMutableSet()
-                        val fullPlayback = initialFullPlayback.toMutableSet()
-                        val previewPlayback = initialPreviewPlayback.toMutableSet()
-                        val saveable = mutableSetOf<String>()
-                        val saved = mutableSetOf<String>()
-                        for (item in items) {
-                            val key = item.identityKey
-                            // Save is only offered when a registered provider can actually persist
-                            // this item as a library track (see saveTrack).
-                            if (providers.any { it.providerId == item.provider }) {
-                                saveable.add(key)
-                            }
-                            try {
-                                val cap = getDownloadCapabilityUseCase(item)
-                                if (cap is DownloadCapability.Downloadable) {
-                                    downloadable.add(key)
-                                }
-                            } catch (_: Exception) {}
-                            try {
-                                val playbackCap = getPlaybackCapabilityUseCase(item)
-                                when (playbackCap) {
-                                    is PlaybackCapability.FullPlayback -> {
-                                        fullPlayback.add(key)
-                                        previewPlayback.remove(key)
-                                    }
-                                    is PlaybackCapability.PreviewOnly -> {
-                                        if (!fullPlayback.contains(key)) {
-                                            previewPlayback.add(key)
-                                        }
-                                    }
-                                    else -> Unit
-                                }
-                            } catch (_: Exception) {}
-                            try {
-                                val isSaved = savedTrackDataSource.isSaved(item.provider, item.providerItemId)
-                                if (isSaved) saved.add(key)
-                            } catch (_: Exception) {}
-                        }
-                        _uiState.update { it.copy(
-                            downloadableIds = downloadable,
-                            fullPlaybackIds = fullPlayback,
-                            previewPlaybackIds = previewPlayback,
-                            saveableIds = saveable,
-                            savedIds = saved
-                        ) }
+                        enrichItems(items, initial.fullPlayback, initial.downloadable, initial.previewPlayback, expectedQuery)
                     }
                 }
                 is Result.Error -> {
@@ -352,6 +259,7 @@ class DiscoverViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            loadingMessage = null,
                             items = emptyList(),
                             errorMessage = msg,
                             isOffline = isOffline
@@ -367,13 +275,117 @@ class DiscoverViewModel @Inject constructor(
         searchJob?.cancel()
         currentQuery = ""
         stopPreview()
-        _uiState.update {
-            DiscoverUiState(query = "", selectedProvider = it.selectedProvider)
-        }
+        // Fresh search state; the landing prompt needs no preserved content.
+        _uiState.update { DiscoverUiState(query = "") }
     }
 
     fun retry() {
         search(currentQuery)
+    }
+
+    /** Eager capability hints for search results. */
+    private data class InitialCapabilities(
+        val fullPlayback: Set<String>,
+        val downloadable: Set<String>,
+        val previewPlayback: Set<String>
+    )
+
+    /**
+     * Computes eager capability hints in a single pass over [items].
+     * Predicates are identical to the previous three-pass implementation:
+     * full playback = authorized stream present, STREAM capability, or a
+     * full-stream provider; downloadable = STREAM capability or a
+     * full-stream provider; preview = iTunes item with a preview URL.
+     */
+    private fun initialCapabilityIds(items: List<DiscoveryItem>): InitialCapabilities {
+        val fullPlayback = mutableSetOf<String>()
+        val downloadable = mutableSetOf<String>()
+        val previewPlayback = mutableSetOf<String>()
+        for (item in items) {
+            val key = item.identityKey
+            val caps = item.extra["capabilities"]?.split(",") ?: emptyList()
+            val hasStream = !(
+                item.extra["streamUri"] ?: item.extra["streamUrl"] ?: item.extra["audioUrl"]
+                ).isNullOrBlank()
+            val provider = item.provider
+            val isFullStreamProvider = provider.equals("jiosaavn", ignoreCase = true) ||
+                provider.equals("jamendo", ignoreCase = true) ||
+                provider.equals("mp3pm", ignoreCase = true)
+            if (hasStream || caps.contains("STREAM") || isFullStreamProvider) {
+                fullPlayback.add(key)
+            }
+            if (caps.contains("STREAM") || isFullStreamProvider) {
+                downloadable.add(key)
+            }
+            if (provider.equals("itunes", ignoreCase = true) && item.previewUrl != null) {
+                previewPlayback.add(key)
+            }
+        }
+        return InitialCapabilities(fullPlayback, downloadable, previewPlayback)
+    }
+
+    /**
+     * Resolves download/playback/save capabilities per item.
+     * Search owns these sets: a new search replaces them.
+     * Phase 1.5: [expectedQuery] guards the final publish — a stale search's
+     * late enrichment must never overwrite a newer search's capability sets.
+     */
+    private suspend fun enrichItems(
+        items: List<DiscoveryItem>,
+        initialFullPlayback: Set<String>,
+        initialDownloadable: Set<String>,
+        initialPreviewPlayback: Set<String>,
+        expectedQuery: String
+    ) {
+        val downloadable = initialDownloadable.toMutableSet()
+        val fullPlayback = initialFullPlayback.toMutableSet()
+        val previewPlayback = initialPreviewPlayback.toMutableSet()
+        val saveable = mutableSetOf<String>()
+        val saved = mutableSetOf<String>()
+        for (item in items) {
+            val key = item.identityKey
+            // Save is only offered when a registered provider can actually persist
+            // this item as a library track (see saveTrack).
+            if (providers.any { it.providerId == item.provider }) {
+                saveable.add(key)
+            }
+            try {
+                val cap = getDownloadCapabilityUseCase(item)
+                if (cap is DownloadCapability.Downloadable) {
+                    downloadable.add(key)
+                }
+            } catch (_: Exception) {}
+            try {
+                val playbackCap = getPlaybackCapabilityUseCase(item)
+                when (playbackCap) {
+                    is PlaybackCapability.FullPlayback -> {
+                        fullPlayback.add(key)
+                        previewPlayback.remove(key)
+                    }
+                    is PlaybackCapability.PreviewOnly -> {
+                        if (!fullPlayback.contains(key)) {
+                            previewPlayback.add(key)
+                        }
+                    }
+                    else -> Unit
+                }
+            } catch (_: Exception) {}
+            try {
+                val isSaved = savedTrackDataSource.isSaved(item.provider, item.providerItemId)
+                if (isSaved) saved.add(key)
+            } catch (_: Exception) {}
+        }
+        // Stale enrichment must never overwrite a newer search's sets.
+        if (expectedQuery != currentQuery) return
+        _uiState.update {
+            it.copy(
+                downloadableIds = downloadable,
+                fullPlaybackIds = fullPlayback,
+                previewPlaybackIds = previewPlayback,
+                saveableIds = saveable,
+                savedIds = saved
+            )
+        }
     }
 
     fun isDownloadable(item: DiscoveryItem): Boolean =
@@ -408,19 +420,15 @@ class DiscoverViewModel @Inject constructor(
     /**
      * Saves a discovered track to the Arclune library and adds it to the "Bookmarks" playlist.
      * Persists provider identity and metadata for later playback resolution.
+     *
+     * This is the library-save path (bookmark semantics), distinct from playlist
+     * membership: use [addToPlaylist]/[favoriteTrack] for real playlist/Favorites
+     * membership without requiring a download.
      */
     fun saveTrack(item: DiscoveryItem) {
         viewModelScope.launch {
             try {
-                // Find the provider and get the full ProviderTrack or build from item
-                val provider = providers.find { it.providerId.equals(item.provider, ignoreCase = true) }
-                val providerTrack = if (provider != null) {
-                    val trackResult = try { provider.getTrack(item.providerItemId) } catch (_: Exception) { null }
-                    (trackResult as? Result.Success)?.data ?: buildFallbackProviderTrack(item)
-                } else {
-                    buildFallbackProviderTrack(item)
-                }
-
+                val providerTrack = resolveProviderTrack(item)
                 val savedEntityId = savedTrackDataSource.saveTrack(providerTrack)
                 val songMediaId = MediaId("saved_$savedEntityId")
 
@@ -432,9 +440,70 @@ class DiscoverViewModel @Inject constructor(
                 // Add to playlist via UseCase -> Repository -> PlaylistSongDao
                 addSongToPlaylistUseCase(bookmarksPlaylistId, songMediaId)
 
-                _uiState.update { it.copy(savedIds = it.savedIds + item.identityKey + item.providerItemId) }
+                markSaved(item)
             } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * Adds a discovered track directly to any user playlist without downloading.
+     * The track is persisted (stable `provider + providerTrackId` identity) and the
+     * stable `saved_<id>` reference is inserted; duplicates are ignored per the
+     * existing playlist semantics.
+     */
+    fun addToPlaylist(playlistId: Long, item: DiscoveryItem) {
+        viewModelScope.launch {
+            try {
+                val providerTrack = resolveProviderTrack(item)
+                addProviderTrackToPlaylistUseCase(playlistId, providerTrack)
+                markSaved(item)
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Favorites a discovered track without downloading. The track appears in
+     * Favorites (streaming-resolvable) regardless of download state.
+     */
+    fun favoriteTrack(item: DiscoveryItem) {
+        viewModelScope.launch {
+            try {
+                val providerTrack = resolveProviderTrack(item)
+                favoriteProviderTrackUseCase(providerTrack)
+                markSaved(item)
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Creates a new playlist and adds the discovered track to it without downloading.
+     */
+    fun createPlaylistAndAdd(name: String, item: DiscoveryItem) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val newId = createPlaylistUseCase(trimmed)
+                val providerTrack = resolveProviderTrack(item)
+                addProviderTrackToPlaylistUseCase(newId, providerTrack)
+                markSaved(item)
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** Resolves a [DiscoveryItem] to a full [ProviderTrack], preferring the live provider. */
+    private suspend fun resolveProviderTrack(item: DiscoveryItem): ProviderTrack {
+        val provider = providers.find { it.providerId.equals(item.provider, ignoreCase = true) }
+        return if (provider != null) {
+            val trackResult = try { provider.getTrack(item.providerItemId) } catch (_: Exception) { null }
+            (trackResult as? Result.Success)?.data ?: buildFallbackProviderTrack(item)
+        } else {
+            buildFallbackProviderTrack(item)
+        }
+    }
+
+    private fun markSaved(item: DiscoveryItem) {
+        _uiState.update { it.copy(savedIds = it.savedIds + item.identityKey + item.providerItemId) }
     }
 
     /**
