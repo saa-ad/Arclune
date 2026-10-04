@@ -38,8 +38,17 @@ class OpenverseOkHttpClientProvider internal constructor(
     internal val clientId: String,
     internal val clientSecret: String
 ) {
+    // Phase 1.1: the interceptor runs on pooled OkHttp threads and concurrent
+    // searches fan out across them. The cache fields were plain vars, so two
+    // threads could race past the expiry check and fire duplicate token
+    // fetches (each blocking its thread for a full token RTT via runBlocking,
+    // which the blocking interceptor API requires). Volatile + synchronized
+    // double-check keeps exactly one fetch per expiry window.
+    @Volatile
     private var cachedToken: String? = null
+    @Volatile
     private var tokenExpiryEpochMs: Long = 0L
+    private val tokenLock = Any()
     private val signedClient: OkHttpClient by lazy {
         baseClient.newBuilder()
             .addInterceptor { chain ->
@@ -61,14 +70,19 @@ class OpenverseOkHttpClientProvider internal constructor(
         cachedToken?.let {
             if (System.currentTimeMillis() < tokenExpiryEpochMs) return it
         }
-        val response = kotlinx.coroutines.runBlocking {
-            authService.clientToken(clientId = clientId, clientSecret = clientSecret)
+        synchronized(tokenLock) {
+            cachedToken?.let {
+                if (System.currentTimeMillis() < tokenExpiryEpochMs) return it
+            }
+            val response = kotlinx.coroutines.runBlocking {
+                authService.clientToken(clientId = clientId, clientSecret = clientSecret)
+            }
+            val token = response.accessToken ?: throw IllegalStateException("Openverse token request failed")
+            val ttl = response.expiresIn?.takeIf { it > 0 }?.let { it * 1000L } ?: DEFAULT_TTL_MS
+            cachedToken = token
+            tokenExpiryEpochMs = System.currentTimeMillis() + ttl
+            return token
         }
-        val token = response.accessToken ?: throw IllegalStateException("Openverse token request failed")
-        val ttl = response.expiresIn?.takeIf { it > 0 }?.let { it * 1000L } ?: DEFAULT_TTL_MS
-        cachedToken = token
-        tokenExpiryEpochMs = System.currentTimeMillis() + ttl
-        return token
     }
 
     private companion object {

@@ -14,6 +14,7 @@ import com.google.gson.Gson
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -34,10 +35,12 @@ class SavedProviderTrackDataSource @Inject constructor(
      * Reactive stream of currently valid saved provider tracks as playable Songs.
      * Emits a new list whenever the saved tracks table changes.
      */
+    // Phase 1.1: keep mapping off the Main collector for consistency with the
+    // sibling download/media sources (Uri parsing per row, per emission).
     fun observeSavedTracks(): Flow<List<Song>> =
         savedTrackDao.observeAll().map { entities ->
             entities.mapNotNull { it.toSong(providers) }
-        }
+        }.flowOn(ioDispatcher)
 
     /**
      * One-shot snapshot of currently valid saved provider tracks as playable Songs.

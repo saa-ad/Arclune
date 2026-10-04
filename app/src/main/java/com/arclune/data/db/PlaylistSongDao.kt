@@ -59,13 +59,17 @@ interface PlaylistSongDao {
         insert(PlaylistSongEntity(playlistId = playlistId, songId = songId, position = max + 1))
     }
 
+    /**
+     * Database-only cascade delete. Kept in a single Room transaction so the
+     * row removals stay atomic; filesystem deletes intentionally live outside
+     * the transaction (see [deleteSongTransaction]).
+     */
     @Transaction
-    suspend fun deleteSongTransaction(
+    suspend fun deleteSongRecords(
         songId: String,
         downloadId: Long? = null,
         savedTrackId: Long? = null,
-        filePath: String? = null,
-        lyricsPath: String? = null
+        filePath: String? = null
     ) {
         deleteSongFromAllPlaylists(songId)
         deleteFavorite(songId)
@@ -78,6 +82,33 @@ interface PlaylistSongDao {
         }
         if (!filePath.isNullOrBlank()) {
             deleteDownloadByPath(filePath)
+        }
+    }
+
+    /**
+     * Full song deletion: database cascade plus owned-file cleanup.
+     *
+     * Phase 1.1: file I/O used to run *inside* the Room `@Transaction`,
+     * holding the SQLite transaction and Room's single-threaded executor
+     * across blocking filesystem deletes. The DB cascade above stays atomic;
+     * the file deletes now run after commit. Same observable behavior —
+     * rows and files are both removed — without stalling concurrent DAO
+     * writers while scoped storage completes the deletes.
+     */
+    suspend fun deleteSongTransaction(
+        songId: String,
+        downloadId: Long? = null,
+        savedTrackId: Long? = null,
+        filePath: String? = null,
+        lyricsPath: String? = null
+    ) {
+        deleteSongRecords(
+            songId = songId,
+            downloadId = downloadId,
+            savedTrackId = savedTrackId,
+            filePath = filePath
+        )
+        if (!filePath.isNullOrBlank()) {
             val file = java.io.File(filePath)
             if (file.exists()) {
                 file.delete()

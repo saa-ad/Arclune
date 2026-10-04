@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,11 +53,14 @@ class DownloadRepositoryImpl @Inject constructor(
         }
     }
 
+    // Phase 1.1: toDomain() probes File.exists/isFile/length per row. The DAO
+    // re-emits on every progress tick, so without flowOn this stats the
+    // filesystem on the Main collector at I/O rate during active downloads.
     override fun observeDownloads(): Flow<List<Download>> =
-        downloadDao.observeAll().map { list -> list.map { it.toDomain() } }
+        downloadDao.observeAll().map { list -> list.map { it.toDomain() } }.flowOn(ioDispatcher)
 
     override fun observeDownload(id: Long): Flow<Download?> =
-        downloadDao.observeById(id).map { it?.toDomain() }
+        downloadDao.observeById(id).map { it?.toDomain() }.flowOn(ioDispatcher)
 
     override suspend fun getDownloadCapability(item: DiscoveryItem): DownloadCapability =
         withContext(ioDispatcher) {

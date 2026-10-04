@@ -25,6 +25,8 @@ import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
@@ -155,8 +157,18 @@ class LibraryViewModel @Inject constructor(
                 ) { songs, playlists ->
                     songs to playlists
                 }.collect { (songs, playlists) ->
-                    val albums = LocalMusicSource.deriveAlbums(songs)
-                    val artists = LocalMusicSource.deriveArtists(songs)
+                    // Phase 1.1: groupBy + multi-sort over the full library per
+                    // emission. CPU-bound (HomeViewModel already does this on
+                    // IO); keep it off Main, publish the result back on Main.
+                    val sortOption = _uiState.value.sortOption
+                    val derived = withContext(Dispatchers.Default) {
+                        Triple(
+                            LocalMusicSource.deriveAlbums(songs),
+                            LocalMusicSource.deriveArtists(songs),
+                            sortSongs(songs, sortOption)
+                        )
+                    }
+                    val (albums, artists, sortedSongs) = derived
 
                     if (songs.isEmpty() && playlists.isEmpty()) {
                         _uiState.update {
@@ -166,7 +178,6 @@ class LibraryViewModel @Inject constructor(
                             )
                         }
                     } else {
-                        val sortedSongs = sortSongs(songs, _uiState.value.sortOption)
                         _uiState.update {
                             it.copy(
                                 contentState = LibraryContentState.Loaded(

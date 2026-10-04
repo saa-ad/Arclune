@@ -19,6 +19,7 @@ import com.arclune.domain.repository.MusicRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,6 +60,11 @@ class MusicRepositoryImpl @Inject constructor(
      * ARCLUNE downloads, and saved provider tracks. Re-emits whenever any source changes.
      * Aggressively deduplicates local duplicates so they merge into a single UI item.
      */
+    // Phase 1.1: the aggressive O(n²) dedupe runs per union emission. All
+    // collectors are Main (stateIn(viewModelScope)), so without flowOn every
+    // MediaStore/download/save change would sort the whole library on the UI
+    // thread. Upstream sources already confine their own I/O to IO; the union
+    // transform itself is CPU-bound and belongs on Default.
     override fun getSongs(): Flow<List<Song>> =
         combine(
             localMusicSource.observeSongs(),
@@ -66,22 +72,22 @@ class MusicRepositoryImpl @Inject constructor(
             savedProviderTrackDataSource.observeSavedTracks()
         ) { deviceSongs, downloadedSongs, savedTracks ->
             DownloadedMediaDataSource.deduplicateLibrarySongs(deviceSongs + downloadedSongs + savedTracks)
-        }
+        }.flowOn(Dispatchers.Default)
 
     override fun getAlbums(): Flow<List<Album>> =
         getSongs().map { songs ->
             LocalMusicSource.deriveAlbums(songs)
-        }
+        }.flowOn(Dispatchers.Default)
 
     override fun getArtists(): Flow<List<Artist>> =
         getSongs().map { songs ->
             LocalMusicSource.deriveArtists(songs)
-        }
+        }.flowOn(Dispatchers.Default)
 
     override fun searchSongs(query: String): Flow<List<Song>> =
         getSongs().map { songs ->
             LocalMusicSource.searchSongs(songs, query)
-        }
+        }.flowOn(Dispatchers.Default)
 
     override fun getPlaylists(): Flow<List<Playlist>> =
         playlistDao.observePlaylistsWithCounts().map { list ->
@@ -105,6 +111,9 @@ class MusicRepositoryImpl @Inject constructor(
      * Recently played songs, resolved against the unified library so that
      * ARCLUNE downloads and saved provider tracks appear correctly in history surfaces.
      */
+    // Phase 1.1: this map performs snapshot I/O (device/download/saved) plus a
+    // full-library dedupe per history emission (i.e. on every played track).
+    // Confined to IO so Main collectors never orchestrate that fan-in.
     override fun getRecentlyPlayedSongs(): Flow<List<Song>> =
         historyDao.observeRecentSongIds(50).map { ids ->
             if (ids.isEmpty()) emptyList()
@@ -116,7 +125,7 @@ class MusicRepositoryImpl @Inject constructor(
                 val map = allSongs.associateBy { it.id.value }
                 ids.mapNotNull { map[it] }
             }
-        }
+        }.flowOn(Dispatchers.IO)
 
     override suspend fun toggleFavorite(songId: MediaId): Boolean {
         val id = songId.value
@@ -154,6 +163,9 @@ class MusicRepositoryImpl @Inject constructor(
      * A stale reference (song deleted from device or download removed) is silently
      * dropped (mapNotNull), consistent with the existing Phase 7 behavior.
      */
+    // Phase 1.1: map-building plus suspend stale-ref hydration per emission.
+    // The inner DAO calls already hop to IO internally; flowOn keeps the
+    // orchestration itself off the Main collector.
     override fun getPlaylistSongs(playlistId: Long): Flow<List<Song>> =
         combine(
             playlistSongDao.observeSongs(playlistId),
@@ -169,7 +181,7 @@ class MusicRepositoryImpl @Inject constructor(
                     map[entity.songId] ?: providerTrackMap[entity.songId] ?: providerCompositeMap[entity.songId]
                 }
             }
-        }
+        }.flowOn(Dispatchers.IO)
 
     suspend fun getPlaylistSongIds(playlistId: Long): List<String> =
         playlistSongDao.getSongs(playlistId).map { it.songId }

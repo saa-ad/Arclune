@@ -217,7 +217,14 @@ fun PlaylistDetailScreen(
                 containerColor = ArcluneTheme.colors.secondaryBg,
                 title = { Text("Add songs", color = ArcluneTheme.colors.textPrimary) },
                 text = {
-                    val available = allSongs.filter { s -> uiState.songs.none { it.id == s.id } }
+                    // Phase 1.1: the O(library × playlist) exclusion filter is a
+                    // pure function of the two lists — memoize it so every
+                    // recomposition while the dialog is open (progress ticks,
+                    // playback ticks) doesn't re-run the scan on Main.
+                    val playlistSongs = uiState.songs
+                    val available = remember(allSongs, playlistSongs) {
+                        allSongs.filter { s -> playlistSongs.none { it.id == s.id } }
+                    }
                     if (available.isEmpty()) {
                         Text("All songs already in playlist", color = ArcluneTheme.colors.textMuted)
                     } else {

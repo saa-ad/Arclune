@@ -117,11 +117,15 @@ class LyricsRepositoryImpl internal constructor(
     )
 
     // Legacy 4-parameter test constructor for word-level JSON tests
+    // Phase 1.1: accepts an overridable ioDispatcher (default real IO, as in
+    // production) so virtual-time tests can inject their test dispatcher
+    // instead of depending on getLyrics running inline on the caller.
     internal constructor(
         lrcContentProvider: suspend (Song) -> String?,
         jsonContentProvider: suspend (Song) -> String?,
         lrcParser: LrcParser,
-        jsonParser: LyricsJsonParser
+        jsonParser: LyricsJsonParser,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     ) : this(
         lrcContentProvider = lrcContentProvider,
         jsonContentProvider = jsonContentProvider,
@@ -135,7 +139,7 @@ class LyricsRepositoryImpl internal constructor(
         jamendoLyricsProvider = null,
         lyricsDao = null,
         gson = Gson(),
-        ioDispatcher = Dispatchers.IO
+        ioDispatcher = ioDispatcher
     )
 
     // Secondary test constructor for backward compatibility with existing unit tests
@@ -237,10 +241,12 @@ class LyricsRepositoryImpl internal constructor(
     private val _lyricsState = MutableStateFlow<LyricsState>(LyricsState.Unavailable)
     override val lyricsState: StateFlow<LyricsState> = _lyricsState.asStateFlow()
 
-    // In-memory cache for parsed local song lyrics
-    private val lyricsCache = mutableMapOf<String, List<LyricsLine>>()
-    // In-memory per-song playback offset adjustments
-    private val offsetCache = mutableMapOf<String, Long>()
+    // In-memory cache for parsed local song lyrics.
+    // Phase 1.1: ConcurrentHashMap — getLyrics used to run on the Main caller
+    // while resolveLyrics/cacheAndEmit wrote from IO, racing on a plain map.
+    private val lyricsCache = java.util.concurrent.ConcurrentHashMap<String, List<LyricsLine>>()
+    // In-memory per-song playback offset adjustments (same cross-thread shape).
+    private val offsetCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val jsonLyricsParser = JsonLyricsParser()
     private val enhancedLrcParser = EnhancedLrcParser()
@@ -659,8 +665,11 @@ class LyricsRepositoryImpl internal constructor(
      * line-level LRC when JSON is absent; and falls back to universal waterfall
      * resolution when local sidecars are absent.
      */
-    override suspend fun getLyrics(song: Song): List<LyricsLine> {
-        lyricsCache[song.id.value]?.let { return it }
+    override suspend fun getLyrics(song: Song): List<LyricsLine> = withContext(ioDispatcher) {
+        // Phase 1.1: the JSON/LRC regex-heavy parsing below ran on the Main
+        // caller (viewModelScope). Reads are already IO inside the providers;
+        // the parse itself is CPU and belongs here with the rest of the repo.
+        lyricsCache[song.id.value]?.let { return@withContext it }
 
         // Strategy A: Word-level JSON sidecar
         val jsonContent = try {
@@ -673,7 +682,7 @@ class LyricsRepositoryImpl internal constructor(
             val jsonLyrics = jsonParser.parse(jsonContent)
             if (jsonLyrics.isNotEmpty()) {
                 lyricsCache[song.id.value] = jsonLyrics
-                return jsonLyrics
+                return@withContext jsonLyrics
             }
         }
 
@@ -682,7 +691,7 @@ class LyricsRepositoryImpl internal constructor(
         val lyrics = lrcParser.parse(content)
         if (lyrics.isNotEmpty()) {
             lyricsCache[song.id.value] = lyrics
-            return lyrics
+            return@withContext lyrics
         }
 
         // Strategy C: Universal waterfall resolution (covers local MP3s, downloads, and online streams)
@@ -713,10 +722,10 @@ class LyricsRepositoryImpl internal constructor(
         }
         if (converted.isNotEmpty()) {
             lyricsCache[song.id.value] = converted
-            return converted
+            return@withContext converted
         }
 
-        return emptyList()
+        emptyList()
     }
 
     override suspend fun getLyricsOffsetMs(songId: String): Long = withContext(ioDispatcher) {

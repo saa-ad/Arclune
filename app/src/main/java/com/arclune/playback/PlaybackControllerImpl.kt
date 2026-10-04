@@ -201,12 +201,17 @@ class PlaybackControllerImpl @Inject constructor(
         if (songs.isEmpty()) return
         // Resolve any saved provider tracks to get playable URIs
         val resolvedSongs = songResolver.resolveQueue(songs)
+        // Phase 1.1: MediaItem mapping allocates a Bundle + extras per item.
+        // For large queues that is 50-150ms of CPU — build it off Main and
+        // enter the Main block only for the controller IPC sequence.
+        val mediaItems = withContext(ioDispatcher) {
+            resolvedSongs.map { SongMediaItemMapper.toMediaItem(it) }
+        }
         withContext(mainDispatcher) {
             val controller = getController()
             val safeStartIndex = startIndex.coerceIn(0, resolvedSongs.lastIndex)
             queueManager.setQueue(resolvedSongs, safeStartIndex)
 
-            val mediaItems = resolvedSongs.map { SongMediaItemMapper.toMediaItem(it) }
             controller.setMediaItems(mediaItems, safeStartIndex, 0L)
             controller.prepare()
             controller.play()
@@ -270,22 +275,34 @@ class PlaybackControllerImpl @Inject constructor(
         }
     }
 
+    // Phase 1.1: getController() throws when the service connection fails
+    // (cold start race, dead service). These fire-and-forget launches run on
+    // a SupervisorJob scope, so a throw here used to crash the process on a
+    // routine Shuffle tap. Swallow-and-log: playback state simply stays put.
     override fun toggleShuffle() {
         scope.launch {
-            val controller = mediaController ?: getController()
-            val newShuffle = !controller.shuffleModeEnabled
-            controller.shuffleModeEnabled = newShuffle
-            prefs.edit().putBoolean("shuffle_mode", newShuffle).apply()
-            updateStateFromPlayer(controller)
+            try {
+                val controller = mediaController ?: getController()
+                val newShuffle = !controller.shuffleModeEnabled
+                controller.shuffleModeEnabled = newShuffle
+                prefs.edit().putBoolean("shuffle_mode", newShuffle).apply()
+                updateStateFromPlayer(controller)
+            } catch (e: Exception) {
+                android.util.Log.w("PlaybackController", "toggleShuffle: controller unavailable", e)
+            }
         }
     }
 
     override fun setShuffleModeEnabled(enabled: Boolean) {
         scope.launch {
-            val controller = mediaController ?: getController()
-            controller.shuffleModeEnabled = enabled
-            prefs.edit().putBoolean("shuffle_mode", enabled).apply()
-            updateStateFromPlayer(controller)
+            try {
+                val controller = mediaController ?: getController()
+                controller.shuffleModeEnabled = enabled
+                prefs.edit().putBoolean("shuffle_mode", enabled).apply()
+                updateStateFromPlayer(controller)
+            } catch (e: Exception) {
+                android.util.Log.w("PlaybackController", "setShuffleModeEnabled: controller unavailable", e)
+            }
         }
     }
 

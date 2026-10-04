@@ -11,6 +11,7 @@ import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,10 +44,13 @@ class DownloadedMediaDataSource @Inject constructor(
      * Reactive stream of currently valid downloaded songs.
      * Emits a new list whenever the downloads table changes.
      */
+    // Phase 1.1: toSong() performs File.exists/length probes plus a parent-chain
+    // cover-dir walk per entity. Confined to IO so progress/status emissions
+    // (which re-emit per download tick) never stat the filesystem on Main.
     fun observeDownloadedSongs(): Flow<List<Song>> =
         downloadDao.observeAll().map { entities ->
             entities.mapNotNull { it.toSong() }.deduplicateSongs()
-        }
+        }.flowOn(ioDispatcher)
 
     /**
      * One-shot snapshot of currently valid downloaded songs.

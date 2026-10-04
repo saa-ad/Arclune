@@ -96,6 +96,11 @@ class MainPlayerViewModel @Inject constructor(
     // ── Lyrics sync offset state (Task 2) ───────────────────────────────────────
     private val _syncOffsetMs = MutableStateFlow(0L)
     val syncOffsetMs: StateFlow<Long> = _syncOffsetMs.asStateFlow()
+    // Phase 1.1: the sync slider emits onValueChange per drag tick (~60Hz) and
+    // each tick used to fire its own Room write. The UI state still updates
+    // synchronously; only the persistence is debounced so a drag persists one
+    // final write instead of N concurrent ones.
+    private var syncOffsetPersistJob: Job? = null
 
     fun setSyncOffsetMs(offsetMs: Long) {
         val clamped = offsetMs.coerceIn(-5000L, 5000L)
@@ -106,8 +111,12 @@ class MainPlayerViewModel @Inject constructor(
             currentSong.title,
             currentSong.artist
         )
-        viewModelScope.launch {
-            lyricsRepository.setLyricsOffsetMs(deterministicKey, clamped)
+        syncOffsetPersistJob?.cancel()
+        syncOffsetPersistJob = viewModelScope.launch {
+            delay(300L)
+            try {
+                lyricsRepository.setLyricsOffsetMs(deterministicKey, _syncOffsetMs.value)
+            } catch (_: Exception) {}
         }
     }
 

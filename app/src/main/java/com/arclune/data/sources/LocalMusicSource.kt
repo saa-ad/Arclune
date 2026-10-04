@@ -5,10 +5,13 @@ import com.arclune.data.media.MediaStoreDataSource
 import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
 import com.arclune.domain.model.Song
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,19 +32,25 @@ class LocalMusicSource internal constructor(
 
     override suspend fun getSongs(): List<Song> = getSongs(forceRefresh = false)
 
-    suspend fun getSongs(forceRefresh: Boolean = false): List<Song> = mutex.withLock {
-        if (!forceRefresh && cachedSongs != null) {
-            return@withLock filterExistingFiles(cachedSongs!!)
+    // Phase 1.1 (Threading & ANR hardening): File.exists() probes below perform
+    // filesystem syscalls, so the whole read path is confined to Dispatchers.IO.
+    // Collectors are viewModelScope (Main); without this, every library emission
+    // would run N file stats on the UI thread.
+    suspend fun getSongs(forceRefresh: Boolean = false): List<Song> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (!forceRefresh && cachedSongs != null) {
+                return@withLock filterExistingFiles(cachedSongs!!)
+            }
+            val songs = mediaStoreDataSource?.querySongs().orEmpty()
+            val filtered = filterExistingFiles(songs)
+            cachedSongs = filtered
+            filtered
         }
-        val songs = mediaStoreDataSource?.querySongs().orEmpty()
-        val filtered = filterExistingFiles(songs)
-        cachedSongs = filtered
-        filtered
     }
 
     fun observeSongs(): kotlinx.coroutines.flow.Flow<List<Song>> = refreshTrigger.map {
         getSongs(forceRefresh = it > 0L)
-    }
+    }.flowOn(Dispatchers.IO)
 
     private fun filterExistingFiles(songs: List<Song>): List<Song> {
         return songs.filter { song ->
