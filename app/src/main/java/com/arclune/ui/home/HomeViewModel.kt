@@ -58,6 +58,8 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(HomeUiState(isLoading = true))
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     val favoriteSongIds: StateFlow<Set<MediaId>> = musicRepository.getFavoriteSongIds()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
@@ -158,12 +160,19 @@ class HomeViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, hasPermission = true) }
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val songs = getSongsUseCase().first()
                 val albums = LocalMusicSource.deriveAlbums(songs)
                 val artists = LocalMusicSource.deriveArtists(songs)
-                val recentlyPlayed = try { getRecentlyPlayedUseCase().first().take(10) } catch (_: Exception) { emptyList() }
+                val recentlyPlayed = try {
+                    getRecentlyPlayedUseCase().first().take(10)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
 
                 val recentlyAdded = songs.sortedByDescending { it.dateAdded }.take(5)
                 // Albums stay intentionally compact on Home; the full
@@ -184,6 +193,8 @@ class HomeViewModel @Inject constructor(
                         artists = topArtists
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
                 _uiState.update { it.copy(isLoading = false) }
             }

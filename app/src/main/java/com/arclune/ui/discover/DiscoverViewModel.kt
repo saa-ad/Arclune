@@ -354,6 +354,8 @@ class DiscoverViewModel @Inject constructor(
                 if (cap is DownloadCapability.Downloadable) {
                     downloadable.add(key)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
             try {
                 val playbackCap = getPlaybackCapabilityUseCase(item)
@@ -369,10 +371,14 @@ class DiscoverViewModel @Inject constructor(
                     }
                     else -> Unit
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
             try {
                 val isSaved = savedTrackDataSource.isSaved(item.provider, item.providerItemId)
                 if (isSaved) saved.add(key)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {}
         }
         // Stale enrichment must never overwrite a newer search's sets.

@@ -1,6 +1,8 @@
 package com.arclune.data.repository
 
+import android.net.Uri
 import com.arclune.core.model.MediaId
+import com.arclune.data.db.DownloadEntity
 import com.arclune.data.db.FavoriteDao
 import com.arclune.data.db.FavoriteEntity
 import com.arclune.data.db.HistoryDao
@@ -15,6 +17,7 @@ import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
 import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.MusicRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -110,6 +114,13 @@ class MusicRepositoryImpl @Inject constructor(
     /**
      * Recently played songs, resolved against the unified library so that
      * ARCLUNE downloads and saved provider tracks appear correctly in history surfaces.
+     *
+     * Streamed playback records stable `saved_<id>` rows (see
+     * PersistStreamedSongUseCase). When that song is later downloaded, the
+     * library dedupe prefers the download representative and the raw
+     * `saved_<id>` no longer hits the id map — the provider-identity
+     * fallback below resolves it to the surviving representative instead,
+     * so the same logical song stays in history across stream → download.
      */
     // Phase 1.1: this map performs snapshot I/O (device/download/saved) plus a
     // full-library dedupe per history emission (i.e. on every played track).
@@ -118,14 +129,57 @@ class MusicRepositoryImpl @Inject constructor(
         historyDao.observeRecentSongIds(50).map { ids ->
             if (ids.isEmpty()) emptyList()
             else {
-                val device = try { localMusicSource.getSongs() } catch (_: Exception) { emptyList() }
-                val downloaded = try { downloadedMediaDataSource.getDownloadedSongs() } catch (_: Exception) { emptyList() }
-                val saved = try { savedProviderTrackDataSource.getSavedTracks() } catch (_: Exception) { emptyList() }
+                val device = try { localMusicSource.getSongs() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+                val downloaded = try { downloadedMediaDataSource.getDownloadedSongs() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+                val saved = try { savedProviderTrackDataSource.getSavedTracks() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
                 val allSongs = DownloadedMediaDataSource.deduplicateLibrarySongs(device + downloaded + saved)
                 val map = allSongs.associateBy { it.id.value }
-                ids.mapNotNull { map[it] }
+                val byProvider = mutableMapOf<String, Song>()
+                for (song in allSongs) {
+                    val provider = song.providerId?.takeIf { it.isNotBlank() }?.lowercase() ?: continue
+                    val track = song.providerTrackId?.takeIf { it.isNotBlank() } ?: continue
+                    byProvider.putIfAbsent("$provider:$track", song)
+                }
+                ids.mapNotNull { id ->
+                    map[id] ?: resolveStreamedIdentity(id)?.let { byProvider[it] }
+                }
             }
         }.flowOn(Dispatchers.IO)
+
+    /**
+     * Maps a history row recorded for stream playback to the logical
+     * provider identity (`provider:track`, lowercase provider) used by
+     * [getRecentlyPlayedSongs]' fallback index. Returns null for plain
+     * library ids, which resolve directly.
+     */
+    private suspend fun resolveStreamedIdentity(historyId: String): String? {
+        // Transient queue ids: "full:<provider>:<track>" / "preview:<provider>:<track>".
+        for (prefix in listOf("full:", "preview:")) {
+            if (historyId.startsWith(prefix)) {
+                val rest = historyId.removePrefix(prefix)
+                val provider = rest.substringBefore(":")
+                val track = rest.substringAfter(":", "")
+                if (provider.isBlank() || track.isBlank()) return null
+                return "${provider.lowercase()}:$track"
+            }
+        }
+        // Auto-persisted streams record saved_<dbid>; look up the saved
+        // entity to recover its provider identity.
+        if (historyId.startsWith("saved_")) {
+            val dbId = historyId.removePrefix("saved_").toLongOrNull() ?: return null
+            return try {
+                val saved = savedProviderTrackDataSource.getSavedTrackById(dbId) ?: return null
+                val provider = saved.providerId?.takeIf { it.isNotBlank() }?.lowercase() ?: return null
+                val track = saved.providerTrackId?.takeIf { it.isNotBlank() } ?: return null
+                "$provider:$track"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return null
+    }
 
     override suspend fun toggleFavorite(songId: MediaId): Boolean {
         val id = songId.value
@@ -160,8 +214,14 @@ class MusicRepositoryImpl @Inject constructor(
 
     /**
      * Playlist songs resolved against the unified library (device + downloaded + saved provider tracks).
-     * A stale reference (song deleted from device or download removed) is silently
-     * dropped (mapNotNull), consistent with the existing Phase 7 behavior.
+     *
+     * PLAYLIST MEMBERSHIP != DOWNLOAD STATE: a playlist item is representable whether the
+     * track was never downloaded (saved provider metadata), is downloaded (local file), or
+     * was downloaded and the local file is gone (download record retained → streaming
+     * fallback via the stable provider identity). Rows are never deleted merely because a
+     * local file is absent; only references with no recoverable metadata at all
+     * (deleted device file, removed download record) are dropped from the hydrated view —
+     * the `playlist_songs` row itself is retained.
      */
     // Phase 1.1: map-building plus suspend stale-ref hydration per emission.
     // The inner DAO calls already hop to IO internally; flowOn keeps the
@@ -179,9 +239,68 @@ class MusicRepositoryImpl @Inject constructor(
                     .associateBy { "${it.providerId}:${it.providerTrackId}" }
                 playlistEntities.mapNotNull { entity ->
                     map[entity.songId] ?: providerTrackMap[entity.songId] ?: providerCompositeMap[entity.songId]
+                    ?: resolveStalePlaylistRef(entity.songId)
                 }
             }
         }.flowOn(Dispatchers.IO)
+
+    /**
+     * Recovers a playlist reference that is absent from the live unified library.
+     *
+     * - `saved_<id>`: saved provider track reachable directly (flow-timing safety net).
+     * - `download_<id>`: download record exists but the file is gone/incomplete →
+     *   streaming placeholder built from the retained download metadata, carrying the
+     *   stable provider identity with [Uri.EMPTY] so the playback resolver streams it
+     *   and the UI never reports it as downloaded.
+     *
+     * Returns null only when no metadata survives (row deleted); the playlist row itself
+     * is left untouched.
+     */
+    private suspend fun resolveStalePlaylistRef(songId: String): Song? {
+        return try {
+            when {
+                songId.startsWith("saved_") -> {
+                    val savedId = songId.removePrefix("saved_").toLongOrNull() ?: return null
+                    savedProviderTrackDataSource.getSavedTrackById(savedId)
+                }
+                songId.startsWith("download_") -> {
+                    val downloadId =
+                        DownloadedMediaDataSource.downloadIdFromSongId(MediaId(songId)) ?: return null
+                    val entity = downloadedMediaDataSource.getDownloadEntity(downloadId) ?: return null
+                    entity.toStreamingFallback()
+                }
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun DownloadEntity.toStreamingFallback(): Song {
+        val artUri = artworkUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+            ?: localArtworkUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        return Song(
+            id = MediaId("download_$id"),
+            title = title.ifBlank { "Unknown Title" },
+            artist = artist.ifBlank { "Unknown Artist" },
+            album = album?.takeIf { it.isNotBlank() } ?: "Unknown Album",
+            durationMs = durationMs,
+            source = SongSource.ARCLUNE_DOWNLOAD,
+            uri = Uri.EMPTY, // No valid local file: resolver falls back to provider streaming.
+            artworkUri = artUri,
+            lyricsUri = null,
+            trackNumber = 0,
+            year = 0,
+            dateAdded = createdAt,
+            sizeBytes = 0L,
+            displayName = title,
+            relativePath = null,
+            providerId = provider.takeIf { it.isNotBlank() },
+            providerTrackId = providerItemId.takeIf { it.isNotBlank() }
+        )
+    }
 
     suspend fun getPlaylistSongIds(playlistId: Long): List<String> =
         playlistSongDao.getSongs(playlistId).map { it.songId }

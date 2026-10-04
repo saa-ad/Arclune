@@ -128,6 +128,8 @@ class MediaStoreDataSource @Inject constructor(
                     }
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: SecurityException) {
             throw e
         } catch (e: Exception) {
