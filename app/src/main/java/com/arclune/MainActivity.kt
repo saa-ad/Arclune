@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -29,9 +30,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Native starting window (Theme.Arclune.Starting): static Midnight +
+        // Arclune mark, system-rendered before Compose exists. Exits on the
+        // first frame. No keep condition: zero added delay.
+        installSplashScreen()
         enableEdgeToEdge()
 
+        val verification = com.arclune.security.ReleaseCertificateVerifier.verify(this)
+        if (verification is com.arclune.security.ReleaseCertificateVerifier.VerificationResult.Failure) {
+            setContent {
+                com.arclune.security.IntegrityFailureScreen()
+            }
+            return
+        }
+
         lifecycleScope.launch(Dispatchers.IO) {
+
             try {
                 downloadReconciler.reconcile()
             } catch (e: Exception) {

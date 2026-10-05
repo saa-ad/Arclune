@@ -20,6 +20,9 @@ class ArcluneApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        if (com.arclune.security.ReleaseCertificateVerifier.verify(this) is com.arclune.security.ReleaseCertificateVerifier.VerificationResult.Failure) {
+            return
+        }
         // The manifest removes androidx.startup's InitializationProvider so that Hilt
         // has fully injected workerFactory before WorkManager starts. Because nothing
         // else initializes WorkManager eagerly, the default (non-Hilt) WorkerFactory
@@ -32,4 +35,5 @@ class ArcluneApplication : Application(), Configuration.Provider {
                 .build()
         )
     }
+
 }
