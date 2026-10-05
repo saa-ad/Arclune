@@ -16,3 +16,10 @@ backend/node_modules/
 backend/dist/
 lyrics-source/
 lyrics-work/
+
+# Release keystore & signing secrets
+*.jks
+*.keystore
+keystore/
+signing.properties
+Arclune V1/

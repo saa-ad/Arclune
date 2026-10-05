@@ -28,7 +28,9 @@ android {
             ?: ""
 
     defaultConfig {
-        applicationId = "com.arclune"
+        // Redesign branch identity: installs alongside stable (com.arclune).
+        // Namespace (source/build) is intentionally left as com.arclune.
+        applicationId = "com.arclune.redesigned"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -43,6 +45,39 @@ android {
         }
     }
 
+    val releaseStoreFilePath =
+        System.getenv("ARCLUNE_RELEASE_STORE_FILE")
+            ?: localProperties.getProperty("releaseStoreFile")
+    val releaseStorePassword =
+        System.getenv("ARCLUNE_RELEASE_STORE_PASSWORD")
+            ?: localProperties.getProperty("releaseStorePassword")
+    val releaseKeyAlias =
+        System.getenv("ARCLUNE_RELEASE_KEY_ALIAS")
+            ?: localProperties.getProperty("releaseKeyAlias")
+    val releaseKeyPassword =
+        System.getenv("ARCLUNE_RELEASE_KEY_PASSWORD")
+            ?: localProperties.getProperty("releaseKeyPassword")
+
+    signingConfigs {
+        create("release") {
+            val storePath = releaseStoreFilePath?.trim()
+            val resolvedStoreFile = storePath?.let { path ->
+                val f = file(path)
+                if (f.exists()) f else rootProject.file(path)
+            }
+            if (resolvedStoreFile != null && resolvedStoreFile.exists() &&
+                !releaseStorePassword.isNullOrBlank() &&
+                !releaseKeyAlias.isNullOrBlank() &&
+                !releaseKeyPassword.isNullOrBlank()
+            ) {
+                storeFile = resolvedStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -50,12 +85,37 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
+            // No applicationIdSuffix: the debug APK must install as
+            // com.arclune.redesigned exactly (side-by-side with stable).
         }
     }
+
+    gradle.taskGraph.whenReady {
+        val isReleaseBuild = allTasks.any { task ->
+            task.name.contains("Release", ignoreCase = true) &&
+                (task.name.startsWith("assemble") || task.name.startsWith("package") || task.name.startsWith("bundle"))
+        }
+        if (isReleaseBuild) {
+            val releaseConfig = signingConfigs.getByName("release")
+            if (releaseConfig.storeFile == null || !releaseConfig.storeFile!!.exists() ||
+                releaseConfig.storePassword.isNullOrBlank() ||
+                releaseConfig.keyAlias.isNullOrBlank() ||
+                releaseConfig.keyPassword.isNullOrBlank()
+            ) {
+                throw GradleException(
+                    "Release signing credentials missing or incomplete. " +
+                        "Configure ARCLUNE_RELEASE_STORE_FILE, ARCLUNE_RELEASE_STORE_PASSWORD, " +
+                        "ARCLUNE_RELEASE_KEY_ALIAS, ARCLUNE_RELEASE_KEY_PASSWORD via environment variables " +
+                        "or releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword in local.properties."
+                )
+            }
+        }
+    }
+
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -89,6 +149,10 @@ android {
 dependencies {
     // Core Android & Lifecycle
     implementation("androidx.core:core-ktx:1.13.1")
+    // Cold-start window control: neutralizes the Android 12+ system splash icon
+    // (which otherwise centers the launcher logo until the first frame).
+    // No branding, no delay — exit happens on first Compose frame.
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
