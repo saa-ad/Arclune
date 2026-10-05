@@ -309,4 +309,133 @@ class UnifiedMusicRepositoryTest {
 
         assertThat(ids).containsNoDuplicates()
     }
+
+    // ── Streamed-song parity: saved tracks join library + history ───────────
+
+    private fun savedStreamSong() = Song(
+        id = MediaId("saved_7"),
+        title = "Jam Track",
+        artist = "Artist",
+        album = "Album",
+        durationMs = 180000L,
+        source = SongSource.ARCLUNE_DOWNLOAD,
+        uri = dummyUri,
+        providerId = "jamendo",
+        providerTrackId = "j1"
+    )
+
+    private fun downloadedSameSong() = Song(
+        id = MediaId("download_11"),
+        title = "Jam Track",
+        artist = "Artist",
+        album = "Album",
+        durationMs = 180000L,
+        source = SongSource.ARCLUNE_DOWNLOAD,
+        uri = dummyUri,
+        providerId = "jamendo",
+        providerTrackId = "j1"
+    )
+
+    @Test
+    fun getSongs_savedStreamJoinsLibraryArtistAndAlbum() = runTest {
+        whenever(savedProviderTrackDataSource.observeSavedTracks())
+            .thenReturn(flowOf(listOf(savedStreamSong())))
+
+        val songs = repository.getSongs().first()
+        assertThat(songs.map { it.id.value }).contains("saved_7")
+
+        val artists = repository.getArtists().first()
+        assertThat(artists.map { it.name }).contains("Artist")
+
+        val albums = repository.getAlbums().first()
+        assertThat(albums.map { it.title }).contains("Album")
+    }
+
+    @Test
+    fun getRecentlyPlayedSongs_savedStreamIdResolvesDirectly() = runTest {
+        whenever(historyDao.observeRecentSongIds(50))
+            .thenReturn(flowOf(listOf("saved_7")))
+        whenever(downloadedMediaDataSource.getDownloadedSongs())
+            .thenReturn(emptyList())
+        whenever(savedProviderTrackDataSource.getSavedTracks())
+            .thenReturn(listOf(savedStreamSong()))
+
+        val recent = repository.getRecentlyPlayedSongs().first()
+
+        assertThat(recent).hasSize(1)
+        assertThat(recent[0].id.value).isEqualTo("saved_7")
+    }
+
+    @Test
+    fun getRecentlyPlayedSongs_savedIdSurvivesLaterDownload() = runTest {
+        // Stream recorded as saved_7; the same song is downloaded afterwards.
+        // Library dedupe prefers the download representative — history must
+        // follow it instead of dropping the row (same logical song).
+        whenever(historyDao.observeRecentSongIds(50))
+            .thenReturn(flowOf(listOf("saved_7")))
+        whenever(downloadedMediaDataSource.getDownloadedSongs())
+            .thenReturn(listOf(downloadedSameSong()))
+        whenever(savedProviderTrackDataSource.getSavedTracks())
+            .thenReturn(listOf(savedStreamSong()))
+        whenever(savedProviderTrackDataSource.getSavedTrackById(7L))
+            .thenReturn(savedStreamSong())
+
+        val recent = repository.getRecentlyPlayedSongs().first()
+
+        assertThat(recent).hasSize(1)
+        assertThat(recent[0].id.value).isEqualTo("download_11")
+        assertThat(recent[0].title).isEqualTo("Jam Track")
+    }
+
+    @Test
+    fun getRecentlyPlayedSongs_transientStreamIdResolvesByProviderIdentity() = runTest {
+        whenever(historyDao.observeRecentSongIds(50))
+            .thenReturn(flowOf(listOf("full:jamendo:j1")))
+        whenever(downloadedMediaDataSource.getDownloadedSongs())
+            .thenReturn(emptyList())
+        whenever(savedProviderTrackDataSource.getSavedTracks())
+            .thenReturn(listOf(savedStreamSong()))
+
+        val recent = repository.getRecentlyPlayedSongs().first()
+
+        assertThat(recent).hasSize(1)
+        assertThat(recent[0].id.value).isEqualTo("saved_7")
+    }
+
+    @Test
+    fun getRecentlyPlayedSongs_duplicateHistoryEntriesForSameDownloadedSong_deduplicatedToSingleEntry() = runTest {
+        // Reproduces release crash: song was played both as a download ("download_11")
+        // and earlier as a saved stream ("saved_7"). Both resolve to "download_11".
+        // Must emit only ONE instance of "download_11" so LazyColumn keys never collide.
+        whenever(historyDao.observeRecentSongIds(50))
+            .thenReturn(flowOf(listOf("download_11", "saved_7")))
+        whenever(downloadedMediaDataSource.getDownloadedSongs())
+            .thenReturn(listOf(downloadedSameSong()))
+        whenever(savedProviderTrackDataSource.getSavedTracks())
+            .thenReturn(listOf(savedStreamSong()))
+        whenever(savedProviderTrackDataSource.getSavedTrackById(7L))
+            .thenReturn(savedStreamSong())
+
+        val recent = repository.getRecentlyPlayedSongs().first()
+
+        assertThat(recent).hasSize(1)
+        assertThat(recent[0].id.value).isEqualTo("download_11")
+    }
+
+    @Test
+    fun getRecentlyPlayedSongs_duplicateHistoryEntriesDifferentOrder_preservesLatestPlayOrder() = runTest {
+        whenever(historyDao.observeRecentSongIds(50))
+            .thenReturn(flowOf(listOf("saved_7", "download_11")))
+        whenever(downloadedMediaDataSource.getDownloadedSongs())
+            .thenReturn(listOf(downloadedSameSong()))
+        whenever(savedProviderTrackDataSource.getSavedTracks())
+            .thenReturn(listOf(savedStreamSong()))
+        whenever(savedProviderTrackDataSource.getSavedTrackById(7L))
+            .thenReturn(savedStreamSong())
+
+        val recent = repository.getRecentlyPlayedSongs().first()
+
+        assertThat(recent).hasSize(1)
+        assertThat(recent[0].id.value).isEqualTo("download_11")
+    }
 }

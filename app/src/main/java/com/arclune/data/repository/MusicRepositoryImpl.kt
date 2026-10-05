@@ -142,9 +142,10 @@ class MusicRepositoryImpl @Inject constructor(
                 }
                 ids.mapNotNull { id ->
                     map[id] ?: resolveStreamedIdentity(id)?.let { byProvider[it] }
-                }
+                }.distinctBy { it.id.value }
             }
         }.flowOn(Dispatchers.IO)
+
 
     /**
      * Maps a history row recorded for stream playback to the logical

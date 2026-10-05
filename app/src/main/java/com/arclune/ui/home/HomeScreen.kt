@@ -1,6 +1,12 @@
 package com.arclune.ui.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,7 +60,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arclune.domain.model.Album
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
+import com.arclune.ui.components.AddToPlaylistDialog
 import com.arclune.ui.components.ArcluneArtwork
+import com.arclune.ui.components.PlaylistItemRow
+import com.arclune.ui.components.PlaylistRowVariant
 import com.arclune.ui.components.ArcluneCard
 import com.arclune.ui.components.ArcluneEmptyState
 import com.arclune.ui.components.ArtworkVariant
@@ -65,7 +74,6 @@ import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.theme.ArcluneThemeVariant
 import com.arclune.ui.theme.AtmosphericMeshBackground
-import com.arclune.ui.theme.PaperTextureOverlay
 import com.arclune.ui.theme.VignetteOverlay
 
 /**
@@ -89,12 +97,28 @@ fun HomeScreen(
     onNavigateToLibrary: () -> Unit = {},
     onNavigateToFavorites: () -> Unit = {},
     onNavigateToPlaylists: () -> Unit = {},
+    onPlaylistClick: (Long) -> Unit = {},
+    onHomeReady: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val favoriteSongIds by viewModel.favoriteSongIds.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val mostInteracted by viewModel.mostInteractedPlaylists.collectAsStateWithLifecycle()
+    val playlistCovers by viewModel.playlistCovers.collectAsStateWithLifecycle()
     var contextMenuSong by remember { mutableStateOf<Song?>(null) }
+    var songForPlaylistPicker by remember { mutableStateOf<Song?>(null) }
     var dataDialogSong by remember { mutableStateOf<Song?>(null) }
+
+    // Signal Home composition readiness to the launch overlay handoff.
+    // Keyed on loading completion: fires once per load transition instead of
+    // after every recomposition while loaded.
+    val homeLoaded = !uiState.isLoading
+    androidx.compose.runtime.LaunchedEffect(homeLoaded) {
+        if (homeLoaded) {
+            onHomeReady()
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.loadHomeData()
@@ -102,7 +126,8 @@ fun HomeScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ArcluneTheme.colors.primaryBg,
+        // Transparent: shared atmospheric background (NavGraph root) shows through.
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             HomeHeader(
                 onNavigateToSearch = onNavigateToSearch,
@@ -199,16 +224,52 @@ fun HomeScreen(
                         }
                     }
 
-                    // 3. Albums horizontal row (original position/geometry).
+                    // 3. Albums: compact shelf (capped in ViewModel) + See All
+                    // to Library, where the full Albums tab lives.
                     if (uiState.albums.isNotEmpty()) {
                         item {
-                            HomeSectionTitle(title = "Albums")
+                            HomeSectionTitle(
+                                title = "Albums",
+                                onSeeAll = onNavigateToLibrary
+                            )
                         }
                         item {
                             AlbumsRow(
                                 albums = uiState.albums,
                                 onAlbumClick = onNavigateToLibrary
                             )
+                        }
+                    }
+
+                    // 3b. Most Interacted Playlists: horizontal cover shelf
+                    // directly below Albums (max 3, artwork-forward like
+                    // AlbumsRow). Hidden until real playback interaction
+                    // exists; See All opens the full Playlists screen.
+                    if (mostInteracted.isNotEmpty()) {
+                        item {
+                            HomeSectionTitle(
+                                title = "Most Interacted Playlists",
+                                onSeeAll = onNavigateToPlaylists
+                            )
+                        }
+                        item {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                items(
+                                    items = mostInteracted,
+                                    key = { it.playlist.id }
+                                ) { entry ->
+                                    PlaylistItemRow(
+                                        playlist = entry.playlist,
+                                        onClick = { onPlaylistClick(entry.playlist.id) },
+                                        variant = PlaylistRowVariant.CAROUSEL,
+                                        collageArtworks = playlistCovers[entry.playlist.id].orEmpty()
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -238,32 +299,49 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        if (songsExpanded) {
-                            items(
-                                items = uiState.recentlyAddedSongs,
-                                key = { it.id.value }
-                            ) { song ->
-                                SongItemRow(
-                                    song = song,
-                                    onClick = { viewModel.playSong(song) },
-                                    onLongClick = { contextMenuSong = song },
-                                    isPlaying = isPlaying && currentPlayingSongId == song.id.value,
-                                    isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
-                                )
+                        // Pass 1: animated expand/collapse matching the Library
+                        // album/artist expanders (Short 200ms). Song list is
+                        // capped at 5 in HomeViewModel, so eager Column
+                        // composition stays cheap. No layout change.
+                        // Pass 6: reduced motion snaps (None) via the
+                        // centralized ArcluneTheme.isReducedMotion policy.
+                        item(key = "available_songs") {
+                            AnimatedVisibility(
+                                visible = songsExpanded,
+                                enter = if (ArcluneTheme.isReducedMotion) EnterTransition.None
+                                else expandVertically(animationSpec = ArcluneTheme.motion.expandShort) +
+                                    fadeIn(animationSpec = ArcluneTheme.motion.medium),
+                                exit = if (ArcluneTheme.isReducedMotion) ExitTransition.None
+                                else shrinkVertically(animationSpec = ArcluneTheme.motion.expandShort) +
+                                    fadeOut(animationSpec = ArcluneTheme.motion.medium)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    uiState.recentlyAddedSongs.forEach { song ->
+                                        SongItemRow(
+                                            song = song,
+                                            onClick = { viewModel.playSong(song) },
+                                            onLongClick = { contextMenuSong = song },
+                                            isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                                            isDownloaded = song.source == SongSource.ARCLUNE_DOWNLOAD
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
                     // 5. Recently Played vertical song list (original position).
                     if (uiState.recentlyPlayed.isNotEmpty()) {
-                        val displayedRecent = uiState.recentlyPlayed.take(10)
+                        val displayedRecent = uiState.recentlyPlayed.distinctBy { it.id.value }.take(10)
                         item {
                             HomeSectionTitle(title = "Recently Played")
                         }
+
                         items(
                             items = displayedRecent,
                             key = { "history_${it.id.value}" }
                         ) { song ->
+
                             SongItemRow(
                                 song = song,
                                 onClick = { viewModel.playSong(song) },
@@ -290,7 +368,32 @@ fun HomeScreen(
                 onViewData = {
                     dataDialogSong = menuSong
                     contextMenuSong = null
-                }
+                },
+                onAddToPlaylist = {
+                    songForPlaylistPicker = menuSong
+                    contextMenuSong = null
+                },
+                downloadMenuState = viewModel.downloadMenuState(menuSong),
+                onDownloadClick = { viewModel.downloadSong(menuSong) }
+            )
+        }
+        if (songForPlaylistPicker != null) {
+            val song = songForPlaylistPicker!!
+            AddToPlaylistDialog(
+                playlists = playlists,
+                onPickFavorites = {
+                    viewModel.toggleFavorite(song.id)
+                    songForPlaylistPicker = null
+                },
+                onPickPlaylist = { playlistId ->
+                    viewModel.addSongToPlaylist(playlistId, song.id)
+                    songForPlaylistPicker = null
+                },
+                onCreatePlaylist = { name ->
+                    viewModel.createPlaylistAndAddSong(name, song.id)
+                    songForPlaylistPicker = null
+                },
+                onDismiss = { songForPlaylistPicker = null }
             )
         }
         val detailsSong = dataDialogSong
@@ -340,7 +443,9 @@ private fun HomeHeader(
 
 /**
  * Theme-driven Home atmosphere. Same composition slot, three visual languages:
- * Crimson/Midnight get a restrained top glow + vignette; Sketch gets paper texture.
+ * Crimson/Midnight get a restrained top glow + vignette; Sketch needs nothing
+ * extra — paper base, warm wash and grain come from the shared root
+ * (ArcluneAtmosphericBackground), so Home must not layer a second texture.
  */
 @Composable
 private fun HomeAtmosphere(modifier: Modifier = Modifier) {
@@ -354,7 +459,7 @@ private fun HomeAtmosphere(modifier: Modifier = Modifier) {
                         ArcluneTheme.colors.accent.copy(alpha = 0.14f),
                         Color.Transparent
                     ),
-                    centerOffset = androidx.compose.ui.geometry.Offset(0.5f, 0.10f),
+                    centerOffset = androidx.compose.ui.geometry.Offset(0.5f, 0.70f),
                     radiusFraction = 1.0f
                 )
                 VignetteOverlay(
@@ -386,10 +491,7 @@ private fun HomeAtmosphere(modifier: Modifier = Modifier) {
             }
         }
         ArcluneThemeVariant.SKETCH -> {
-            PaperTextureOverlay(
-                modifier = modifier,
-                intensity = 0.05f
-            )
+            Box(modifier = modifier)
         }
     }
 }
@@ -407,36 +509,69 @@ private fun HomeWordmark(modifier: Modifier = Modifier) {
             modifier = modifier
         )
     } else {
-        Text(
-            text = "ARCLUNE",
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp
-            ),
-            color = ArcluneTheme.colors.textPrimary,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = modifier
-        )
+        ) {
+            com.arclune.ui.branding.ArcluneSymbol(
+                size = 28.dp,
+                variant = com.arclune.ui.branding.ArcluneBrandVariant.CRIMSON
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            com.arclune.ui.branding.ArcluneWordmark(
+                fontSize = 19.sp,
+                letterSpacing = 4.sp,
+                color = ArcluneTheme.colors.textPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 
 /**
  * Section title in the original hierarchy position, Crimson type treatment.
+ * Optional See All action (used by Albums to reach the full Library tab).
  */
 @Composable
 private fun HomeSectionTitle(
     title: String,
+    onSeeAll: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium.copy(
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold
-        ),
-        color = ArcluneTheme.colors.textPrimary,
-        modifier = modifier.padding(vertical = 8.dp)
-    )
+    if (onSeeAll == null) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = ArcluneTheme.colors.textPrimary,
+            modifier = modifier.padding(vertical = 8.dp)
+        )
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = ArcluneTheme.colors.textPrimary
+            )
+            Text(
+                text = "See All",
+                style = MaterialTheme.typography.labelSmall,
+                color = ArcluneTheme.colors.accent,
+                modifier = Modifier.clickable(onClick = onSeeAll)
+            )
+        }
+    }
 }
 
 /**
@@ -566,7 +701,7 @@ private fun AlbumsRow(
     ) {
         items(
             items = albums,
-            key = { "${it.title}::${it.artist}" }
+            key = { it.id.value }
         ) { album ->
             Column(
                 modifier = Modifier

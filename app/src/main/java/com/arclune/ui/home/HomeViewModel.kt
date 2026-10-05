@@ -167,12 +167,13 @@ class HomeViewModel @Inject constructor(
                 val albums = LocalMusicSource.deriveAlbums(songs)
                 val artists = LocalMusicSource.deriveArtists(songs)
                 val recentlyPlayed = try {
-                    getRecentlyPlayedUseCase().first().take(10)
+                    getRecentlyPlayedUseCase().first().distinctBy { it.id.value }.take(10)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     emptyList()
                 }
+
 
                 val recentlyAdded = songs.sortedByDescending { it.dateAdded }.take(5)
                 // Albums stay intentionally compact on Home; the full
