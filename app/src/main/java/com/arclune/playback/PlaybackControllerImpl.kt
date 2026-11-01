@@ -328,16 +328,23 @@ class PlaybackControllerImpl @Inject constructor(
         playQueueMutex.withLock {
             // Resolve any saved provider tracks to get playable URIs
             val resolvedSongs = songResolver.resolveQueue(songs)
+            val playableSongs = resolvedSongs.filter { it.uri != android.net.Uri.EMPTY }
+            if (playableSongs.isEmpty()) {
+                android.util.Log.w(TAG, "No playable songs in queue (all have empty URIs)")
+                return
+            }
+            val targetSong = resolvedSongs[startIndex.coerceIn(0, resolvedSongs.lastIndex)]
+            val safeStartIndex = playableSongs.indexOfFirst { it.id == targetSong.id }.takeIf { it >= 0 } ?: 0
+
             // Phase 1.1: MediaItem mapping allocates a Bundle + extras per item.
             // For large queues that is 50-150ms of CPU — build it off Main and
             // enter the Main block only for the controller IPC sequence.
             val mediaItems = withContext(ioDispatcher) {
-                resolvedSongs.map { SongMediaItemMapper.toMediaItem(it) }
+                playableSongs.map { SongMediaItemMapper.toMediaItem(it) }
             }
             withContext(mainDispatcher) {
                 val controller = getController()
-                val safeStartIndex = startIndex.coerceIn(0, resolvedSongs.lastIndex)
-                queueManager.setQueue(resolvedSongs, safeStartIndex)
+                queueManager.setQueue(playableSongs, safeStartIndex)
 
                 controller.setMediaItems(mediaItems, safeStartIndex, 0L)
                 controller.prepare()
@@ -346,7 +353,7 @@ class PlaybackControllerImpl @Inject constructor(
 
                 _playbackState.update {
                     it.copy(
-                        currentSong = resolvedSongs[safeStartIndex],
+                        currentSong = playableSongs[safeStartIndex],
                         isPlaying = true
                     )
                 }

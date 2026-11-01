@@ -27,41 +27,76 @@ class SearchDeduplicator @Inject constructor() {
     fun deduplicate(results: List<NormalizedSearchResult>): List<NormalizedSearchResult> {
         if (results.size <= 1) return results
 
-        val deduplicated = mutableListOf<NormalizedSearchResult>()
+        // Pairwise comparison is O(n²), but the per-pair work must stay O(1).
+        // Cleaning (parenthetical stripping + Unicode normalization + regex) is
+        // computed ONCE per item here; previously it re-ran up to 4× per pair,
+        // which dominated search latency (~225ms for 250 results on desktop JVM).
+        // Comparison semantics are unchanged: the same pure functions produce
+        // the same keys, and merged items refresh their cached keys.
+        val deduplicated = ArrayList<NormalizedSearchResult>(results.size)
+        val cleanTitles = ArrayList<String>(results.size)
+        val cleanArtists = ArrayList<String>(results.size)
 
         for (candidate in results) {
-            val existingIndex = deduplicated.indexOfFirst { existing ->
-                isDuplicate(existing, candidate)
+            val candidateTitle = normalizedCleanTitle(candidate.originalItem.title)
+            val candidateArtist = normalizedCleanArtist(candidate.originalItem.artist)
+
+            var existingIndex = -1
+            for (i in deduplicated.indices) {
+                if (isDuplicate(
+                        existing = deduplicated[i],
+                        existingTitle = cleanTitles[i],
+                        existingArtist = cleanArtists[i],
+                        candidate = candidate,
+                        candidateTitle = candidateTitle,
+                        candidateArtist = candidateArtist
+                    )
+                ) {
+                    existingIndex = i
+                    break
+                }
             }
 
             if (existingIndex < 0) {
                 deduplicated.add(candidate)
+                cleanTitles.add(candidateTitle)
+                cleanArtists.add(candidateArtist)
             } else {
                 // Merge duplicate into best item
-                val existing = deduplicated[existingIndex]
-                val merged = mergeItems(existing, candidate)
+                val merged = mergeItems(deduplicated[existingIndex], candidate)
                 deduplicated[existingIndex] = merged
+                cleanTitles[existingIndex] = normalizedCleanTitle(merged.originalItem.title)
+                cleanArtists[existingIndex] = normalizedCleanArtist(merged.originalItem.artist)
             }
         }
 
         return deduplicated
     }
 
-    private fun isDuplicate(a: NormalizedSearchResult, b: NormalizedSearchResult): Boolean {
+    private fun isDuplicate(
+        existing: NormalizedSearchResult,
+        existingTitle: String,
+        existingArtist: String,
+        candidate: NormalizedSearchResult,
+        candidateTitle: String,
+        candidateArtist: String
+    ): Boolean {
         // 1. Direct provider + item ID match
-        if (a.provider.equals(b.provider, ignoreCase = true) && a.providerItemId == b.providerItemId) {
+        if (existing.provider.equals(candidate.provider, ignoreCase = true) &&
+            existing.providerItemId == candidate.providerItemId
+        ) {
             return true
         }
 
         // 2. Cleaned and normalized title and artist must match
-        val titleA = normalizedCleanTitle(a.originalItem.title)
-        val titleB = normalizedCleanTitle(b.originalItem.title)
+        val titleA = existingTitle
+        val titleB = candidateTitle
         if (titleA.isBlank() || titleB.isBlank() || titleA != titleB) {
             return false
         }
 
-        val artistA = normalizedCleanArtist(a.originalItem.artist)
-        val artistB = normalizedCleanArtist(b.originalItem.artist)
+        val artistA = existingArtist
+        val artistB = candidateArtist
         val artistsMatch = when {
             artistA == artistB -> true
             artistA.isBlank() || artistB.isBlank() -> true
@@ -71,8 +106,8 @@ class SearchDeduplicator @Inject constructor() {
         if (!artistsMatch) return false
 
         // 3. Duration check if both durations are known (> 0)
-        val durA = TimeUtils.normalizeDurationMs(a.durationMs)
-        val durB = TimeUtils.normalizeDurationMs(b.durationMs)
+        val durA = TimeUtils.normalizeDurationMs(existing.durationMs)
+        val durB = TimeUtils.normalizeDurationMs(candidate.durationMs)
         if (durA > 0 && durB > 0) {
             val diff = abs(durA - durB)
             if (diff > DURATION_TOLERANCE_MS) {
@@ -83,11 +118,30 @@ class SearchDeduplicator @Inject constructor() {
         return true
     }
 
+    private fun audioCapabilityLevel(item: DiscoveryItem): Int {
+        val hasStream = !(item.extra["streamUri"] ?: item.extra["streamUrl"] ?: item.extra["audioUrl"]).isNullOrBlank()
+        val caps = item.extra["capabilities"]?.split(",")?.map { it.trim().uppercase() } ?: emptyList()
+        val isNeteaseVip = item.provider.equals("netease", ignoreCase = true) &&
+            item.extra["fee"] != null && item.extra["fee"] != "0"
+
+        val hasFullStream = !isNeteaseVip && (hasStream || caps.contains("STREAM"))
+        if (hasFullStream) return 2 // Full playback
+        if (!item.previewUrl.isNullOrBlank() || !item.extra["itunesPreviewUrl"].isNullOrBlank()) return 1 // Preview only
+        return 0 // No playable audio
+    }
+
+    private fun hasPlayableAudio(item: DiscoveryItem): Boolean =
+        audioCapabilityLevel(item) > 0
+
     private fun mergeItems(existing: NormalizedSearchResult, incoming: NormalizedSearchResult): NormalizedSearchResult {
-        val bestAudio = if (audioPriority(incoming.provider) < audioPriority(existing.provider)) {
-            incoming
-        } else {
-            existing
+        val incomingAudioLevel = audioCapabilityLevel(incoming.originalItem)
+        val existingAudioLevel = audioCapabilityLevel(existing.originalItem)
+
+        val bestAudio = when {
+            incomingAudioLevel > existingAudioLevel -> incoming
+            existingAudioLevel > incomingAudioLevel -> existing
+            audioPriority(incoming.provider) < audioPriority(existing.provider) -> incoming
+            else -> existing
         }
 
         val bestMetadata = when {
@@ -111,11 +165,35 @@ class SearchDeduplicator @Inject constructor() {
             metadataItem.extra.forEach { (k, v) ->
                 putIfAbsent(k, v)
             }
-            // STRICTLY preserve audio track playback stream capabilities
-            audioItem.extra["streamUri"]?.let { put("streamUri", it) }
-            audioItem.extra["streamUrl"]?.let { put("streamUrl", it) }
-            audioItem.extra["audioUrl"]?.let { put("audioUrl", it) }
-            audioItem.extra["capabilities"]?.let { put("capabilities", it) }
+            // Retain iTunes preview URL for reference without overriding full stream behavior
+            if (metadataItem.provider.equals("itunes", ignoreCase = true) && !metadataItem.previewUrl.isNullOrBlank()) {
+                put("itunesPreviewUrl", metadataItem.previewUrl)
+            } else if (existing.originalItem.provider.equals("itunes", ignoreCase = true) && !existing.originalItem.previewUrl.isNullOrBlank()) {
+                put("itunesPreviewUrl", existing.originalItem.previewUrl)
+            }
+            // STRICTLY preserve audio track playback stream capabilities from either candidate
+            (audioItem.extra["streamUri"] ?: metadataItem.extra["streamUri"])?.let { put("streamUri", it) }
+            (audioItem.extra["streamUrl"] ?: metadataItem.extra["streamUrl"])?.let { put("streamUrl", it) }
+            (audioItem.extra["audioUrl"] ?: metadataItem.extra["audioUrl"])?.let { put("audioUrl", it) }
+            (audioItem.extra["capabilities"] ?: metadataItem.extra["capabilities"])?.let { put("capabilities", it) }
+        }
+
+        // Full-stream providers should never have their previewUrl populated by a 30s iTunes preview,
+        // which misclassifies full-track items as preview-only in Discover and Player.
+        // If best audio is preview tier (e.g. iTunes), ensure previewUrl is faithfully preserved.
+        val effectivePreviewUrl = when {
+            audioItem.provider.equals("itunes", ignoreCase = true) -> {
+                audioItem.previewUrl
+                    ?: (if (bestAudio == existing) incoming.originalItem.previewUrl else existing.originalItem.previewUrl)
+            }
+            audioCapabilityLevel(audioItem) == 1 -> {
+                audioItem.previewUrl
+                    ?: incoming.originalItem.previewUrl
+                    ?: existing.originalItem.previewUrl
+            }
+            else -> {
+                audioItem.previewUrl
+            }
         }
 
         val mergedItem = DiscoveryItem(
@@ -126,7 +204,7 @@ class SearchDeduplicator @Inject constructor() {
             album = metadataItem.album ?: audioItem.album,
             artworkUrl = metadataItem.artworkUrl ?: audioItem.artworkUrl,
             durationMs = if (audioItem.durationMs > 0) audioItem.durationMs else metadataItem.durationMs,
-            previewUrl = audioItem.previewUrl ?: metadataItem.previewUrl,
+            previewUrl = effectivePreviewUrl,
             licenseUrl = audioItem.licenseUrl ?: metadataItem.licenseUrl,
             extra = mergedExtra
         )
@@ -166,9 +244,11 @@ class SearchDeduplicator @Inject constructor() {
             "jamendo" -> 2
             "mp3pm" -> 3
             "ccmixter", "openverse", "musopen" -> 4
-            "itunes" -> 10
-            "internet_archive", "archiveorg", "archive" -> 11
-            else -> 5
+            "netease", "163" -> 5
+            "kugou" -> 6
+            "internet_archive", "archiveorg", "archive" -> 7
+            "itunes" -> 99
+            else -> 8
         }
     }
 
@@ -177,7 +257,10 @@ class SearchDeduplicator @Inject constructor() {
             "itunes" -> 1
             "jiosaavn" -> 2
             "jamendo" -> 3
-            else -> 4
+            "netease", "163" -> 4
+            "kugou" -> 5
+            "internet_archive", "archiveorg", "archive" -> 6
+            else -> 7
         }
     }
 

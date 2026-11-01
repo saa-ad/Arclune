@@ -164,6 +164,8 @@ class DiscoverViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var searchJob: Job? = null
+    private var playbackJob: Job? = null
+    private var playbackRequestId: Long = 0L
     private var currentQuery: String = ""
 
     fun onQueryChange(newQuery: String) {
@@ -221,10 +223,9 @@ class DiscoverViewModel @Inject constructor(
 
             when (result) {
                 is Result.Success -> {
-                    val items = result.data
+                    val items = result.data.distinctBy { "${it.provider.lowercase()}:${it.providerItemId}" }
 
                     // Eagerly pre-populate capabilities to prevent UI flicker.
-                    // Single pass over the result list (was three full passes).
                     val initial = initialCapabilityIds(items)
 
                     _uiState.update {
@@ -303,21 +304,21 @@ class DiscoverViewModel @Inject constructor(
         val previewPlayback = mutableSetOf<String>()
         for (item in items) {
             val key = item.identityKey
-            val caps = item.extra["capabilities"]?.split(",") ?: emptyList()
+            val caps = item.extra["capabilities"]?.split(",")?.map { it.trim().uppercase() } ?: emptyList()
             val hasStream = !(
                 item.extra["streamUri"] ?: item.extra["streamUrl"] ?: item.extra["audioUrl"]
                 ).isNullOrBlank()
             val provider = item.provider
-            val isFullStreamProvider = provider.equals("jiosaavn", ignoreCase = true) ||
-                provider.equals("jamendo", ignoreCase = true) ||
-                provider.equals("mp3pm", ignoreCase = true)
-            if (hasStream || caps.contains("STREAM") || isFullStreamProvider) {
+
+            val isNeteaseVip = provider.equals("netease", ignoreCase = true) &&
+                item.extra["fee"] != null && item.extra["fee"] != "0"
+
+            val hasFullStream = !isNeteaseVip && (hasStream || caps.contains("STREAM"))
+            if (hasFullStream) {
                 fullPlayback.add(key)
-            }
-            if (caps.contains("STREAM") || isFullStreamProvider) {
                 downloadable.add(key)
             }
-            if (provider.equals("itunes", ignoreCase = true) && item.previewUrl != null) {
+            if (item.previewUrl != null) {
                 previewPlayback.add(key)
             }
         }
@@ -344,15 +345,15 @@ class DiscoverViewModel @Inject constructor(
         val saved = mutableSetOf<String>()
         for (item in items) {
             val key = item.identityKey
-            // Save is only offered when a registered provider can actually persist
-            // this item as a library track (see saveTrack).
-            if (providers.any { it.providerId == item.provider }) {
-                saveable.add(key)
-            }
+            // All valid discovery catalog tracks can be saved/bookmarked to the library
+            saveable.add(key)
+
             try {
                 val cap = getDownloadCapabilityUseCase(item)
                 if (cap is DownloadCapability.Downloadable) {
                     downloadable.add(key)
+                } else if (cap is DownloadCapability.NotDownloadable) {
+                    downloadable.remove(key)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -365,11 +366,14 @@ class DiscoverViewModel @Inject constructor(
                         previewPlayback.remove(key)
                     }
                     is PlaybackCapability.PreviewOnly -> {
-                        if (!fullPlayback.contains(key)) {
-                            previewPlayback.add(key)
-                        }
+                        fullPlayback.remove(key)
+                        previewPlayback.add(key)
                     }
-                    else -> Unit
+                    is PlaybackCapability.NotPlayable -> {
+                        // Track genuinely cannot be played: remove from fullPlayback so UI and actions reflect reality
+                        fullPlayback.remove(key)
+                        previewPlayback.remove(key)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -569,9 +573,13 @@ class DiscoverViewModel @Inject constructor(
             return
         }
 
+        playbackRequestId++
+        val requestId = playbackRequestId
+        playbackJob?.cancel()
+
         // Build a transient preview Song using the iTunes 30s preview URL
         val previewSong = Song(
-            id = MediaId("preview:${item.provider}:${item.providerItemId}"),
+            id = MediaId("preview:${item.provider.lowercase()}:${item.providerItemId}"),
             title = item.title,
             artist = item.artist,
             album = item.album ?: "",
@@ -583,11 +591,16 @@ class DiscoverViewModel @Inject constructor(
 
         _uiState.update { it.copy(previewingId = key) }
 
-        viewModelScope.launch {
+        playbackJob = viewModelScope.launch {
             try {
+                if (requestId != playbackRequestId) return@launch
                 playbackController.play(previewSong)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                _uiState.update { it.copy(previewingId = null) }
+                if (requestId == playbackRequestId) {
+                    _uiState.update { it.copy(previewingId = null) }
+                }
             }
         }
     }
@@ -597,26 +610,48 @@ class DiscoverViewModel @Inject constructor(
      * Uses the authorized full-track stream URL from the capability.
      */
     fun playFull(item: DiscoveryItem) {
-        viewModelScope.launch {
+        playbackRequestId++
+        val requestId = playbackRequestId
+        playbackJob?.cancel()
+
+        playbackJob = viewModelScope.launch {
             try {
                 val capability = getPlaybackCapabilityUseCase(item)
-                if (capability !is PlaybackCapability.FullPlayback) return@launch
+                if (requestId != playbackRequestId) return@launch
 
-                val fullSong = Song(
-                    id = MediaId("full:${item.provider}:${item.providerItemId}"),
-                    title = item.title,
-                    artist = item.artist,
-                    album = item.album ?: "",
-                    durationMs = item.durationMs.takeIf { it > 0 } ?: 0L,
-                    source = SongSource.ARCLUNE_DOWNLOAD, // Treat as download-like for full playback
-                    uri = uriParser(capability.streamUrl),
-                    artworkUri = item.artworkUrl?.let { uriParser(it) },
-                    providerId = item.provider,
-                    providerTrackId = item.providerItemId
-                )
+                if (capability is PlaybackCapability.FullPlayback) {
+                    val fullSong = Song(
+                        id = MediaId("full:${item.provider.lowercase()}:${item.providerItemId}"),
+                        title = item.title,
+                        artist = item.artist,
+                        album = item.album ?: "",
+                        durationMs = item.durationMs.takeIf { it > 0 } ?: 0L,
+                        source = SongSource.ARCLUNE_DOWNLOAD,
+                        uri = uriParser(capability.streamUrl),
+                        artworkUri = item.artworkUrl?.let { uriParser(it) },
+                        providerId = item.provider,
+                        providerTrackId = item.providerItemId
+                    )
 
-                playbackController.play(fullSong)
-            } catch (_: Exception) {}
+                    playbackController.play(fullSong)
+                    _uiState.update { it.copy(errorMessage = null, previewingId = null) }
+                } else if (capability is PlaybackCapability.PreviewOnly || item.previewUrl != null) {
+                    togglePreview(item)
+                } else {
+                    // Track is not playable: never silently play a neighboring song!
+                    _uiState.update {
+                        it.copy(errorMessage = "Track \"${item.title}\" is currently unavailable for playback.")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (requestId == playbackRequestId) {
+                    _uiState.update {
+                        it.copy(errorMessage = "Unable to resolve stream for \"${item.title}\".")
+                    }
+                }
+            }
         }
     }
 
@@ -626,6 +661,7 @@ class DiscoverViewModel @Inject constructor(
      * stale preview in the playback queue.
      */
     fun stopPreview() {
+        playbackJob?.cancel()
         if (_uiState.value.previewingId != null) {
             playbackController.pause()
             _uiState.update { it.copy(previewingId = null) }
