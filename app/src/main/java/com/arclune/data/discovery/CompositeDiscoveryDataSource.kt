@@ -31,15 +31,33 @@ class CompositeDiscoveryDataSource @Inject constructor(
 
     private val searchSemaphore = Semaphore(MAX_CONCURRENT_PROVIDERS)
 
+    private data class CacheEntry(
+        val timestamp: Long,
+        val items: List<DiscoveryItem>
+    )
+
+    private val memoryCache = java.util.concurrent.ConcurrentHashMap<String, CacheEntry>()
+
     override suspend fun search(query: String, limit: Int): List<DiscoveryItem> {
         return search(query, limit, null)
     }
 
     override suspend fun search(query: String, limit: Int, providerFilter: String?): List<DiscoveryItem> {
+        val cacheKey = "${query.lowercase().trim()}_${limit}_${providerFilter?.lowercase()}"
+        val cached = memoryCache[cacheKey]
+        val now = System.currentTimeMillis()
+
+        // Phase 10B: Return fresh cached results immediately (<5ms)
+        if (cached != null && (now - cached.timestamp) < CACHE_TTL_MS) {
+            return cached.items
+        }
+
         val shouldSearchItunes = !MP3_PM_ONLY_TEST_MODE && (providerFilter == null || providerFilter.equals("itunes", ignoreCase = true))
         val itunesResults = if (shouldSearchItunes) {
             try {
-                itunes.search(query, limit)
+                withTimeoutOrNull(PROVIDER_SEARCH_TIMEOUT_MS) {
+                    itunes.search(query, limit)
+                } ?: emptyList()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -74,8 +92,16 @@ class CompositeDiscoveryDataSource @Inject constructor(
             }
         }
 
-        return (itunesResults + providerItems)
+        val combined = (itunesResults + providerItems)
             .distinctBy { "${it.provider}:${it.providerItemId}" }
+
+        if (combined.isNotEmpty()) {
+            memoryCache[cacheKey] = CacheEntry(now, combined)
+            return combined
+        }
+
+        // Stale-while-revalidate: if network returns empty/failed, return stale cache if available
+        return cached?.items ?: emptyList()
     }
 
     /** Launch a bounded-concurrency coroutine per provider, collecting results in order. */
@@ -103,7 +129,8 @@ class CompositeDiscoveryDataSource @Inject constructor(
     }
 
     companion object {
-        private const val MAX_CONCURRENT_PROVIDERS = 4
-        private const val PROVIDER_SEARCH_TIMEOUT_MS = 15_000L
+        private const val MAX_CONCURRENT_PROVIDERS = 6
+        private const val PROVIDER_SEARCH_TIMEOUT_MS = 3_500L
+        private const val CACHE_TTL_MS = 2 * 60 * 60 * 1000L // 2-hour freshness TTL
     }
 }

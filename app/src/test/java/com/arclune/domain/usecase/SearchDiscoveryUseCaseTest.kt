@@ -76,8 +76,9 @@ class SearchDiscoveryUseCaseTest {
         val jamendoTrack1 = DiscoveryItem("jamendo", "ja1", "Hello CC", "Adele")
         val jioTrack1 = DiscoveryItem("jiosaavn", "js1", "Hello", "Adele")
         val jioTrack2 = DiscoveryItem("jiosaavn", "js2", "Hello Remix", "Adele")
+        val neteaseTrack1 = DiscoveryItem("netease", "ne1", "Hello 163", "Adele")
 
-        val rawItems = listOf(archiveTrack1, itunesTrack1, jamendoTrack1, jioTrack1, jioTrack2)
+        val rawItems = listOf(archiveTrack1, neteaseTrack1, itunesTrack1, jamendoTrack1, jioTrack1, jioTrack2)
         whenever(repository.search("Hello")).thenReturn(Result.Success(rawItems))
 
         val result = useCase("Hello")
@@ -96,5 +97,8 @@ class SearchDiscoveryUseCaseTest {
 
         // Internet Archive (priority 4)
         assertThat(sorted[4].provider).isEqualTo("internet_archive")
+
+        // NetEase (priority 5 fallback)
+        assertThat(sorted[5].provider).isEqualTo("netease")
     }
 }

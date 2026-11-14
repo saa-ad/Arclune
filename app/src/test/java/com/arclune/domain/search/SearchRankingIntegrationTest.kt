@@ -4,7 +4,6 @@ import com.arclune.core.common.Result
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.repository.DiscoveryRepository
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
-import com.arclune.ui.discover.DiscoverProviderFilter
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
@@ -46,7 +45,10 @@ class SearchRankingIntegrationTest {
     }
 
     @Test
-    fun providerFilter_matchesMergedAlternateProviders() {
+    fun useCase_returnsMergedResultsFromAllProvidersUnfiltered() = runTest {
+        // Discover aggregates every source into one list with no provider
+        // scoping: all merged items (including alternate-provider extras)
+        // are returned together.
         val mergedItem = DiscoveryItem(
             provider = "jamendo",
             providerItemId = "jam_1",
@@ -54,15 +56,12 @@ class SearchRankingIntegrationTest {
             artist = "Banjaree",
             extra = mapOf("alternateProviders" to "jamendo,mp3pm")
         )
+        whenever(mockRepository.search("Taare")).thenReturn(Result.Success(listOf(mergedItem)))
 
-        val allFilter = DiscoverProviderFilter.ALL
-        val jamendoFilter = DiscoverProviderFilter(label = "Jamendo", providerId = "jamendo")
-        val mp3pmFilter = DiscoverProviderFilter(label = "MP3.pm", providerId = "mp3pm")
-        val itunesFilter = DiscoverProviderFilter(label = "iTunes", providerId = "itunes")
+        val result = searchDiscoveryUseCase("Taare")
+        assertThat(result).isInstanceOf(Result.Success::class.java)
 
-        assertThat(allFilter.matches(mergedItem)).isTrue()
-        assertThat(jamendoFilter.matches(mergedItem)).isTrue()
-        assertThat(mp3pmFilter.matches(mergedItem)).isTrue()
-        assertThat(itunesFilter.matches(mergedItem)).isFalse()
+        val ranked = (result as Result.Success).data
+        assertThat(ranked).containsExactly(mergedItem)
     }
 }

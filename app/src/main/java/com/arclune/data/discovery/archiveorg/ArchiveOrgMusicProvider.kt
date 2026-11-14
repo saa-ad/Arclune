@@ -56,6 +56,28 @@ open class AbstractArchiveOrgMusicProvider internal constructor(
         }
     }
 
+    /**
+     * Trending = most-downloaded audio in scope (global archive or the
+     * provider's collection filter). Real charts ordering via the
+     * advancedsearch `sort[]` parameter — never synthesized.
+     */
+    override suspend fun getTrending(limit: Int): Result<List<ProviderTrack>> {
+        return try {
+            val response = api.trending(
+                query = buildSearchQuery(""),
+                fields = SEARCH_FIELDS,
+                rows = limit
+            )
+            val tracks = response.response?.docs
+                ?.filter { it.mediatype == null || it.mediatype == "audio" }
+                ?.mapNotNull { mapSearchDoc(it) }
+                ?: emptyList()
+            Result.Success(tracks)
+        } catch (e: Exception) {
+            Result.Error(e)
+        }
+    }
+
     override suspend fun getTrack(providerTrackId: String): Result<ProviderTrack?> {
         trackCache[providerTrackId]?.let { return it }
 
@@ -171,8 +193,11 @@ open class AbstractArchiveOrgMusicProvider internal constructor(
 
         val durationMs = playable.length?.trim()?.toLongOrNull()?.let { it * 1000L } ?: 0L
 
+        val audioUrl = audioFileUrl(identifier, playable.name ?: "")
         val extra = mutableMapOf<String, String>()
-        extra[EXTRA_AUDIO_URL] = audioFileUrl(identifier, playable.name ?: "")
+        extra[EXTRA_AUDIO_URL] = audioUrl
+        extra["streamUri"] = audioUrl
+        extra["streamUrl"] = audioUrl
         playable.format?.let { extra[EXTRA_FORMAT] = it }
         playable.size?.trim()?.toLongOrNull()?.let { extra[EXTRA_FILE_SIZE] = it.toString() }
         playable.name?.let { extra[EXTRA_FILE_NAME] = it }
@@ -186,11 +211,13 @@ open class AbstractArchiveOrgMusicProvider internal constructor(
                 album = playable.album?.trim()?.takeIf { it.isNotBlank() },
                 artworkUrl = artworkUrl(identifier),
                 durationMs = durationMs,
-                previewUrl = null,
+                previewUrl = audioUrl,
                 genres = emptyList(),
                 releaseDate = metadata.year.asText() ?: metadata.date?.trim()?.takeIf { it.isNotBlank() },
                 licenseUrl = metadata.licenseurl?.trim()?.takeIf { it.isNotBlank() },
-                extra = extra
+                extra = extra,
+                streamUri = audioUrl,
+                capabilities = listOf("SEARCH", "METADATA", "STREAM")
             )
         )
     }

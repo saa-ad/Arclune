@@ -5,6 +5,8 @@ import com.arclune.data.discovery.ccmixter.CcMixterMusicProvider
 import com.arclune.data.discovery.html.HtmlMusicProvider
 import com.arclune.data.discovery.jamendo.JamendoMusicProvider
 import com.arclune.data.discovery.jiosaavn.JioSaavnNativeProvider
+import com.arclune.data.discovery.netease.NetEaseMusicProvider
+import com.arclune.data.discovery.kugou.KuGouMusicProvider
 import com.arclune.data.discovery.musopen.MusopenMusicProvider
 import com.arclune.data.discovery.openverse.OpenverseMusicProvider
 import com.google.common.truth.Truth.assertThat
@@ -43,6 +45,18 @@ class YouTubeTeardownVerificationTest {
             org.mockito.Mockito.`when`(providerId).thenReturn("jiosaavn")
             org.mockito.Mockito.`when`(providerName).thenReturn("JioSaavn")
         }
+        val netease = mock(NetEaseMusicProvider::class.java).apply {
+            org.mockito.Mockito.`when`(providerId).thenReturn("netease")
+            org.mockito.Mockito.`when`(providerName).thenReturn("NetEase Cloud Music")
+        }
+        val kugou = mock(KuGouMusicProvider::class.java).apply {
+            org.mockito.Mockito.`when`(providerId).thenReturn("kugou")
+            org.mockito.Mockito.`when`(providerName).thenReturn("KuGou Music")
+        }
+        val audius = mock(com.arclune.data.discovery.audius.AudiusMusicProvider::class.java).apply {
+            org.mockito.Mockito.`when`(providerId).thenReturn("audius")
+            org.mockito.Mockito.`when`(providerName).thenReturn("Audius")
+        }
 
         val providers = NetworkModule.provideMusicProviderList(
             jamendo = jamendo,
@@ -51,7 +65,10 @@ class YouTubeTeardownVerificationTest {
             ccMixter = ccMixter,
             openverse = openverse,
             mp3pm = mp3pm,
-            jiosaavn = jiosaavn
+            jiosaavn = jiosaavn,
+            netease = netease,
+            kugou = kugou,
+            audius = audius
         )
 
         // Must not contain any YouTube Music provider

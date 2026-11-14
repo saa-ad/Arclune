@@ -32,6 +32,20 @@ interface MusicProvider {
     suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>>
 
     /**
+     * Retrieve the provider's trending/popular tracks, if the provider exposes
+     * a charts endpoint.
+     *
+     * Optional: defaults to an empty list so providers without a legitimate
+     * trending source keep compiling unchanged. Only override when the provider
+     * has a real charts/popularity API — never synthesize trending data.
+     *
+     * @param limit Maximum number of tracks
+     * @return Trending tracks with stable identity and capabilities
+     */
+    suspend fun getTrending(limit: Int = 10): Result<List<ProviderTrack>> =
+        Result.Success(emptyList())
+
+    /**
      * Retrieve a single track by provider-specific ID.
      *
      * @param providerTrackId Stable track ID from this provider

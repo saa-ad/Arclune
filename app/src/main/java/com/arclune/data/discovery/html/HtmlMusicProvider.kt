@@ -81,7 +81,14 @@ class HtmlMusicProvider @Inject constructor(
                         ?: computeStableId(parsed.resourceUrl ?: "${parsed.artist}:${parsed.title}")
 
                     val extra = buildMap {
-                        parsed.resourceUrl?.let { put("resourceUrl", it) }
+                        parsed.resourceUrl?.let {
+                            put("resourceUrl", it)
+                            if (config.allowStreaming) {
+                                put("streamUri", it)
+                                put("streamUrl", it)
+                                put("audioUrl", it)
+                            }
+                        }
                         parsed.detailUrl?.let { put("detailUrl", it) }
                     }
 
@@ -94,7 +101,13 @@ class HtmlMusicProvider @Inject constructor(
                         artworkUrl = parsed.artworkUrl,
                         durationMs = parsed.durationMs ?: 0L,
                         previewUrl = if (config.allowStreaming) parsed.resourceUrl else null,
-                        extra = extra
+                        extra = extra,
+                        streamUri = if (config.allowStreaming) parsed.resourceUrl else null,
+                        capabilities = if (config.allowStreaming && parsed.resourceUrl != null) {
+                            listOf("SEARCH", "METADATA", "STREAM")
+                        } else {
+                            listOf("SEARCH", "METADATA")
+                        }
                     )
                 }
 

@@ -166,8 +166,8 @@ class DiscoverViewModelTest {
     }
 
     @Test
-    fun search_itunesItem_notSaveable() = runTest(testDispatcher) {
-        // No registered MusicProvider for "iTunes" → Save must not be offered.
+    fun search_itunesItem_isSaveable() = runTest(testDispatcher) {
+        // iTunes / Apple Music items in Discover are now saveable/bookmarkable
         whenever(repository.search("hello")).thenReturn(Result.Success(listOf(sampleItem)))
 
         viewModel.search("hello")
@@ -175,8 +175,8 @@ class DiscoverViewModelTest {
 
         val state = viewModel.uiState.value
         assertThat(state.items).containsExactly(sampleItem)
-        assertThat(state.saveableIds).doesNotContain(sampleItem.providerItemId)
-        assertThat(viewModel.canSave(sampleItem)).isFalse()
+        assertThat(state.saveableIds).contains(sampleItem.identityKey)
+        assertThat(viewModel.canSave(sampleItem)).isTrue()
     }
 
     @Test

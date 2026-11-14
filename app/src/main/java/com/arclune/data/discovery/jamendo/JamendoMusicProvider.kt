@@ -130,13 +130,23 @@ class JamendoMusicProvider @Inject constructor(
 
         // Build extra metadata for capability resolution
         val extra = mutableMapOf<String, String>()
-        dto.audio?.let { extra["audioUrl"] = it }
+        dto.audio?.let {
+            extra["audioUrl"] = it
+            extra["streamUri"] = it
+            extra["streamUrl"] = it
+        }
         dto.audioDownload?.let { extra["audioDownloadUrl"] = it }
         extra["audioDownloadAllowed"] = dto.audioDownloadAllowed?.toString() ?: "false"
 
         val genres = dto.musicInfo?.tags?.genres ?: emptyList()
         val releaseDate = dto.releaseDate?.trim()?.takeIf { it.isNotBlank() }
         val licenseUrl = dto.licenseCcurl?.trim()?.takeIf { it.isNotBlank() }
+
+        val capabilities = if (!dto.audio.isNullOrBlank()) {
+            listOf("SEARCH", "METADATA", "STREAM")
+        } else {
+            listOf("SEARCH", "METADATA")
+        }
 
         return ProviderTrack(
             providerId = providerId,
@@ -150,7 +160,9 @@ class JamendoMusicProvider @Inject constructor(
             genres = genres,
             releaseDate = releaseDate,
             licenseUrl = licenseUrl,
-            extra = extra
+            extra = extra,
+            streamUri = dto.audio,
+            capabilities = capabilities
         )
     }
 }

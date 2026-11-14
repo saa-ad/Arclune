@@ -12,7 +12,6 @@ import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
-import com.arclune.ui.discover.DiscoverProviderFilter
 import com.arclune.ui.discover.DiscoverViewModel
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
@@ -206,7 +205,7 @@ class Mp3PmOnlyTestModeTest {
     }
 
     @Test
-    fun testModeEnabled_discoverViewModelExposesOnlyMp3PmFilter() {
+    fun testModeEnabled_discoverViewModelShowsResultsUnfiltered() {
         MP3_PM_ONLY_TEST_MODE = true
 
         val vm = DiscoverViewModel(
@@ -219,18 +218,14 @@ class Mp3PmOnlyTestModeTest {
             providers = listOf(mp3PmProvider)
         )
 
-        // When test mode is enabled, providerFilters must contain ONLY MP3.pm
-        assertThat(vm.providerFilters).hasSize(1)
-        val filter = vm.providerFilters[0]
-        assertThat(filter.label).isEqualTo("MP3.pm")
-        assertThat(filter.providerId).isEqualTo("mp3pm")
-
-        // And selectedProvider must be MP3.pm
-        assertThat(vm.uiState.value.selectedProvider).isEqualTo(filter)
+        // No provider selection is exposed; aggregated results pass through unfiltered.
+        assertThat(vm.uiState.value.items).isEmpty()
+        assertThat(vm.uiState.value.visibleItems).isEmpty()
+        assertThat(vm.uiState.value.visibleItems).isEqualTo(vm.uiState.value.items)
     }
 
     @Test
-    fun testModeDisabled_discoverViewModelExposesAllProvidersAndItunes() {
+    fun testModeDisabled_discoverViewModelShowsResultsUnfiltered() {
         MP3_PM_ONLY_TEST_MODE = false
 
         val vm = DiscoverViewModel(
@@ -243,15 +238,9 @@ class Mp3PmOnlyTestModeTest {
             providers = listOf(mockJamendo, mp3PmProvider)
         )
 
-        // When test mode is disabled, providerFilters must include ALL, individual providers, and ITUNES
-        assertThat(vm.providerFilters.map { it.providerId }).containsExactly(
-            null,
-            "jamendo",
-            "mp3pm",
-            "itunes"
-        ).inOrder()
-
-        assertThat(vm.uiState.value.selectedProvider).isEqualTo(DiscoverProviderFilter.ALL)
+        // No provider selection is exposed regardless of test mode.
+        assertThat(vm.uiState.value.items).isEmpty()
+        assertThat(vm.uiState.value.visibleItems).isEqualTo(vm.uiState.value.items)
     }
 }
 

@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.common.Result
 import com.arclune.core.model.MediaId
+import com.arclune.domain.model.Album
+import com.arclune.domain.model.Artist
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.PlaybackCapability
@@ -13,6 +15,7 @@ import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
+import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.usecase.AddProviderTrackToPlaylistUseCase
 import com.arclune.domain.usecase.AddSongToPlaylistUseCase
 import com.arclune.domain.usecase.CreatePlaylistUseCase
@@ -21,6 +24,7 @@ import com.arclune.domain.usecase.FavoriteProviderTrackUseCase
 import com.arclune.domain.usecase.GetDownloadCapabilityUseCase
 import com.arclune.domain.usecase.GetPlaybackCapabilityUseCase
 import com.arclune.domain.usecase.GetPlaylistsUseCase
+import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveSongFromPlaylistUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.arclune.playback.PlaybackController
@@ -28,27 +32,40 @@ import com.arclune.data.sources.SavedProviderTrackDataSource
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
 
+enum class DiscoverCategoryFilter(val label: String) {
+    ALL("All"),
+    SONGS("Songs"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    PLAYLISTS("Playlists")
+}
+
 /**
- * Discover shows one unified music discovery experience. Provider identity
- * (`provider + providerItemId`) remains an internal architectural concept used
- * for persistence, capabilities, playback resolution, and downloads — it is
- * simply no longer exposed as user-facing selection UI.
+ * Discover shows one unified music discovery and integrated catalog search experience.
+ * Supports Songs, Albums, Artists, Playlists, online catalog providers + local library results.
  */
 data class DiscoverUiState(
     val query: String = "",
     /** Full composite search result across all aggregated providers. */
     val items: List<DiscoveryItem> = emptyList(),
+    val localSongs: List<Song> = emptyList(),
+    val localAlbums: List<Album> = emptyList(),
+    val localArtists: List<Artist> = emptyList(),
+    val localPlaylists: List<Playlist> = emptyList(),
+    val selectedCategory: DiscoverCategoryFilter = DiscoverCategoryFilter.ALL,
     val isLoading: Boolean = false,
     /**
      * Contextual micro-copy for the active search. Chosen once when the
@@ -72,13 +89,49 @@ data class DiscoverUiState(
     /** Composite identities of items that are saved to the Arclune library. */
     val savedIds: Set<String> = emptySet(),
 ) {
-    /** All aggregated results — Discover no longer filters by provider. */
+    /** Results filtered by category. */
     val visibleItems: List<DiscoveryItem>
-        get() = items
+        get() = when (selectedCategory) {
+            DiscoverCategoryFilter.ALL,
+            DiscoverCategoryFilter.SONGS -> items
+            else -> emptyList()
+        }
+
+    val visibleLocalSongs: List<Song>
+        get() = when (selectedCategory) {
+            DiscoverCategoryFilter.ALL,
+            DiscoverCategoryFilter.SONGS -> localSongs
+            else -> emptyList()
+        }
+
+    val visibleAlbums: List<Album>
+        get() = when (selectedCategory) {
+            DiscoverCategoryFilter.ALL,
+            DiscoverCategoryFilter.ALBUMS -> localAlbums
+            else -> emptyList()
+        }
+
+    val visibleArtists: List<Artist>
+        get() = when (selectedCategory) {
+            DiscoverCategoryFilter.ALL,
+            DiscoverCategoryFilter.ARTISTS -> localArtists
+            else -> emptyList()
+        }
+
+    val visiblePlaylists: List<Playlist>
+        get() = when (selectedCategory) {
+            DiscoverCategoryFilter.ALL,
+            DiscoverCategoryFilter.PLAYLISTS -> localPlaylists
+            else -> emptyList()
+        }
 
     val isInitial: Boolean get() = !hasSearched && !isLoading && errorMessage == null
-    val isEmpty: Boolean get() = hasSearched && !isLoading && visibleItems.isEmpty() && errorMessage == null
-    val isSuccess: Boolean get() = hasSearched && !isLoading && visibleItems.isNotEmpty() && errorMessage == null
+    val isEmpty: Boolean get() = hasSearched && !isLoading &&
+        visibleItems.isEmpty() && visibleLocalSongs.isEmpty() && visibleAlbums.isEmpty() &&
+        visibleArtists.isEmpty() && visiblePlaylists.isEmpty() && errorMessage == null
+    val isSuccess: Boolean get() = hasSearched && !isLoading &&
+        (visibleItems.isNotEmpty() || visibleLocalSongs.isNotEmpty() || visibleAlbums.isNotEmpty() ||
+         visibleArtists.isNotEmpty() || visiblePlaylists.isNotEmpty()) && errorMessage == null
 }
 
 /** Stable composite identity, mirroring [com.arclune.domain.provider.ProviderTrack.stableId]. */
@@ -120,10 +173,44 @@ class DiscoverViewModel @Inject constructor(
     private val getPlaylistsUseCase: GetPlaylistsUseCase,
     private val createPlaylistUseCase: CreatePlaylistUseCase,
     private val addProviderTrackToPlaylistUseCase: AddProviderTrackToPlaylistUseCase,
-    private val favoriteProviderTrackUseCase: FavoriteProviderTrackUseCase
+    private val favoriteProviderTrackUseCase: FavoriteProviderTrackUseCase,
+    private val musicRepository: MusicRepository,
+    private val playSongUseCase: PlaySongUseCase
 ) : ViewModel() {
 
     // Backward-compatible secondary constructor for existing tests
+    constructor(
+        searchDiscoveryUseCase: SearchDiscoveryUseCase,
+        getDownloadCapabilityUseCase: GetDownloadCapabilityUseCase,
+        getPlaybackCapabilityUseCase: GetPlaybackCapabilityUseCase,
+        enqueueDownloadUseCase: EnqueueDownloadUseCase,
+        playbackController: PlaybackController,
+        savedTrackDataSource: SavedProviderTrackDataSource,
+        providers: List<MusicProvider>,
+        addSongToPlaylistUseCase: AddSongToPlaylistUseCase,
+        removeSongFromPlaylistUseCase: RemoveSongFromPlaylistUseCase,
+        getPlaylistsUseCase: GetPlaylistsUseCase,
+        createPlaylistUseCase: CreatePlaylistUseCase,
+        addProviderTrackToPlaylistUseCase: AddProviderTrackToPlaylistUseCase,
+        favoriteProviderTrackUseCase: FavoriteProviderTrackUseCase
+    ) : this(
+        searchDiscoveryUseCase,
+        getDownloadCapabilityUseCase,
+        getPlaybackCapabilityUseCase,
+        enqueueDownloadUseCase,
+        playbackController,
+        savedTrackDataSource,
+        providers,
+        addSongToPlaylistUseCase,
+        removeSongFromPlaylistUseCase,
+        getPlaylistsUseCase,
+        createPlaylistUseCase,
+        addProviderTrackToPlaylistUseCase,
+        favoriteProviderTrackUseCase,
+        NoOpMusicRepository,
+        PlaySongUseCase(playbackController)
+    )
+
     constructor(
         searchDiscoveryUseCase: SearchDiscoveryUseCase,
         getDownloadCapabilityUseCase: GetDownloadCapabilityUseCase,
@@ -145,7 +232,9 @@ class DiscoverViewModel @Inject constructor(
         GetPlaylistsUseCase(NoOpMusicRepository),
         CreatePlaylistUseCase(NoOpMusicRepository),
         AddProviderTrackToPlaylistUseCase(savedTrackDataSource, NoOpMusicRepository),
-        FavoriteProviderTrackUseCase(savedTrackDataSource, NoOpMusicRepository)
+        FavoriteProviderTrackUseCase(savedTrackDataSource, NoOpMusicRepository),
+        NoOpMusicRepository,
+        PlaySongUseCase(playbackController)
     )
 
     // Test hook for URI parsing in JVM unit tests where android.net.Uri is mocked
@@ -208,15 +297,54 @@ class DiscoverViewModel @Inject constructor(
                 )
             }
 
+            val localSongsDeferred = async {
+                try {
+                    musicRepository.searchSongs(trimmed).first()
+                } catch (_: Exception) {
+                    emptyList<Song>()
+                }
+            }
+            val localAlbumsDeferred = async {
+                try {
+                    musicRepository.getAlbums().first().filter {
+                        it.title.contains(trimmed, ignoreCase = true) || it.artist.contains(trimmed, ignoreCase = true)
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            val localArtistsDeferred = async {
+                try {
+                    musicRepository.getArtists().first().filter {
+                        it.name.contains(trimmed, ignoreCase = true)
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            val localPlaylistsDeferred = async {
+                try {
+                    musicRepository.getPlaylists().first().filter {
+                        it.name.contains(trimmed, ignoreCase = true)
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+
             val result = try {
                 searchDiscoveryUseCase(trimmed)
             } catch (e: CancellationException) {
                 // Superseded by a newer search: stay silent, preserve cancellation.
                 throw e
             } catch (e: Exception) {
-                // Should not happen as use case handles, but keep
                 Result.Error(e)
             }
+
+            val localSongs = localSongsDeferred.await()
+            val localAlbums = localAlbumsDeferred.await()
+            val localArtists = localArtistsDeferred.await()
+            val localPlaylists = localPlaylistsDeferred.await()
 
             // Prevent stale result overwrite: only apply if query still matches current
             if (trimmed != currentQuery) return@launch
@@ -233,6 +361,10 @@ class DiscoverViewModel @Inject constructor(
                             isLoading = false,
                             loadingMessage = null,
                             items = items,
+                            localSongs = localSongs,
+                            localAlbums = localAlbums,
+                            localArtists = localArtists,
+                            localPlaylists = localPlaylists,
                             errorMessage = null,
                             isOffline = false,
                             fullPlaybackIds = initial.fullPlayback,
@@ -242,8 +374,6 @@ class DiscoverViewModel @Inject constructor(
                     }
                     // Compute download capabilities for each item (authorized vs not).
                     // Search owns these sets: a new search replaces them.
-                    // Phase 1.5: guard the late enrichment publish so a stale
-                    // search's capabilities can never overwrite a newer search.
                     val expectedQuery = trimmed
                     launch {
                         enrichItems(items, initial.fullPlayback, initial.downloadable, initial.previewPlayback, expectedQuery)
@@ -251,7 +381,10 @@ class DiscoverViewModel @Inject constructor(
                 }
                 is Result.Error -> {
                     val isOffline = result.exception is IOException
+                    val hasLocalResults = localSongs.isNotEmpty() || localAlbums.isNotEmpty() ||
+                        localArtists.isNotEmpty() || localPlaylists.isNotEmpty()
                     val msg = when {
+                        isOffline && hasLocalResults -> null
                         isOffline -> "No internet connection. Local library remains available."
                         result.message?.contains("timeout", ignoreCase = true) == true -> "Request timed out. Please try again."
                         result.exception.message?.isNotBlank() == true -> result.exception.message
@@ -262,6 +395,10 @@ class DiscoverViewModel @Inject constructor(
                             isLoading = false,
                             loadingMessage = null,
                             items = emptyList(),
+                            localSongs = localSongs,
+                            localAlbums = localAlbums,
+                            localArtists = localArtists,
+                            localPlaylists = localPlaylists,
                             errorMessage = msg,
                             isOffline = isOffline
                         )
@@ -269,6 +406,17 @@ class DiscoverViewModel @Inject constructor(
                 }
                 is Result.Loading -> Unit // not used
             }
+        }
+    }
+
+    fun selectCategory(category: DiscoverCategoryFilter) {
+        _uiState.update { it.copy(selectedCategory = category) }
+    }
+
+    fun playLocalSong(song: Song) {
+        val currentLocal = _uiState.value.localSongs
+        viewModelScope.launch {
+            playSongUseCase(song, if (currentLocal.isNotEmpty()) currentLocal else listOf(song))
         }
     }
 

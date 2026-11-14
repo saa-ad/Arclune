@@ -47,6 +47,9 @@ class SearchQueryNormalizer @Inject constructor() {
     companion object {
         private val PUNCTUATION_REGEX = Regex("[!\"#$%&'()*+,\\-./:;<=>?@\\[\\]^_`{|}~]+")
         private val WHITESPACE_REGEX = Regex("\\s+")
+        // Hoisted: normalizeString runs per query token AND per result field
+        // (dedupe compares every pair), so compiling this per call was pure GC churn.
+        private val DIACRITICS_REGEX = Regex("\\p{M}+")
 
         /**
          * Pure string normalization used across queries and result metadata.
@@ -55,7 +58,7 @@ class SearchQueryNormalizer @Inject constructor() {
             if (input.isNullOrBlank()) return ""
             // 1. Unicode decomposition + strip diacritics
             val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
-            val stripped = decomposed.replace(Regex("\\p{M}+"), "")
+            val stripped = decomposed.replace(DIACRITICS_REGEX, "")
 
             // 2. Lowercase
             val lower = stripped.lowercase(Locale.ROOT)

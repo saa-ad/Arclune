@@ -3,6 +3,7 @@ package com.arclune.domain.search
 import android.net.Uri
 import com.arclune.core.common.Result
 import com.arclune.core.model.MediaId
+import com.arclune.data.download.ProviderDownloadSource
 import com.arclune.data.playback.DefaultAuthorizedPlaybackSource
 import com.arclune.data.playback.DemoAuthorizedPlaybackSource
 import com.arclune.data.playback.ItunesAuthorizedPlaybackSource
@@ -718,5 +719,90 @@ class DiscoverPlaybackIntegrityTest {
             assertThat(firstValue.providerTrackId).isEqualTo("1342426500")
             assertThat(firstValue.uri.toString()).isEqualTo("https://m7.music.126.net/tobu_colors.mp3")
         }
+    }
+
+    // ── 9. Catalogue Expansion & Provider Hardening Tests ─────────────────────
+
+    @Test
+    fun deduplicator_doesNotMergeTracksWithSameTitle_whenArtistIsUnknown() {
+        val trackA = DiscoveryItem(
+            provider = "jiosaavn",
+            providerItemId = "track_a",
+            title = "Home",
+            artist = "Unknown Artist",
+            durationMs = 180_000L
+        )
+
+        val trackB = DiscoveryItem(
+            provider = "jamendo",
+            providerItemId = "track_b",
+            title = "Home",
+            artist = "Michael Buble",
+            durationMs = 185_000L
+        )
+
+        val normA = resultNormalizer.normalize(trackA)
+        val normB = resultNormalizer.normalize(trackB)
+        val deduplicated = deduplicator.deduplicate(listOf(normA, normB))
+        // Because trackA has an unknown artist, it must not mistakenly merge into trackB
+        assertThat(deduplicated).hasSize(2)
+    }
+
+    @Test
+    fun audiusTrack_preservesAudio_throughDeduplicationWithItunes() {
+        val audiusTrack = DiscoveryItem(
+            provider = "audius",
+            providerItemId = "track_aud_1",
+            title = "Midnight Drive",
+            artist = "Synthwave Collective",
+            durationMs = 210_000L,
+            extra = mapOf(
+                "streamUri" to "https://discoveryprovider.audius.co/v1/tracks/track_aud_1/stream?app_name=Arclune",
+                "capabilities" to "STREAM"
+            )
+        )
+
+        val itunesTrack = DiscoveryItem(
+            provider = "itunes",
+            providerItemId = "itunes_aud_1",
+            title = "Midnight Drive",
+            artist = "Synthwave Collective",
+            durationMs = 210_000L,
+            previewUrl = "https://audio-ssl.itunes.apple.com/preview.m4a"
+        )
+
+        val normItunes = resultNormalizer.normalize(itunesTrack)
+        val normAudius = resultNormalizer.normalize(audiusTrack)
+        val deduplicated = deduplicator.deduplicate(listOf(normItunes, normAudius))
+        assertThat(deduplicated).hasSize(1)
+
+        val merged = deduplicated.first().originalItem
+        assertThat(merged.provider).isEqualTo("audius")
+        assertThat(merged.providerItemId).isEqualTo("track_aud_1")
+        assertThat(merged.extra["streamUri"]).isEqualTo("https://discoveryprovider.audius.co/v1/tracks/track_aud_1/stream?app_name=Arclune")
+    }
+
+    @Test
+    fun providerDownloadSource_blocksDownload_forItunesAndNeteaseVip() = runTest {
+        val downloadSource = ProviderDownloadSource(emptyList(), null)
+
+        val itunesItem = DiscoveryItem(
+            provider = "itunes",
+            providerItemId = "itunes_123",
+            title = "Track",
+            artist = "Artist",
+            previewUrl = "https://audio-ssl.itunes.apple.com/preview.m4a"
+        )
+
+        val neteaseVipItem = DiscoveryItem(
+            provider = "netease",
+            providerItemId = "netease_vip",
+            title = "VIP Song",
+            artist = "Artist",
+            extra = mapOf("fee" to "1", "streamUri" to "https://m7.music.126.net/preview.mp3")
+        )
+
+        assertThat(downloadSource.getCapability(itunesItem)).isEqualTo(DownloadCapability.NotDownloadable)
+        assertThat(downloadSource.getCapability(neteaseVipItem)).isEqualTo(DownloadCapability.NotDownloadable)
     }
 }

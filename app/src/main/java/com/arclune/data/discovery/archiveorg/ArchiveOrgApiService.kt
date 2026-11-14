@@ -26,6 +26,19 @@ interface ArchiveOrgApiService {
         @Query("output") output: String = "json"
     ): ArchiveOrgSearchResponse
 
+    /**
+     * Most-downloaded audio (trending). Uses the documented advancedsearch
+     * `sort[]` parameter — no query terms, ordered by download count.
+     */
+    @GET("advancedsearch.php")
+    suspend fun trending(
+        @Query("q") query: String,
+        @Query("fl[]") fields: String,
+        @Query("rows") rows: Int,
+        @Query("sort[]") sort: String = "downloads desc",
+        @Query("output") output: String = "json"
+    ): ArchiveOrgSearchResponse
+
     @GET("metadata/{identifier}")
     suspend fun getMetadata(@Path("identifier") identifier: String): ArchiveOrgMetadataResponse
 }

@@ -31,6 +31,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 import com.arclune.data.discovery.jiosaavn.JioSaavnNativeProvider
+import com.arclune.data.discovery.netease.NetEaseMusicProvider
+import com.arclune.data.discovery.kugou.KuGouMusicProvider
+import com.arclune.data.discovery.audius.AudiusMusicProvider
+
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -111,7 +115,10 @@ object NetworkModule {
         ccMixter: CcMixterMusicProvider,
         openverse: OpenverseMusicProvider,
         mp3pm: HtmlMusicProvider,
-        jiosaavn: JioSaavnNativeProvider
+        jiosaavn: JioSaavnNativeProvider,
+        netease: NetEaseMusicProvider,
+        kugou: KuGouMusicProvider,
+        audius: AudiusMusicProvider
     ): List<MusicProvider> {
         val normalProviders = listOf(
             jamendo,
@@ -120,7 +127,10 @@ object NetworkModule {
             ccMixter,
             openverse,
             mp3pm,
-            jiosaavn
+            jiosaavn,
+            netease,
+            kugou,
+            audius
         )
         return if (MP3_PM_ONLY_TEST_MODE) {
             normalProviders.filter { it.providerId == "mp3pm" }

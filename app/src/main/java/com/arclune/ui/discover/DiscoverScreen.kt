@@ -1,5 +1,7 @@
 package com.arclune.ui.discover
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -11,8 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,10 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkAdded
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
@@ -33,11 +35,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PlaylistAdd
@@ -46,14 +44,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.key
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,10 +66,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,30 +80,51 @@ import coil.request.ImageRequest
 import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.PlaybackCapability
-import com.arclune.ui.components.ArcluneDropdownMenu
+import com.arclune.domain.provider.ProviderFormatter
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.arclune.ui.components.CrimsonCard
+import com.arclune.ui.components.CrimsonChip
+import com.arclune.ui.components.AddToPlaylistDialog
+import com.arclune.ui.components.AlbumItemRow
+import com.arclune.ui.components.ArtistItemRow
 import com.arclune.ui.components.CrimsonActionRow
 import com.arclune.ui.components.CrimsonIconButton
 import com.arclune.ui.components.EmptyState
+import com.arclune.ui.components.PlaylistItemRow
+import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
+import com.arclune.ui.theme.ArcluneThemeVariant
+import com.arclune.ui.theme.SketchAlbumHeroFrame
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverScreen(
     viewModel: DiscoverViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    currentPlayingSongId: String? = null,
+    isPlaying: Boolean = false,
+    onNavigateToPlaylistDetail: ((Long) -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     var itemForDataDialog by remember { mutableStateOf<DiscoveryItem?>(null) }
+    var playlistPickerItem by remember { mutableStateOf<DiscoveryItem?>(null) }
     val searchFocus = remember { FocusRequester() }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ArcluneTheme.colors.primaryBg,
+        // Transparent: shared atmospheric background (NavGraph root) shows through.
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             // Compact centered DISCOVER header (design-sheet phone 2)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .height(48.dp)
                     .padding(horizontal = ArcluneTheme.spacing.medium),
                 verticalAlignment = Alignment.CenterVertically
@@ -131,6 +149,7 @@ fun DiscoverScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .padding(innerPadding)
         ) {
             // Search input
@@ -143,7 +162,7 @@ fun DiscoverScreen(
                     .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
                 placeholder = {
                     Text(
-                        text = "Search online catalog",
+                        text = "Search music",
                         color = ArcluneTheme.colors.textMuted,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -181,98 +200,23 @@ fun DiscoverScreen(
                 shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium)
             )
 
-            // Provider filter — applied locally against the composite result set.
-            var providerFilterExpanded by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = ArcluneTheme.spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.small)
-            ) {
-                Box {
-                    Surface(
-                        onClick = { providerFilterExpanded = true },
-                        shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
-                        color = ArcluneTheme.colors.secondaryBg,
-                        border = BorderStroke(0.5.dp, ArcluneTheme.colors.border),
-                        modifier = Modifier.semantics {
-                            contentDescription = "Provider filter: ${uiState.selectedProvider.label}"
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = ArcluneTheme.spacing.medium,
-                                vertical = 6.dp
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ArrowDropDown,
-                                contentDescription = null,
-                                tint = ArcluneTheme.colors.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = uiState.selectedProvider.label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp,
-                                    letterSpacing = 0.8.sp
-                                ),
-                                color = ArcluneTheme.colors.textPrimary
-                            )
-                        }
-                    }
-                    ArcluneDropdownMenu(
-                        expanded = providerFilterExpanded,
-                        onDismissRequest = { providerFilterExpanded = false },
-                        widthMin = 180.dp,
-                        widthMax = 280.dp
-                    ) {
-                        viewModel.providerFilters.forEach { filter ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = filter.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (filter == uiState.selectedProvider) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
-                                        fontWeight = if (filter == uiState.selectedProvider) FontWeight.Medium else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    viewModel.onProviderFilterChange(filter)
-                                    providerFilterExpanded = false
-                                },
-                                leadingIcon = {
-                                    if (filter == uiState.selectedProvider) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            contentDescription = "Selected",
-                                            tint = ArcluneTheme.colors.accent,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            )
-                        }
+            // Category filter chips row when searching or query entered
+            if (uiState.hasSearched || uiState.query.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = ArcluneTheme.spacing.medium, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DiscoverCategoryFilter.entries.forEach { category ->
+                        CrimsonChip(
+                            text = category.label,
+                            selected = uiState.selectedCategory == category,
+                            onClick = { viewModel.selectCategory(category) }
+                        )
                     }
                 }
-            }
-
-            // Provider badge
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ArcluneTheme.spacing.medium),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Text(
-                    text = "All authorized catalogs • JioSaavn · Jamendo · iTunes · Internet Archive · Musopen · ccMixter · Openverse",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = ArcluneTheme.colors.textMuted,
-                    letterSpacing = 0.8.sp
-                )
             }
 
             Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
@@ -284,19 +228,11 @@ fun DiscoverScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = ArcluneTheme.colors.accent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
-                            Text(
-                                text = "Searching \"${uiState.query.trim()}\"…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ArcluneTheme.colors.textMuted
-                            )
-                        }
+                        DiscoverSearchLoading(
+                            message = uiState.loadingMessage
+                                ?: SearchLoadingMessages.MESSAGES.first(),
+                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.large)
+                        )
                     }
                 }
 
@@ -311,13 +247,10 @@ fun DiscoverScreen(
                 }
 
                 uiState.isEmpty -> {
-                    val activeFilter = uiState.selectedProvider
-                    val filterPrefix =
-                        if (activeFilter.providerId == null) "" else " ${activeFilter.label} "
                     EmptyState(
                         icon = Icons.Outlined.MusicNote,
-                        title = "No$filterPrefix results for \"${uiState.query.trim()}\"",
-                        description = "Try a different term or provider. Results are from an authorized online provider and are not yet in your local library."
+                        title = "No results for \"${uiState.query.trim()}\"",
+                        description = "Try a different search term or category. Results include your local library and online catalog."
                     )
                 }
 
@@ -332,76 +265,194 @@ fun DiscoverScreen(
                         contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large),
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
-                        if (heroItem != null) {
-                            val heroKey = heroItem.identityKey
-                            item(key = "hero:$heroKey") {
-                                DiscoverHero(
-                                    item = heroItem,
-                                    isSaved = uiState.savedIds.contains(heroKey) || uiState.savedIds.contains(heroItem.providerItemId),
-                                    canSave = uiState.saveableIds.contains(heroKey),
-                                    isDownloadable = uiState.downloadableIds.contains(heroKey),
-                                    isEnqueued = uiState.enqueuedIds.contains(heroKey),
-                                    hasFullPlayback = uiState.fullPlaybackIds.contains(heroKey),
-                                    isPreviewing = true,
-                                    onSaveClick = {
-                                        if (uiState.savedIds.contains(heroKey) || uiState.savedIds.contains(heroItem.providerItemId)) {
-                                            viewModel.removeSavedTrack(heroItem)
-                                        } else {
-                                            viewModel.saveTrack(heroItem)
-                                        }
-                                    },
-                                    onPlayClick = {
-                                        if (uiState.fullPlaybackIds.contains(heroKey)) {
-                                            viewModel.playFull(heroItem)
-                                        } else {
-                                            viewModel.togglePreview(heroItem)
-                                        }
-                                    },
-                                    onDownloadClick = { viewModel.enqueue(heroItem) }
+                        if (uiState.isOffline) {
+                            item(key = "offline_banner") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ArcluneTheme.colors.cardSurface)
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.WifiOff,
+                                        contentDescription = null,
+                                        tint = ArcluneTheme.colors.accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Offline Mode — displaying local library results",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ArcluneTheme.colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        // 1. In Your Library (Local Songs)
+                        if (uiState.visibleLocalSongs.isNotEmpty()) {
+                            item(key = "header_local_songs") {
+                                SectionHeader(title = "IN YOUR LIBRARY", count = uiState.visibleLocalSongs.size)
+                            }
+                            items(
+                                items = uiState.visibleLocalSongs,
+                                key = { "local_song_${it.id.value}" }
+                            ) { song ->
+                                SongItemRow(
+                                    song = song,
+                                    onClick = { viewModel.playLocalSong(song) },
+                                    isPlaying = isPlaying && currentPlayingSongId == song.id.value,
+                                    isDownloaded = song.isDownloaded
                                 )
                             }
                         }
-                        items(items = uiState.visibleItems, key = { "${it.provider}:${it.providerItemId}" }) { item ->
-                            val itemKey = "${item.provider}:${item.providerItemId}"
-                            val isDownloadable = uiState.downloadableIds.contains(itemKey)
-                            val isEnqueued = uiState.enqueuedIds.contains(itemKey)
-                            val isPreviewing = uiState.previewingId == itemKey
-                            val hasFullPlayback = uiState.fullPlaybackIds.contains(itemKey)
-                            val isSaved = uiState.savedIds.contains(itemKey)
-                            val canSave = uiState.saveableIds.contains(itemKey)
-                            DiscoveryItemRow(
-                                item = item,
-                                isDownloadable = isDownloadable,
-                                isEnqueued = isEnqueued,
-                                isPreviewing = isPreviewing,
-                                hasFullPlayback = hasFullPlayback,
-                                isSaved = isSaved,
-                                canSave = canSave,
-                                onDownloadClick = { viewModel.enqueue(item) },
-                                onPreviewClick = { viewModel.togglePreview(item) },
-                                onFullPlayClick = { viewModel.playFull(item) },
-                                onSaveClick = { if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item) },
-                                onLongClick = { itemForDataDialog = item }
-                            )
+
+                        // 2. Albums
+                        if (uiState.visibleAlbums.isNotEmpty()) {
+                            item(key = "header_albums") {
+                                SectionHeader(title = "ALBUMS", count = uiState.visibleAlbums.size)
+                            }
+                            items(
+                                items = uiState.visibleAlbums,
+                                key = { "album_${it.id.value}" }
+                            ) { album ->
+                                AlbumItemRow(
+                                    album = album,
+                                    onClick = {}
+                                )
+                            }
+                        }
+
+                        // 3. Artists
+                        if (uiState.visibleArtists.isNotEmpty()) {
+                            item(key = "header_artists") {
+                                SectionHeader(title = "ARTISTS", count = uiState.visibleArtists.size)
+                            }
+                            items(
+                                items = uiState.visibleArtists,
+                                key = { "artist_${it.id.value}" }
+                            ) { artist ->
+                                ArtistItemRow(
+                                    artist = artist,
+                                    onClick = {}
+                                )
+                            }
+                        }
+
+                        // 4. Playlists
+                        if (uiState.visiblePlaylists.isNotEmpty()) {
+                            item(key = "header_playlists") {
+                                SectionHeader(title = "PLAYLISTS", count = uiState.visiblePlaylists.size)
+                            }
+                            items(
+                                items = uiState.visiblePlaylists,
+                                key = { "playlist_${it.id}" }
+                            ) { playlist ->
+                                PlaylistItemRow(
+                                    playlist = playlist,
+                                    onClick = { onNavigateToPlaylistDetail?.invoke(playlist.id) }
+                                )
+                            }
+                        }
+
+                        // 5. Online Catalog
+                        if (uiState.visibleItems.isNotEmpty()) {
+                            item(key = "header_online_catalog") {
+                                SectionHeader(title = "ONLINE CATALOG", count = uiState.visibleItems.size)
+                            }
+
+                            if (heroItem != null) {
+                                val heroKey = heroItem.identityKey
+                                item(key = "hero:$heroKey") {
+                                    DiscoverHero(
+                                        item = heroItem,
+                                        isSaved = uiState.savedIds.contains(heroKey) || uiState.savedIds.contains(heroItem.providerItemId),
+                                        canSave = uiState.saveableIds.contains(heroKey),
+                                        isDownloadable = uiState.downloadableIds.contains(heroKey),
+                                        isEnqueued = uiState.enqueuedIds.contains(heroKey),
+                                        hasFullPlayback = uiState.fullPlaybackIds.contains(heroKey),
+                                        isPreviewing = true,
+                                        onSaveClick = {
+                                            if (uiState.savedIds.contains(heroKey) || uiState.savedIds.contains(heroItem.providerItemId)) {
+                                                viewModel.removeSavedTrack(heroItem)
+                                            } else {
+                                                viewModel.saveTrack(heroItem)
+                                            }
+                                        },
+                                        onPlayClick = {
+                                            if (uiState.fullPlaybackIds.contains(heroKey)) {
+                                                viewModel.playFull(heroItem)
+                                            } else {
+                                                viewModel.togglePreview(heroItem)
+                                            }
+                                        },
+                                        onAddToPlaylistClick = { playlistPickerItem = heroItem },
+                                        onDownloadClick = { viewModel.enqueue(heroItem) }
+                                    )
+                                }
+                            }
+
+                            items(items = uiState.visibleItems, key = { "${it.provider.lowercase()}:${it.providerItemId}" }) { item ->
+                                val itemKey = item.identityKey
+                                val isDownloadable = uiState.downloadableIds.contains(itemKey)
+                                val isEnqueued = uiState.enqueuedIds.contains(itemKey)
+                                val isPreviewing = uiState.previewingId == itemKey
+                                val hasFullPlayback = uiState.fullPlaybackIds.contains(itemKey)
+                                val isSaved = uiState.savedIds.contains(itemKey)
+                                val canSave = uiState.saveableIds.contains(itemKey)
+                                DiscoveryItemRow(
+                                    item = item,
+                                    isDownloadable = isDownloadable,
+                                    isEnqueued = isEnqueued,
+                                    isPreviewing = isPreviewing,
+                                    hasFullPlayback = hasFullPlayback,
+                                    isSaved = isSaved,
+                                    canSave = canSave,
+                                    onDownloadClick = { viewModel.enqueue(item) },
+                                    onPreviewClick = { viewModel.togglePreview(item) },
+                                    onFullPlayClick = { viewModel.playFull(item) },
+                                    onSaveClick = { if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item) },
+                                    onAddToPlaylistClick = { playlistPickerItem = item },
+                                    onLongClick = { itemForDataDialog = item }
+                                )
+                            }
                         }
                     }
                 }
 
 
                 uiState.isInitial -> {
-                    // Landing state: real provider catalogs as browsable entry
-                    // points (no fabricated popularity). Tapping a provider
-                    // scopes the existing filter and focuses the search field.
-                    DiscoverLanding(
-                        filters = viewModel.providerFilters.filter { it.providerId != null },
-                        selectedProvider = uiState.selectedProvider,
-                        onProviderSelect = { filter ->
-                            viewModel.onProviderFilterChange(filter)
-                            searchFocus.requestFocus()
+                    DiscoverEditorialLanding(
+                        onSelectCategory = { category ->
+                            viewModel.onQueryChange(category)
+                            viewModel.search()
                         }
                     )
                 }
             }
+        }
+
+        if (playlistPickerItem != null) {
+            val item = playlistPickerItem!!
+            AddToPlaylistDialog(
+                playlists = playlists,
+                onPickFavorites = {
+                    viewModel.favoriteTrack(item)
+                    playlistPickerItem = null
+                },
+                onPickPlaylist = { playlistId ->
+                    viewModel.addToPlaylist(playlistId, item)
+                    playlistPickerItem = null
+                },
+                onCreatePlaylist = { name ->
+                    viewModel.createPlaylistAndAdd(name, item)
+                    playlistPickerItem = null
+                },
+                onDismiss = { playlistPickerItem = null }
+            )
         }
 
         if (itemForDataDialog != null) {
@@ -418,8 +469,8 @@ fun DiscoverScreen(
                         DiscoveryDetailField("Title", item.title)
                         DiscoveryDetailField("Artist", item.artist)
                         DiscoveryDetailField("Album", item.album ?: "Unknown Album")
-                        DiscoveryDetailField("Source / Provider", item.provider.uppercase())
-                        DiscoveryDetailField("Provider Item ID", item.providerItemId)
+                        DiscoveryDetailField("Source", resolveDiscoveryItemSourceLabel(item))
+                        DiscoveryDetailField("Provider", resolveDiscoveryItemProviderLabel(item))
                         DiscoveryDetailField("Duration", TimeUtils.formatDuration(item.durationMs))
                         if (!item.previewUrl.isNullOrBlank()) {
                             DiscoveryDetailField("Preview URL", item.previewUrl)
@@ -439,11 +490,179 @@ fun DiscoverScreen(
     }
 }
 
+fun resolveDiscoveryItemSourceLabel(item: DiscoveryItem): String = "Online Track"
+
+fun resolveDiscoveryItemProviderLabel(item: DiscoveryItem): String = ProviderFormatter.format(item.provider)
+
 @Composable
 private fun DiscoveryDetailField(label: String, value: String) {
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = ArcluneTheme.colors.textMuted)
         Text(text = value, style = MaterialTheme.typography.bodyMedium, color = ArcluneTheme.colors.textPrimary)
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int) {
+    Text(
+        text = "$title ($count)",
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.1.sp
+        ),
+        color = ArcluneTheme.colors.accent,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+}
+
+/**
+ * Editorial Discover Landing: Curated genre browsing and open discovery collections.
+ */
+@Composable
+private fun DiscoverEditorialLanding(
+    onSelectCategory: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val genres: List<Pair<String, Color>> = remember {
+        listOf(
+            "Lo-Fi" to Color(0xFF6B3A44),
+            "Electronic" to Color(0xFF2C3E50),
+            "Classical" to Color(0xFF4A3B32),
+            "Ambient" to Color(0xFF2E4057),
+            "Jazz" to Color(0xFF5D4037),
+            "Hip-Hop" to Color(0xFF3E2723),
+            "Rock" to Color(0xFF5C2C35),
+            "Indie" to Color(0xFF34495E),
+            "Piano" to Color(0xFF37474F),
+            "Synthwave" to Color(0xFF4A235A)
+        )
+    }
+
+    val collections = remember {
+        listOf(
+            "Jamendo Spotlight" to "Independent and open-licensed discoveries",
+            "Archive.org Classics" to "Historical audio & live community archives",
+            "ccMixter Remixes" to "Collaborative remix community gems"
+        )
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        item(key = "landing_header") {
+            Column {
+                Text(
+                    text = "Explore Music",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = ArcluneTheme.colors.textPrimary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Search across open-music providers and discover curated soundscapes.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ArcluneTheme.colors.textSecondary
+                )
+            }
+        }
+
+        item(key = "genres_header") {
+            Text(
+                text = "Browse by Genre",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ArcluneTheme.colors.textPrimary
+            )
+        }
+
+        item(key = "genres_grid") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                genres.chunked(2).forEach { rowPair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowPair.forEach { (genre, baseColor) ->
+                            CrimsonCard(
+                                onClick = { onSelectCategory(genre) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(72.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    baseColor.copy(alpha = 0.5f),
+                                                    ArcluneTheme.colors.cardSurface
+                                                )
+                                            )
+                                        )
+                                        .padding(14.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = genre,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = ArcluneTheme.colors.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                        if (rowPair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "collections_header") {
+            Text(
+                text = "Curated Collections",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ArcluneTheme.colors.textPrimary
+            )
+        }
+
+        items(collections, key = { it.first }) { (title, subtitle) ->
+            CrimsonCard(
+                onClick = { onSelectCategory(title) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ArcluneTheme.colors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ArcluneTheme.colors.textSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Explore,
+                        contentDescription = null,
+                        tint = ArcluneTheme.colors.accent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -461,6 +680,7 @@ private fun DiscoveryItemRow(
     onPreviewClick: () -> Unit = {},
     onFullPlayClick: () -> Unit = {},
     onSaveClick: () -> Unit = {},
+    onAddToPlaylistClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -476,56 +696,8 @@ private fun DiscoveryItemRow(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Artwork with Coil, fallback to placeholder
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(ArcluneTheme.colors.secondaryBg),
-            contentAlignment = Alignment.Center
-        ) {
-            val context = LocalContext.current
-            val localCover = java.io.File(context.filesDir, "covers/${item.providerItemId}.jpg")
-            val artworkModel: Any? = if (localCover.exists() && localCover.isFile && localCover.length() > 0) {
-                localCover
-            } else {
-                item.artworkUrl
-            }
-            if (artworkModel != null) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(artworkModel)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "${item.title} artwork",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    loading = {
-                        Icon(
-                            imageVector = Icons.Outlined.MusicNote,
-                            contentDescription = null,
-                            tint = ArcluneTheme.colors.textMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    },
-                    error = {
-                        Icon(
-                            imageVector = Icons.Outlined.MusicNote,
-                            contentDescription = null,
-                            tint = ArcluneTheme.colors.textMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.MusicNote,
-                    contentDescription = null,
-                    tint = ArcluneTheme.colors.textMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
+        // Animated artwork thumbnail with scroll reveal
+        DiscoverArtworkThumbnail(item = item)
 
         Spacer(modifier = Modifier.width(ArcluneTheme.spacing.medium))
 
@@ -548,14 +720,14 @@ private fun DiscoveryItemRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Online badge — keeps capability distinction visible:
-                // ▶ PLAY for authorized full-track playback (e.g. Jamendo),
-                // ▶ PREVIEW for preview-only items (e.g. iTunes).
+                // Online badge — capability distinction only, no provider names:
+                // ▶ PLAY for authorized full-track playback,
+                // ▶ PREVIEW for preview-only items.
                 val badgeText = when {
                     isPreviewing -> "▶ PREVIEW"
-                    hasFullPlayback -> "▶ PLAY • ${item.provider.uppercase()}"
-                    item.previewUrl != null -> "▶ PREVIEW • ${item.provider.uppercase()}"
-                    else -> "ONLINE • ${item.provider.uppercase()}"
+                    hasFullPlayback -> "▶ PLAY"
+                    item.previewUrl != null -> "▶ PREVIEW"
+                    else -> "ONLINE"
                 }
                 Surface(
                     shape = RoundedCornerShape(ArcluneTheme.cornerRadius.pill),
@@ -590,7 +762,7 @@ private fun DiscoveryItemRow(
                 if (hasFullPlayback) {
                     IconButton(
                         onClick = onFullPlayClick,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.PlayArrow,
@@ -605,7 +777,7 @@ private fun DiscoveryItemRow(
                 if (item.previewUrl != null && !hasFullPlayback) {
                     IconButton(
                         onClick = onPreviewClick,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).size(36.dp)
                     ) {
                         Icon(
                             imageVector = if (isPreviewing) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
@@ -628,7 +800,7 @@ private fun DiscoveryItemRow(
                     } else {
                         IconButton(
                             onClick = onDownloadClick,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).size(36.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.CloudDownload,
@@ -644,7 +816,7 @@ private fun DiscoveryItemRow(
                 if (canSave) {
                     IconButton(
                         onClick = onSaveClick,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).size(36.dp)
                     ) {
                         Icon(
                             imageVector = if (isSaved) Icons.Outlined.BookmarkAdded else Icons.Outlined.Bookmark,
@@ -653,8 +825,130 @@ private fun DiscoveryItemRow(
                             modifier = Modifier.size(20.dp)
                         )
                     }
+                    // Add to Playlist — persists the item (stable provider identity)
+                    // and inserts into the chosen playlist/Favorites. No download required.
+                    IconButton(
+                        onClick = onAddToPlaylistClick,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlaylistAdd,
+                            contentDescription = "Add ${item.title} to playlist",
+                            tint = ArcluneTheme.colors.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
+    }
+}
+
+/**
+ * Shared, provider-neutral animated artwork thumbnail for Discover item rows.
+ *
+ * Implements the universal artwork scroll reveal animation:
+ * - Subtle scale & alpha reveal as items enter the viewport during scrolling.
+ * - Keyed on [item.providerItemId] so scrolling back and forth does not re-trigger or flicker.
+ * - Respects [ArcluneTheme.isReducedMotion] (static appearance when reduced motion is requested).
+ * - Rendered inside [Modifier.graphicsLayer] to execute strictly in the draw phase, preventing
+ *   unnecessary recompositions or list scroll jank.
+ * - Graceful fallback to [Icons.Outlined.MusicNote] on loading, network error, or missing artwork.
+ */
+@Composable
+fun DiscoverArtworkThumbnail(
+    item: DiscoveryItem,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val isReduced = ArcluneTheme.isReducedMotion
+    val itemIdentityKey = "${item.provider.lowercase()}:${item.providerItemId}"
+    var entered by remember(itemIdentityKey) { mutableStateOf(isReduced) }
+
+    LaunchedEffect(itemIdentityKey) {
+        if (!isReduced) {
+            entered = true
+        }
+    }
+
+    val alpha by animateFloatAsState(
+        targetValue = if (entered || isReduced) 1f else 0f,
+        animationSpec = if (isReduced) tween(0) else ArcluneTheme.motion.enter,
+        label = "discoverArtworkAlpha"
+    )
+
+    val scale by animateFloatAsState(
+        targetValue = if (entered || isReduced) 1f else 0.88f,
+        animationSpec = if (isReduced) tween(0) else ArcluneTheme.motion.springArtwork,
+        label = "discoverArtworkScale"
+    )
+
+    val artworkModel: Any? = remember(item.provider.lowercase(), item.providerItemId, item.artworkUrl) {
+        val rawUrl = item.artworkUrl?.takeIf { it.isNotBlank() }
+        if (rawUrl != null) {
+            rawUrl
+        } else {
+            val localCover = java.io.File(context.filesDir, "covers/${item.providerItemId}.jpg")
+            if (localCover.exists() && localCover.isFile && localCover.length() > 0) {
+                localCover
+            } else {
+                null
+            }
+        }
+    }
+
+    val imageKey = "${item.provider.lowercase()}:${item.providerItemId}:${item.artworkUrl.orEmpty()}"
+
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .graphicsLayer {
+                this.alpha = alpha
+                scaleX = scale
+                scaleY = scale
+                shape = RoundedCornerShape(8.dp)
+                clip = true
+            }
+            .background(ArcluneTheme.colors.secondaryBg),
+        contentAlignment = Alignment.Center
+    ) {
+        key(imageKey) {
+            if (artworkModel != null) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(artworkModel)
+                        .memoryCacheKey(imageKey)
+                        .diskCacheKey(imageKey)
+                        .crossfade(200)
+                        .build(),
+                    contentDescription = "${item.title} artwork",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    loading = {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    error = {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.textMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.MusicNote,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 
@@ -676,6 +970,7 @@ private fun DiscoverHero(
     onSaveClick: () -> Unit,
     onPlayClick: () -> Unit,
     onDownloadClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -684,55 +979,110 @@ private fun DiscoverHero(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Hero artwork (capped so results stay usable while previewing)
+        // Hero artwork (capped so results stay usable while previewing).
+        // Sketch mounts the print in the approved torn-paper raster (paper
+        // carries its own edges: no clip, no tonal wash behind it).
+        val isSketchHero = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.62f)
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(ArcluneTheme.colors.secondaryBg),
+                .then(
+                    if (isSketchHero) Modifier
+                    else Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ArcluneTheme.colors.secondaryBg)
+                ),
             contentAlignment = Alignment.Center
         ) {
             val context = LocalContext.current
-            val localCover = java.io.File(context.filesDir, "covers/${item.providerItemId}.jpg")
-            val artworkModel: Any? = if (localCover.exists() && localCover.isFile && localCover.length() > 0) {
-                localCover
-            } else {
-                item.artworkUrl
+            val artworkModel: Any? = remember(item.provider.lowercase(), item.providerItemId, item.artworkUrl) {
+                val rawUrl = item.artworkUrl?.takeIf { it.isNotBlank() }
+                if (rawUrl != null) {
+                    rawUrl
+                } else {
+                    val localCover = java.io.File(context.filesDir, "covers/${item.providerItemId}.jpg")
+                    if (localCover.exists() && localCover.isFile && localCover.length() > 0) {
+                        localCover
+                    } else {
+                        null
+                    }
+                }
             }
-            if (artworkModel != null) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(artworkModel)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "${item.title} artwork",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    loading = {
-                        Icon(
-                            imageVector = Icons.Outlined.MusicNote,
-                            contentDescription = null,
-                            tint = ArcluneTheme.colors.textMuted,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    },
-                    error = {
-                        Icon(
-                            imageVector = Icons.Outlined.MusicNote,
-                            contentDescription = null,
-                            tint = ArcluneTheme.colors.textMuted,
-                            modifier = Modifier.size(40.dp)
+            val heroImageKey = "${item.provider.lowercase()}:${item.providerItemId}:${item.artworkUrl.orEmpty()}"
+            key(heroImageKey) {
+                if (artworkModel != null) {
+                    if (isSketchHero) {
+                        // Mounted print: artwork shows through the transparent
+                        // opening of the approved torn-paper raster.
+                        SketchAlbumHeroFrame(
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            SubcomposeAsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(artworkModel)
+                                    .memoryCacheKey(heroImageKey)
+                                    .diskCacheKey(heroImageKey)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "${item.title} artwork",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                                loading = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MusicNote,
+                                        contentDescription = null,
+                                        tint = ArcluneTheme.colors.textMuted,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                },
+                                error = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.MusicNote,
+                                        contentDescription = null,
+                                        tint = ArcluneTheme.colors.textMuted,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
+                            )
+                        }
+                    } else {
+                        SubcomposeAsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(artworkModel)
+                                .memoryCacheKey(heroImageKey)
+                                .diskCacheKey(heroImageKey)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "${item.title} artwork",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            loading = {
+                                Icon(
+                                    imageVector = Icons.Outlined.MusicNote,
+                                    contentDescription = null,
+                                    tint = ArcluneTheme.colors.textMuted,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            },
+                            error = {
+                                Icon(
+                                    imageVector = Icons.Outlined.MusicNote,
+                                    contentDescription = null,
+                                    tint = ArcluneTheme.colors.textMuted,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
                         )
                     }
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.MusicNote,
-                    contentDescription = null,
-                    tint = ArcluneTheme.colors.textMuted,
-                    modifier = Modifier.size(40.dp)
-                )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.MusicNote,
+                        contentDescription = null,
+                        tint = ArcluneTheme.colors.textMuted,
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
             }
         }
 
@@ -755,14 +1105,14 @@ private fun DiscoverHero(
             overflow = TextOverflow.Ellipsis
         )
 
-        // Provider identity caption
+        // Capability caption — what the user can do, not who provides it.
         val capability = when {
             hasFullPlayback -> "FULL PLAYBACK"
             item.previewUrl != null -> "PREVIEW"
             else -> "ONLINE"
         }
         Text(
-            text = "${item.provider.uppercase()} • $capability",
+            text = capability,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.8.sp),
             color = ArcluneTheme.colors.textMuted,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -815,9 +1165,11 @@ private fun DiscoverHero(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Playlist/Add row — persists the item into the library (Bookmarks).
+        // Playlist/Add row — opens the shared chooser (Favorites + user
+        // playlists + create). Real playlist membership; no download required.
+        // Library-save (bookmark) remains on the compact favorite action above.
         CrimsonActionRow(
-            onClick = onSaveClick,
+            onClick = onAddToPlaylistClick,
             icon = Icons.Outlined.PlaylistAdd,
             label = "Playlist/Add",
             trailingText = if (isSaved) "Saved" else null
@@ -834,85 +1186,5 @@ private fun DiscoverHero(
                 trailingText = if (isEnqueued) "Queued" else null
             )
         }
-    }
-}
-
-/**
- * Discover landing / idle state (no fabricated popularity).
- *
- * Sections are built only from real data: the registered provider
- * catalogs ([DiscoverViewModel.providerFilters]) as actionable chips
- * that scope the existing search filter, plus an honest explainer.
- * "Popular" / "Recent searches" are intentionally absent — that data
- * does not exist in the codebase and will not be invented.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DiscoverLanding(
-    filters: List<DiscoverProviderFilter>,
-    selectedProvider: DiscoverProviderFilter,
-    onProviderSelect: (DiscoverProviderFilter) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "Browse providers",
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = ArcluneTheme.colors.textPrimary
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            filters.forEach { filter ->
-                val selected = filter == selectedProvider
-                val bgColor = if (selected) ArcluneTheme.colors.accent.copy(alpha = 0.2f)
-                else ArcluneTheme.colors.secondaryBg
-                val borderColor = if (selected) ArcluneTheme.colors.accent
-                else ArcluneTheme.colors.border
-                androidx.compose.material3.Surface(
-                    onClick = { onProviderSelect(filter) },
-                    shape = RoundedCornerShape(20.dp),
-                    color = bgColor,
-                    border = BorderStroke(1.dp, borderColor)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Outlined.Check,
-                                contentDescription = null,
-                                tint = ArcluneTheme.colors.accent,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = filter.label,
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                            color = if (selected) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    }
-                }
-            }
-        }
-        Text(
-            text = "Pick a catalog to scope your search, then type above. Results are online previews from authorized catalogs — your local library stays fully offline.",
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-            color = ArcluneTheme.colors.textMuted
-        )
     }
 }

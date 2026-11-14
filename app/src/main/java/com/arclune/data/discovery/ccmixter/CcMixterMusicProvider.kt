@@ -105,8 +105,13 @@ class CcMixterMusicProvider @Inject constructor(
         }
 
         val extra = mutableMapOf<String, String>()
+        val streamUrl = playable?.downloadUrl
         playable?.let { file ->
-            file.downloadUrl?.let { extra[EXTRA_AUDIO_URL] = it }
+            streamUrl?.let {
+                extra[EXTRA_AUDIO_URL] = it
+                extra["streamUri"] = it
+                extra["streamUrl"] = it
+            }
             val ext = (file.fileFormatInfo?.defaultExt ?: file.fileNicname)?.lowercase()
             ext?.let { extra[EXTRA_FORMAT] = it }
             file.fileRawSize?.let { extra[EXTRA_FILE_SIZE] = it.toString() }
@@ -114,6 +119,12 @@ class CcMixterMusicProvider @Inject constructor(
         upload.filePageUrl?.let { extra[EXTRA_FILE_PAGE] = it }
 
         val durationMs = parseDuration(filePs(upload)) * 1000L
+
+        val capabilities = if (!streamUrl.isNullOrBlank()) {
+            listOf("SEARCH", "METADATA", "STREAM")
+        } else {
+            listOf("SEARCH", "METADATA")
+        }
 
         return ProviderTrack(
             providerId = providerId,
@@ -123,11 +134,13 @@ class CcMixterMusicProvider @Inject constructor(
             album = null,
             artworkUrl = null,
             durationMs = durationMs,
-            previewUrl = null,
+            previewUrl = streamUrl,
             genres = splitTags(upload.uploadExtra?.userTags),
             releaseDate = null,
             licenseUrl = upload.licenseUrl?.trim()?.takeIf { it.isNotBlank() },
-            extra = extra
+            extra = extra,
+            streamUri = streamUrl,
+            capabilities = capabilities
         )
     }
 

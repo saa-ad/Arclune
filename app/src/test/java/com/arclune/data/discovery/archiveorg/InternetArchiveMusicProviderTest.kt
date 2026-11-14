@@ -216,4 +216,54 @@ class InternetArchiveMusicProviderTest {
 
         assertThat(cap).isEqualTo(DownloadCapability.NotDownloadable)
     }
+
+    @Test
+    fun trending_requestsMostDownloadedAudioInOrder() = runTest {
+        whenever(
+            api.trending(any(), any(), any(), any(), any())
+        ).thenReturn(
+            ArchiveOrgSearchResponse(
+                ArchiveOrgSearchBody(
+                    numFound = 2,
+                    docs = listOf(
+                        ArchiveOrgDoc(identifier = "hot-1", title = "Hot One", mediatype = "audio"),
+                        ArchiveOrgDoc(identifier = "hot-2", title = "Hot Two", mediatype = "audio")
+                    )
+                )
+            )
+        )
+
+        val result = provider.getTrending(10)
+
+        assertThat(result).isInstanceOf(Result.Success::class.java)
+        val tracks = (result as Result.Success).data
+        assertThat(tracks.map { it.providerTrackId }).containsExactly("hot-1", "hot-2").inOrder()
+        assertThat(tracks.map { it.providerId }).containsExactly("internet_archive", "internet_archive")
+        // Real charts ordering requested (sort[] downloads desc, audio scope).
+        Mockito.verify(api).trending(
+            org.mockito.kotlin.eq("mediatype:audio"),
+            any(), org.mockito.kotlin.eq(10), org.mockito.kotlin.eq("downloads desc"), any()
+        )
+    }
+
+    @Test
+    fun trending_emptyResponse_returnsEmptyList() = runTest {
+        whenever(api.trending(any(), any(), any(), any(), any())).thenReturn(
+            ArchiveOrgSearchResponse(ArchiveOrgSearchBody(numFound = 0, docs = emptyList()))
+        )
+
+        val result = provider.getTrending(10)
+
+        assertThat(result).isInstanceOf(Result.Success::class.java)
+        assertThat((result as Result.Success).data).isEmpty()
+    }
+
+    @Test
+    fun trending_networkFailure_returnsError() = runTest {
+        whenever(api.trending(any(), any(), any(), any(), any())).thenThrow(RuntimeException("offline"))
+
+        val result = provider.getTrending(10)
+
+        assertThat(result).isInstanceOf(Result.Error::class.java)
+    }
 }

@@ -98,9 +98,9 @@ class SearchDeduplicator @Inject constructor() {
         val artistA = existingArtist
         val artistB = candidateArtist
         val artistsMatch = when {
+            artistA.isBlank() || artistB.isBlank() || artistA == "unknown artist" || artistB == "unknown artist" -> false
             artistA == artistB -> true
-            artistA.isBlank() || artistB.isBlank() -> true
-            artistA == "unknown artist" || artistB == "unknown artist" -> true
+            isCollaborationMatch(artistA, artistB) -> true
             else -> false
         }
         if (!artistsMatch) return false
@@ -116,6 +116,14 @@ class SearchDeduplicator @Inject constructor() {
         }
 
         return true
+    }
+
+    private fun isCollaborationMatch(a: String, b: String): Boolean {
+        val delimiters = Regex("[,&/]|\\b(?:feat|ft|featuring|and|with)\\b", RegexOption.IGNORE_CASE)
+        val tokensA = a.split(delimiters).map { it.trim() }.filter { it.isNotBlank() }
+        val tokensB = b.split(delimiters).map { it.trim() }.filter { it.isNotBlank() }
+        if (tokensA.size <= 1 && tokensB.size <= 1) return false
+        return tokensA.any { tA -> tokensB.any { tB -> tA.equals(tB, ignoreCase = true) } }
     }
 
     private fun audioCapabilityLevel(item: DiscoveryItem): Int {
@@ -241,14 +249,15 @@ class SearchDeduplicator @Inject constructor() {
     private fun audioPriority(provider: String): Int {
         return when (provider.lowercase()) {
             "jiosaavn" -> 1
-            "jamendo" -> 2
-            "mp3pm" -> 3
-            "ccmixter", "openverse", "musopen" -> 4
-            "netease", "163" -> 5
-            "kugou" -> 6
-            "internet_archive", "archiveorg", "archive" -> 7
+            "audius" -> 2
+            "jamendo" -> 3
+            "mp3pm" -> 4
+            "ccmixter", "openverse", "musopen" -> 5
+            "netease", "163" -> 6
+            "kugou" -> 7
+            "internet_archive", "archiveorg", "archive" -> 8
             "itunes" -> 99
-            else -> 8
+            else -> 9
         }
     }
 
@@ -256,11 +265,12 @@ class SearchDeduplicator @Inject constructor() {
         return when (provider.lowercase()) {
             "itunes" -> 1
             "jiosaavn" -> 2
-            "jamendo" -> 3
-            "netease", "163" -> 4
-            "kugou" -> 5
-            "internet_archive", "archiveorg", "archive" -> 6
-            else -> 7
+            "audius" -> 3
+            "jamendo" -> 4
+            "netease", "163" -> 5
+            "kugou" -> 6
+            "internet_archive", "archiveorg", "archive" -> 7
+            else -> 8
         }
     }
 
