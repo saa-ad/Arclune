@@ -23,3 +23,12 @@ lyrics-work/
 keystore/
 signing.properties
 Arclune V1/
+
+# Web client build & dependencies
+web/node_modules/
+web/dist/
+web/.env
+
+# Temporary playtest screenshots & UI dumps
+waydroid_*.png
+window_dump.xml
