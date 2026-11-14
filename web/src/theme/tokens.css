@@ -1,0 +1,59 @@
+/* Arclune Web — Authoritative Design Tokens */
+:root {
+  /* Surfaces & Foundation */
+  --color-bg: #121113;
+  --color-bg-secondary: #18171A;
+  --color-surface: #201E22;
+  --color-card: #28262B;
+  --color-card-hover: #323036;
+
+  /* Classic Crimson Accent & Atmosphere */
+  --color-crimson: #C2183A;
+  --color-crimson-bright: #D82246;
+  --color-crimson-deep: #4A0B17;
+  --color-crimson-peak: #FF758F;
+  --color-crimson-glow: rgba(194, 24, 58, 0.4);
+
+  /* Visualizer Gradient Stops */
+  --viz-stop-1: #22060B;
+  --viz-stop-2: #6B0E1E;
+  --viz-stop-3: #C2183A;
+  --viz-stop-4: #FF758F;
+
+  /* Typography Colors */
+  --color-text-primary: #F7F2F3;
+  --color-text-secondary: #BDB2B4;
+  --color-text-muted: #8E8285;
+
+  /* Hairline Borders & Glass */
+  --color-border: #3A2228;
+  --color-border-strong: #2D2B30;
+  --color-frosted-glass: rgba(24, 23, 26, 0.85);
+  --color-frosted-border: rgba(194, 24, 58, 0.22);
+
+  /* Motion & Easing */
+  --motion-fast: 120ms;
+  --motion-medium: 200ms;
+  --motion-slow: 350ms;
+  --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Layout Dimensions */
+  --sidebar-width: 240px;
+  --sidebar-collapsed-width: 72px;
+  --right-panel-width: 320px;
+  --player-bar-height: 84px;
+  --mobile-nav-height: 60px;
+  --mobile-player-height: 64px;
+}
+
+/* Reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
