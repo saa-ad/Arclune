@@ -33,8 +33,17 @@ interface VisualizerController {
 
     /**
      * Clear stale FFT buffers on track change to prevent old track energy from lingering.
+     * Must also clear waveform ring, transient state, and bump the frame sequence so
+     * spectrogram renderers drop pre-change history.
      */
     fun onTrackChanged() {}
+
+    /**
+     * Clear short-term analysis state on seek (same guarantees as [onTrackChanged]
+     * but without toggling active flags). Spectrogram renderers must discard
+     * columns from before the seek to avoid misleading history.
+     */
+    fun onSeek() {}
 
     /**
      * Set FFT sensitivity scaling factor (default 1.0f).

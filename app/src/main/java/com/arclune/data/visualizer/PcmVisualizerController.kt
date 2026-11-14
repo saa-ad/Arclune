@@ -24,16 +24,22 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * High-performance, hardware-independent visualizer controller that analyses decoded PCM audio
- * buffers directly from the ExoPlayer pipeline via Media3's [TeeAudioProcessor.AudioBufferSink].
+ * Visualizer V2 shared low-latency analysis pipeline.
  *
- * Benefits over android.media.audiofx.Visualizer:
- * - 100% device compatible (works on budget Spreadtrum/Samsung Android 7.1.2 / API 25 devices
- *   where native libvisualizer.so fails with ERROR_INVALID_OPERATION -3).
- * - Zero dangerous permissions required (no RECORD_AUDIO).
- * - Works with local files, downloaded files, and network streams equally.
- * - Zero allocations on the audio playback thread hot path.
- * - Never blocks or crashes audio playback.
+ * Media3 PCM → bounded mono ring → 512-pt Hann FFT → 24 log bands →
+ * energies/transient/waveform → immutable [VisualizerState] snapshot.
+ * All five renderers consume the same snapshot; no per-visualizer FFT.
+ *
+ * Latency design (see final report):
+ * - 512-sample window ≈ 11.6 ms @44.1 kHz; no multi-frame accumulation.
+ * - Analysis publish cadence ≤16 ms via monotonic nanoTime throttle (no
+ *   wall-clock jitter, no Channel/Flow buffering, no debounce).
+ * - Single fast EMA (0.68) in the controller; renderers interpolate per-frame
+ *   without adding a second slow smoothing stage.
+ * - Bounded ring (2048 mono ≈ 46 ms) preserves waveform continuity without
+ *   retaining seconds of stale audio.
+ * - Never blocks playback: zero-alloc hot path, pre-allocated buffers,
+ *   try/catch around all DSP, early return when paused/disabled.
  */
 @UnstableApi
 @Singleton
@@ -64,10 +70,16 @@ class PcmVisualizerController @Inject constructor(
                         synchronized(lock) {
                             currentBands.fill(0f)
                             previousBands?.fill(0f)
+                            pcmRing.fill(0f)
+                            waveformOut.fill(0f)
+                            transientBoost = 0f
+                            previousOverall = 0f
                         }
                         _visualizerState.value = VisualizerState(
                             bands = FloatArray(FftProcessor.DEFAULT_BAND_COUNT),
-                            isActive = false
+                            waveform = FloatArray(VisualizerState.WAVEFORM_SIZE),
+                            isActive = false,
+                            frameSeq = 0L
                         )
                     }
                 }
@@ -79,15 +91,24 @@ class PcmVisualizerController @Inject constructor(
     private var channelCount: Int = 2
     private var encoding: Int = C.ENCODING_PCM_16BIT
 
-    private var lastFrameTimeMs: Long = 0L
-    private val frameIntervalMs: Long = 16L // Max ~60 FPS update rate
+    // Monotonic throttle — nanoTime is immune to wall-clock jumps.
+    private var lastFrameTimeNs: Long = 0L
 
-    // Pre-allocated buffers for zero-allocation FFT processing on audio thread
+    // Pre-allocated buffers for zero-allocation DSP on the audio thread.
     private val realBuffer = FloatArray(FftProcessor.PCM_WINDOW_SIZE)
     private val imagBuffer = FloatArray(FftProcessor.PCM_WINDOW_SIZE)
     private val magnitudes = FloatArray(FftProcessor.PCM_BIN_COUNT)
     private val currentBands = FloatArray(FftProcessor.DEFAULT_BAND_COUNT)
     private var previousBands: FloatArray? = null
+
+    // Bounded mono ring for genuine waveform continuity (~46 ms, never seconds).
+    private val pcmRing = FloatArray(FftProcessor.PCM_RING_SIZE)
+    private var ringWritePos: Int = 0
+    private val waveformOut = FloatArray(VisualizerState.WAVEFORM_SIZE)
+
+    private var frameSeq: Long = 0L
+    private var previousOverall: Float = 0f
+    private var transientBoost: Float = 0f
 
     private var decayJob: Job? = null
 
@@ -106,11 +127,12 @@ class PcmVisualizerController @Inject constructor(
 
     override fun handleBuffer(buffer: ByteBuffer) {
         if (!isPlaying || !isVisualizerEnabled) return
-        val now = System.currentTimeMillis()
-        if (now - lastFrameTimeMs < frameIntervalMs) {
+        val nowNs = System.nanoTime()
+        // First frame always passes; afterwards cap at ~60 fps publish rate.
+        if (lastFrameTimeNs != 0L && nowNs - lastFrameTimeNs < FftProcessor.ANALYSIS_INTERVAL_NS) {
             return
         }
-        lastFrameTimeMs = now
+        lastFrameTimeNs = nowNs
 
         try {
             synchronized(lock) {
@@ -131,10 +153,11 @@ class PcmVisualizerController @Inject constructor(
         if (bytesPerFrame <= 0 || remaining < bytesPerFrame) return
 
         val totalFrames = remaining / bytesPerFrame
+        // Consume only the most recent window — never accumulate seconds of PCM.
         val framesToRead = minOf(totalFrames, FftProcessor.PCM_WINDOW_SIZE)
         val startFrame = totalFrames - framesToRead
 
-        // Use read-only view in Little Endian without modifying original buffer position
+        // Read-only little-endian view without disturbing the original position.
         val view = buffer.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
         view.position(view.position() + startFrame * bytesPerFrame)
 
@@ -149,7 +172,9 @@ class PcmVisualizerController @Inject constructor(
                     left
                 }
                 for (c in 2 until channelCount) view.float
-                realBuffer[i] = mono.coerceIn(-1.0f, 1.0f) * FftProcessor.HANN_WINDOW[i]
+                val clamped = mono.coerceIn(-1.0f, 1.0f)
+                appendRing(clamped)
+                realBuffer[i] = clamped * FftProcessor.HANN_WINDOW[i]
                 imagBuffer[i] = 0f
                 i++
             }
@@ -164,7 +189,9 @@ class PcmVisualizerController @Inject constructor(
                     left
                 }
                 for (c in 2 until channelCount) view.short
-                realBuffer[i] = (mono / 32768.0f).coerceIn(-1.0f, 1.0f) * FftProcessor.HANN_WINDOW[i]
+                val normalized = (mono / 32768.0f).coerceIn(-1.0f, 1.0f)
+                appendRing(normalized)
+                realBuffer[i] = normalized * FftProcessor.HANN_WINDOW[i]
                 imagBuffer[i] = 0f
                 i++
             }
@@ -177,15 +204,15 @@ class PcmVisualizerController @Inject constructor(
             i++
         }
 
-        // Compute 512-point FFT
+        // 512-point FFT ≈ 11.6 ms window — the dominant analysis latency term.
         FftProcessor.computePcmFft(realBuffer, imagBuffer, magnitudes)
 
-        // Group into 24 logarithmic bands with sensitivity and EMA smoothing
+        // Fast single-stage smoothing: responsive without visible trail.
         FftProcessor.groupAndSmoothPcmBands(
             magnitudes = magnitudes,
             outBands = currentBands,
             previousBands = previousBands,
-            smoothing = FftProcessor.DEFAULT_SMOOTHING,
+            smoothing = FftProcessor.FAST_SMOOTHING,
             sensitivity = sensitivity
         )
 
@@ -194,18 +221,41 @@ class PcmVisualizerController @Inject constructor(
         }
         System.arraycopy(currentBands, 0, previousBands!!, 0, FftProcessor.DEFAULT_BAND_COUNT)
 
-        // Emit updated visualizer state
+        // Genuine waveform: decimate recent ring (oldest→newest).
+        FftProcessor.decimateWaveform(pcmRing, ringWritePos, waveformOut)
+
+        // Derived energies + onset transient (for landscape/halo).
+        val energies = FftProcessor.computeEnergies(currentBands)
+        val overall = energies[3]
+        transientBoost = FftProcessor.updateTransient(overall, previousOverall, transientBoost)
+        previousOverall = overall
+
+        frameSeq += 1
+
+        // Publish immutable snapshot; StateFlow conflates (no queue build-up).
         _visualizerState.value = VisualizerState(
             bands = currentBands.clone(),
+            waveform = waveformOut.clone(),
+            bassEnergy = energies[0],
+            midEnergy = energies[1],
+            trebleEnergy = energies[2],
+            overallEnergy = overall,
+            transientBoost = transientBoost,
+            frameSeq = frameSeq,
             isActive = true
         )
+    }
+
+    private fun appendRing(sample: Float) {
+        pcmRing[ringWritePos] = sample
+        ringWritePos += 1
+        if (ringWritePos >= FftProcessor.PCM_RING_SIZE) ringWritePos = 0
     }
 
     // ── VisualizerController implementation ──────────────────────────────────
 
     override fun attach(sessionId: Int) {
         // No-op: PCM visualizer derives audio directly from ExoPlayer's decoded stream.
-        // Kept for backward compatibility with existing controller interface.
     }
 
     override fun setPlaying(isPlaying: Boolean) {
@@ -214,21 +264,34 @@ class PcmVisualizerController @Inject constructor(
 
         if (!isPlaying) {
             _visualizerState.value = _visualizerState.value.copy(isActive = false)
-            // Smooth exponential decay on pause
+            // Fast settling decay (≈250 ms) — no lingering energy, no stale trail.
             decayJob = scope.launch {
                 val decayBands = synchronized(lock) { currentBands.clone() }
+                val decayWave = synchronized(lock) { waveformOut.clone() }
                 while (isActive) {
                     var allZero = true
-                    for (i in decayBands.indices) {
-                        decayBands[i] = decayBands[i] * 0.82f
-                        if (decayBands[i] < 0.008f) {
-                            decayBands[i] = 0f
+                    for (idx in decayBands.indices) {
+                        decayBands[idx] = decayBands[idx] * 0.78f
+                        if (decayBands[idx] < 0.008f) {
+                            decayBands[idx] = 0f
                         } else {
                             allZero = false
                         }
                     }
+                    for (idx in decayWave.indices) {
+                        decayWave[idx] = decayWave[idx] * 0.78f
+                        if (kotlin.math.abs(decayWave[idx]) < 0.004f) decayWave[idx] = 0f
+                        else allZero = false
+                    }
                     _visualizerState.value = VisualizerState(
                         bands = decayBands.clone(),
+                        waveform = decayWave.clone(),
+                        bassEnergy = 0f,
+                        midEnergy = 0f,
+                        trebleEnergy = 0f,
+                        overallEnergy = 0f,
+                        transientBoost = 0f,
+                        frameSeq = frameSeq,
                         isActive = false
                     )
                     if (allZero) break
@@ -237,12 +300,27 @@ class PcmVisualizerController @Inject constructor(
                 synchronized(lock) {
                     currentBands.fill(0f)
                     previousBands?.fill(0f)
+                    pcmRing.fill(0f)
+                    waveformOut.fill(0f)
+                    transientBoost = 0f
+                    previousOverall = 0f
                 }
             }
+        } else {
+            // Resume: reset throttle so the first audible buffer renders immediately.
+            lastFrameTimeNs = 0L
         }
     }
 
     override fun onTrackChanged() {
+        clearAnalysisState()
+    }
+
+    override fun onSeek() {
+        clearAnalysisState()
+    }
+
+    private fun clearAnalysisState() {
         decayJob?.cancel()
         synchronized(lock) {
             currentBands.fill(0f)
@@ -250,10 +328,19 @@ class PcmVisualizerController @Inject constructor(
             realBuffer.fill(0f)
             imagBuffer.fill(0f)
             magnitudes.fill(0f)
+            pcmRing.fill(0f)
+            ringWritePos = 0
+            waveformOut.fill(0f)
+            transientBoost = 0f
+            previousOverall = 0f
+            frameSeq = 0L
+            lastFrameTimeNs = 0L
         }
         _visualizerState.value = VisualizerState(
             bands = FloatArray(FftProcessor.DEFAULT_BAND_COUNT),
-            isActive = isPlaying
+            waveform = FloatArray(VisualizerState.WAVEFORM_SIZE),
+            isActive = isPlaying,
+            frameSeq = 0L
         )
     }
 
@@ -270,10 +357,18 @@ class PcmVisualizerController @Inject constructor(
             realBuffer.fill(0f)
             imagBuffer.fill(0f)
             magnitudes.fill(0f)
+            pcmRing.fill(0f)
+            ringWritePos = 0
+            waveformOut.fill(0f)
+            transientBoost = 0f
+            previousOverall = 0f
+            frameSeq = 0L
         }
         _visualizerState.value = VisualizerState(
             bands = FloatArray(FftProcessor.DEFAULT_BAND_COUNT),
-            isActive = false
+            waveform = FloatArray(VisualizerState.WAVEFORM_SIZE),
+            isActive = false,
+            frameSeq = 0L
         )
     }
 }

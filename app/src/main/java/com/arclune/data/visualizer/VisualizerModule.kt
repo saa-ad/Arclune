@@ -1,5 +1,6 @@
 package com.arclune.data.visualizer
 
+import androidx.media3.common.util.UnstableApi
 import com.arclune.domain.visualizer.VisualizerController
 import dagger.Binds
 import dagger.Module
@@ -13,6 +14,7 @@ abstract class VisualizerModule {
 
     @Binds
     @Singleton
+    @UnstableApi
     abstract fun bindVisualizerController(
         impl: PcmVisualizerController
     ): VisualizerController

@@ -1,5 +1,6 @@
 package com.arclune.data.visualizer
 
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -313,9 +314,35 @@ object FftProcessor {
         }
     }
 
+    // ── Shared perceptual sensitivity stage (V2 tuning) ───────────────────
+    //
+    // Target ≈5× perceived expressiveness vs. the restrained baseline without
+    // pegging everything at maximum:
+    //   raw band → user sensitivity → compressive perceptual map → EMA.
+    // Gamma < 1 expands quiet/mid content (vocals, small changes); the gain is
+    // capped so strong beats stay pronounced but controlled; the floor keeps
+    // silence at zero. Renderers add only a mild sqrt ease on top, so the total
+    // curve stays dynamic rather than double-compressed.
+    const val PERCEPTUAL_GAMMA = 0.6f
+    const val PERCEPTUAL_GAIN = 1.15f
+    const val PERCEPTUAL_NOISE_FLOOR = 0.008f
+
+    /**
+     * Shared perceptual map: linear energy → visual energy.
+     * Quiet stays relatively quiet, mids lift clearly, loud compresses to headroom.
+     * Pure function (no allocation) so renderers and tests share one curve.
+     */
+    fun applyPerceptualGain(x: Float): Float {
+        if (x <= PERCEPTUAL_NOISE_FLOOR) return 0f
+        // pow(x, gamma) * gain, clamped; gamma<1 lifts small values.
+        val shaped = x.coerceIn(0f, 1f).toDouble().pow(PERCEPTUAL_GAMMA.toDouble()).toFloat() * PERCEPTUAL_GAIN
+        return shaped.coerceIn(0f, 1f)
+    }
+
     /**
      * Map 256 normalized FFT bins into 24 logarithmic bands, applying sensitivity,
-     * noise floor clamping, and EMA temporal smoothing with [previousBands].
+     * shared perceptual gain, noise floor clamping, and EMA temporal smoothing
+     * with [previousBands].
      */
     fun groupAndSmoothPcmBands(
         magnitudes: FloatArray,
@@ -334,9 +361,9 @@ object FftProcessor {
             for (bin in startBin..endBin) {
                 sum += magnitudes[bin]
             }
-            var bandVal = (sum / count) * sensitivity
-            // Noise floor suppression
-            if (bandVal < 0.015f) bandVal = 0f
+            val linear = (sum / count) * sensitivity
+            // Shared perceptual stage (quiet→visible, loud→controlled).
+            var bandVal = applyPerceptualGain(linear)
             if (bandVal > 0.95f) bandVal = 0.85f + 0.15f * bandVal
             outBands[b] = bandVal.coerceIn(0f, 1f)
         }
@@ -362,4 +389,128 @@ object FftProcessor {
      * Validate stable output range [0..1] for any input.
      */
     fun isStable(bands: FloatArray): Boolean = bands.all { it in 0f..1f }
+
+    // ── Visualizer V2 shared-analysis helpers ─────────────────────────────
+
+    /**
+     * Fast attack smoothing for the low-latency pipeline.
+     * Higher alpha than [DEFAULT_SMOOTHING] so transients surface within
+     * 1–2 analysis frames (~16–32 ms) instead of lagging several frames.
+     */
+    const val FAST_SMOOTHING = 0.68f
+
+    /** Analysis frame cadence target: 16 ms (~60 fps max publish rate). */
+    const val ANALYSIS_INTERVAL_NS = 16_000_000L
+
+    /** Bounded mono PCM ring for waveform continuity (2048 samples ≈ 46 ms @44.1k). */
+    const val PCM_RING_SIZE = 2048
+
+    /** Waveform snapshot size published in [com.arclune.domain.visualizer.VisualizerState]. */
+    const val WAVEFORM_OUT_SIZE = 128
+
+    /** Bounded spectrogram history: 64 columns × 24 bands. */
+    const val SPECTROGRAM_MAX_COLUMNS = 64
+
+    /**
+     * Derived sub-band energies from 24 log bands.
+     * Bass = bands 0..4 (kick/sub), mid = 5..13 (vocals), treble = 14..23 (air).
+     * Returns FloatArray [bass, mid, treble, overall], all in [0..1].
+     */
+    fun computeEnergies(bands: FloatArray): FloatArray {
+        if (bands.size != DEFAULT_BAND_COUNT) return FloatArray(4) { 0f }
+        var bass = 0f
+        for (i in 0..4) bass += bands[i]
+        bass /= 5f
+        var mid = 0f
+        for (i in 5..13) mid += bands[i]
+        mid /= 9f
+        var treble = 0f
+        for (i in 14..23) treble += bands[i]
+        treble /= 10f
+        val overall = (bass * 0.4f + mid * 0.35f + treble * 0.25f).coerceIn(0f, 1f)
+        return floatArrayOf(
+            bass.coerceIn(0f, 1f),
+            mid.coerceIn(0f, 1f),
+            treble.coerceIn(0f, 1f),
+            overall
+        )
+    }
+
+    /**
+     * Decimate the most recent [WAVEFORM_OUT_SIZE] structure from a mono ring.
+     *
+     * [ring] is a circular buffer of size [PCM_RING_SIZE]; [writePos] is the index
+     * where the NEXT sample will be written (i.e. most-recent sample is at
+     * writePos-1). Output is oldest→newest for temporal continuity, in [-1..1].
+     * Zero-allocation when [out] is pre-allocated.
+     */
+    fun decimateWaveform(ring: FloatArray, writePos: Int, out: FloatArray) {
+        if (out.isEmpty()) return
+        if (ring.size < PCM_RING_SIZE) {
+            out.fill(0f)
+            return
+        }
+        // Take the most recent 1024 samples (≈23 ms) and decimate to out.size.
+        val windowSamples = 1024
+        val step = windowSamples.toFloat() / out.size
+        var pos = 0f
+        for (i in out.indices) {
+            val offset = (windowSamples - out.size + pos).toInt()
+                .coerceIn(0, windowSamples - 1)
+            // Index of sample: (writePos - windowSamples + offset) mod ringSize
+            var idx = (writePos - windowSamples + offset) % PCM_RING_SIZE
+            if (idx < 0) idx += PCM_RING_SIZE
+            out[i] = ring[idx].coerceIn(-1f, 1f)
+            pos += step
+        }
+    }
+
+    /**
+     * Bounded rolling spectral history for the spectrogram.
+     * Pure-JVM, fully unit-testable; no Compose/Android dependency.
+     * Each column is a 24-band snapshot; oldest columns scroll out.
+     */
+    class SpectralHistory(
+        val maxColumns: Int = SPECTROGRAM_MAX_COLUMNS,
+        val bandCount: Int = DEFAULT_BAND_COUNT
+    ) {
+        private val columns = ArrayDeque<FloatArray>(maxColumns + 1)
+
+        val size: Int get() = columns.size
+
+        /** Append a snapshot (copied); drops oldest beyond capacity. */
+        fun push(bands: FloatArray) {
+            if (bands.size != bandCount) return
+            columns.addLast(bands.clone())
+            while (columns.size > maxColumns) columns.removeFirst()
+        }
+
+        /** Snapshot oldest→newest; caller must not mutate. */
+        fun snapshot(): List<FloatArray> = columns.toList()
+
+        fun clear() = columns.clear()
+
+        fun isBounded(): Boolean = columns.size <= maxColumns
+    }
+
+    /**
+     * Onset/transient detector update.
+     * If [overall] jumps above [previousOverall] + threshold, returns 1f (fresh hit);
+     * otherwise decays [previousBoost] by [decay] per analysis frame.
+     * Threshold 0.08 (was 0.12) so kicks/bass hits fire obviously at the new
+     * perceptual gain without reacting to noise-floor shimmer.
+     */
+    fun updateTransient(
+        overall: Float,
+        previousOverall: Float,
+        previousBoost: Float,
+        threshold: Float = 0.08f,
+        decay: Float = 0.82f
+    ): Float {
+        return if (overall - previousOverall > threshold) {
+            1f
+        } else {
+            (previousBoost * decay).coerceIn(0f, 1f)
+        }
+    }
 }
