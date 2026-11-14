@@ -68,6 +68,20 @@ class DownloadedMediaDataSource @Inject constructor(
             ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri))?.takeIf { it.exists() }
     }
 
+    /**
+     * Returns the raw [DownloadEntity] for a download id, even when the local
+     * file is missing or the status is not COMPLETED. Used by playlist/favorites
+     * hydration to keep the item visible (with streaming fallback) instead of
+     * silently dropping it. Membership and download state are independent.
+     */
+    suspend fun getDownloadEntity(downloadId: Long): DownloadEntity? = withContext(ioDispatcher) {
+        downloadDao.getById(downloadId)
+    }
+
+    suspend fun getDownloadEntityByProvider(provider: String, providerItemId: String): DownloadEntity? = withContext(ioDispatcher) {
+        downloadDao.findByProviderItem(provider, providerItemId)
+    }
+
     suspend fun removeDownload(songId: MediaId, destinationPath: String? = null) = withContext(ioDispatcher) {
         val downloadId = downloadIdFromSongId(songId)
         if (downloadId != null) {

@@ -99,7 +99,9 @@ class DownloadMigration67Test {
         raw.execSQL(tables.getValue("downloads"))
         raw.execSQL(tables.getValue("saved_provider_tracks"))
         raw.execSQL(lyricsDdl)
-        indices.forEach { raw.execSQL(it) }
+        val v6Tables = setOf("favorites", "playlists", "playlist_songs", "playback_history", "downloads", "saved_provider_tracks", "lyrics")
+        indices.filter { idx -> v6Tables.any { t -> idx.contains("`$t`") || idx.contains(" $t ") } }
+            .forEach { raw.execSQL(it) }
 
         raw.execSQL("INSERT INTO favorites (songId, addedAt) VALUES ('device_1', 1000)")
         raw.execSQL("INSERT INTO playlists (name, createdAt, updatedAt) VALUES ('Roadtrip', 1000, 1000)")
@@ -128,9 +130,9 @@ class DownloadMigration67Test {
         raw.version = 6
         raw.close()
 
-        // 3. Open through the production migration path (6→7 no-op, 7→8 offsetMs).
+        // 3. Open through the production migration path (6→7 no-op, 7→8 offsetMs, 8→9 activity sessions).
         val upgraded = Room.databaseBuilder(context, ArcluneDatabase::class.java, dbName)
-            .addMigrations(ArcluneDatabase.MIGRATION_6_7, ArcluneDatabase.MIGRATION_7_8)
+            .addMigrations(ArcluneDatabase.MIGRATION_6_7, ArcluneDatabase.MIGRATION_7_8, ArcluneDatabase.MIGRATION_8_9)
             .allowMainThreadQueries()
             .build()
 

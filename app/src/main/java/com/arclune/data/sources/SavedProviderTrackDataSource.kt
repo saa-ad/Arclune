@@ -96,12 +96,25 @@ class SavedProviderTrackDataSource @Inject constructor(
     }
 
     private fun SavedProviderTrackEntity.toSong(providers: List<MusicProvider>): Song? {
-        val musicProvider = providers.find { it.providerId.equals(this.provider, ignoreCase = true) }
+        val musicProvider = providers.find {
+            it.providerId.equals(this.provider, ignoreCase = true) ||
+            (it.providerId.equals("internet_archive", ignoreCase = true) &&
+                (this.provider.equals("archiveorg", ignoreCase = true) || this.provider.equals("archive", ignoreCase = true))) ||
+            (it.providerId.equals("netease", ignoreCase = true) && this.provider.equals("163", ignoreCase = true))
+        }
         val effectiveProviderId = musicProvider?.providerId ?: this.provider
 
         // Stable identity: "saved_${entity.id}" is deterministic across restarts
         val songId = MediaId("saved_$id")
         val artworkUri = artworkUrl?.let { Uri.parse(it) }
+
+        // Only iTunes uses the 30s previewUrl as an initial URI; full-stream providers must have
+        // Uri.EMPTY so isSavedProviderTrack triggers full-stream resolution at playback time.
+        val initialUri = if (effectiveProviderId.equals("itunes", ignoreCase = true)) {
+            previewUrl?.let { Uri.parse(it) } ?: Uri.EMPTY
+        } else {
+            Uri.EMPTY
+        }
 
         return Song(
             id = songId,
@@ -110,7 +123,7 @@ class SavedProviderTrackDataSource @Inject constructor(
             album = album?.takeIf { it.isNotBlank() } ?: "Unknown Album",
             durationMs = durationMs,
             source = SongSource.ARCLUNE_DOWNLOAD,
-            uri = previewUrl?.let { Uri.parse(it) } ?: Uri.EMPTY, // Will be resolved at playback time via provider
+            uri = initialUri,
             artworkUri = artworkUri,
             lyricsUri = null,
             trackNumber = 0,

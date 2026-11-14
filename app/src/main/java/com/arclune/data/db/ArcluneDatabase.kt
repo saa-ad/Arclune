@@ -13,9 +13,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HistoryEntity::class,
         DownloadEntity::class,
         SavedProviderTrackEntity::class,
-        LyricsEntity::class
+        LyricsEntity::class,
+        PlaybackSessionEntity::class,
+        AppUsageSessionEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class ArcluneDatabase : RoomDatabase() {
@@ -26,6 +28,8 @@ abstract class ArcluneDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
     abstract fun savedProviderTrackDao(): SavedProviderTrackDao
     abstract fun lyricsDao(): LyricsDao
+    abstract fun playbackSessionDao(): PlaybackSessionDao
+    abstract fun appUsageSessionDao(): AppUsageSessionDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -120,6 +124,45 @@ abstract class ArcluneDatabase : RoomDatabase() {
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `lyrics` ADD COLUMN `offsetMs` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playback_sessions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `songId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL DEFAULT '',
+                        `artworkUri` TEXT DEFAULT NULL,
+                        `playlistId` INTEGER DEFAULT NULL,
+                        `playedAt` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL DEFAULT 0,
+                        `listenedMs` INTEGER NOT NULL DEFAULT 0,
+                        `isQualifyingPlay` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_sessions_playedAt` ON `playback_sessions` (`playedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_sessions_songId` ON `playback_sessions` (`songId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_sessions_artist` ON `playback_sessions` (`artist`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playback_sessions_playlistId` ON `playback_sessions` (`playlistId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `app_usage_sessions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `startTime` INTEGER NOT NULL,
+                        `endTime` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_app_usage_sessions_startTime` ON `app_usage_sessions` (`startTime`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_app_usage_sessions_endTime` ON `app_usage_sessions` (`endTime`)")
             }
         }
 

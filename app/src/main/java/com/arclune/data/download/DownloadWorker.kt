@@ -80,6 +80,10 @@ class DownloadWorker @AssistedInject constructor(
             }
 
             val body = response.body ?: throw IOException("Empty body")
+            val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+            if (contentType.contains("text/html") || contentType.contains("application/xhtml+xml")) {
+                throw IOException("Server returned an HTML document instead of audio: $contentType")
+            }
             totalBytes = body.contentLength().takeIf { it > 0 } ?: totalBytes
 
             // Ensure parent dir exists

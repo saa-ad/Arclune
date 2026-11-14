@@ -16,6 +16,13 @@ interface PlaylistSongDao {
     @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId ORDER BY position ASC")
     suspend fun getSongs(playlistId: Long): List<PlaylistSongEntity>
 
+    /**
+     * Reactive view of all memberships (no schema change — query only).
+     * Lets interaction ranking observe membership edits without polling.
+     */
+    @Query("SELECT * FROM playlist_songs")
+    fun observeAll(): Flow<List<PlaylistSongEntity>>
+
     @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun count(playlistId: Long): Int
 

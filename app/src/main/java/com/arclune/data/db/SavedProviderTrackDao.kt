@@ -18,7 +18,7 @@ interface SavedProviderTrackDao {
     @Query("SELECT * FROM saved_provider_tracks WHERE id = :id")
     suspend fun getById(id: Long): SavedProviderTrackEntity?
 
-    @Query("SELECT * FROM saved_provider_tracks WHERE provider = :provider AND providerTrackId = :providerTrackId LIMIT 1")
+    @Query("SELECT * FROM saved_provider_tracks WHERE LOWER(provider) = LOWER(:provider) AND providerTrackId = :providerTrackId LIMIT 1")
     suspend fun findByProviderTrack(provider: String, providerTrackId: String): SavedProviderTrackEntity?
 
     @Query("SELECT * FROM saved_provider_tracks WHERE id IN (:ids)")

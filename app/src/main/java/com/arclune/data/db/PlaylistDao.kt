@@ -49,6 +49,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists WHERE id = :id")
     suspend fun getById(id: Long): PlaylistEntity?
 
+    @Query("SELECT * FROM playlists ORDER BY createdAt ASC")
+    suspend fun getAll(): List<PlaylistEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: PlaylistEntity): Long
 

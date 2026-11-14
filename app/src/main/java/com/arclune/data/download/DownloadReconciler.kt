@@ -35,10 +35,16 @@ class DownloadReconciler @Inject constructor(
     @ApplicationContext private val context: Context,
     private val downloadDao: DownloadDao,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
-    private val bundledLyricsResolver: com.arclune.data.lyrics.BundledLyricsResolver? = null
+    private val bundledLyricsResolver: com.arclune.data.lyrics.BundledLyricsResolver? = null,
+    private val playlistDao: com.arclune.data.db.PlaylistDao? = null,
+    private val playlistSongDao: com.arclune.data.db.PlaylistSongDao? = null,
+    private val savedTrackDao: com.arclune.data.db.SavedProviderTrackDao? = null
 ) {
 
     suspend fun reconcile(): Int = withContext(ioDispatcher) {
+        // Reconcile curated playlist modifications (Phase 10D: Dil Se For You)
+        reconcileDilSePlaylist()
+
         val completedDownloads = try {
             downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name))
         } catch (e: Exception) {
@@ -175,5 +181,49 @@ class DownloadReconciler @Inject constructor(
         }
 
         reconciledCount
+    }
+
+    private suspend fun reconcileDilSePlaylist() {
+        val pDao = playlistDao ?: return
+        val psDao = playlistSongDao ?: return
+
+        try {
+            val allPlaylists = pDao.getAll()
+            val dilSePlaylists = allPlaylists.filter {
+                it.name.contains("Dil Se", ignoreCase = true)
+            }
+
+            for (playlist in dilSePlaylists) {
+                val songs = psDao.getSongs(playlist.id)
+                for (ps in songs) {
+                    val sId = ps.songId
+                    var matchesTarget = sId.contains("bairagi", ignoreCase = true) ||
+                        sId.contains("fBTGFtki", ignoreCase = true)
+
+                    if (!matchesTarget && savedTrackDao != null && sId.startsWith("saved_")) {
+                        val numId = sId.removePrefix("saved_").toLongOrNull()
+                        if (numId != null) {
+                            val entity = savedTrackDao.getById(numId)
+                            if (entity != null) {
+                                val titleNorm = entity.title.lowercase()
+                                val artistNorm = entity.artist.lowercase()
+                                if (titleNorm.contains("bairagi") && (artistNorm.contains("ashman") || entity.providerTrackId == "2AKNZIXV")) {
+                                    matchesTarget = true
+                                } else if (titleNorm.contains("par ab jo aayegi tu") || entity.providerTrackId == "fBTGFtki") {
+                                    matchesTarget = true
+                                }
+                            }
+                        }
+                    }
+
+                    if (matchesTarget) {
+                        psDao.delete(playlist.id, sId)
+                        Log.i(TAG, "Phase 10D: Removed track '$sId' from playlist '${playlist.name}' (underlying files preserved)")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error reconciling Dil Se playlist", e)
+        }
     }
 }

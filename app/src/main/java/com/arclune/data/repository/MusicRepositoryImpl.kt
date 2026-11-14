@@ -2,6 +2,7 @@ package com.arclune.data.repository
 
 import android.net.Uri
 import com.arclune.core.model.MediaId
+import com.arclune.data.curated.CuratedPlaylistDataSource
 import com.arclune.data.db.DownloadEntity
 import com.arclune.data.db.FavoriteDao
 import com.arclune.data.db.FavoriteEntity
@@ -54,8 +55,28 @@ class MusicRepositoryImpl @Inject constructor(
     private val favoriteDao: FavoriteDao,
     private val playlistDao: PlaylistDao,
     private val playlistSongDao: PlaylistSongDao,
-    private val historyDao: HistoryDao
+    private val historyDao: HistoryDao,
+    private val curatedSource: CuratedPlaylistDataSource
 ) : MusicRepository {
+
+    constructor(
+        localMusicSource: LocalMusicSource,
+        downloadedMediaDataSource: DownloadedMediaDataSource,
+        savedProviderTrackDataSource: SavedProviderTrackDataSource,
+        favoriteDao: FavoriteDao,
+        playlistDao: PlaylistDao,
+        playlistSongDao: PlaylistSongDao,
+        historyDao: HistoryDao
+    ) : this(
+        localMusicSource,
+        downloadedMediaDataSource,
+        savedProviderTrackDataSource,
+        favoriteDao,
+        playlistDao,
+        playlistSongDao,
+        historyDao,
+        CuratedPlaylistDataSource.empty()
+    )
 
     // ── Unified song list (device + downloaded + saved provider tracks) ────────────
 
@@ -95,16 +116,23 @@ class MusicRepositoryImpl @Inject constructor(
 
     override fun getPlaylists(): Flow<List<Playlist>> =
         playlistDao.observePlaylistsWithCounts().map { list ->
-            list.map { e ->
-                Playlist(
-                    id = e.id,
-                    name = e.name,
-                    songCount = e.songCount,
-                    createdAt = e.createdAt,
-                    coverPath = e.coverPath
-                )
-            }
-        }
+            val userPlaylists = list
+                .filter { row ->
+                    !CuratedPlaylistDataSource.isCurated(row.id) &&
+                    !row.name.equals("Dil Se, For You", ignoreCase = true) &&
+                    !row.name.equals("Somewhere Between", ignoreCase = true)
+                }
+                .map { e ->
+                    Playlist(
+                        id = e.id,
+                        name = e.name,
+                        songCount = e.songCount,
+                        createdAt = e.createdAt,
+                        coverPath = e.coverPath
+                    )
+                }
+            curatedSource.getCuratedPlaylists() + userPlaylists
+        }.flowOn(Dispatchers.Default)
 
     override fun getPlaylistsWithCounts(): Flow<List<Playlist>> = getPlaylists()
 
@@ -147,27 +175,18 @@ class MusicRepositoryImpl @Inject constructor(
         }.flowOn(Dispatchers.IO)
 
 
-    /**
-     * Maps a history row recorded for stream playback to the logical
-     * provider identity (`provider:track`, lowercase provider) used by
-     * [getRecentlyPlayedSongs]' fallback index. Returns null for plain
-     * library ids, which resolve directly.
-     */
-    private suspend fun resolveStreamedIdentity(historyId: String): String? {
-        // Transient queue ids: "full:<provider>:<track>" / "preview:<provider>:<track>".
+    private suspend fun getCanonicalProviderKey(rawId: String): String? {
+        if (rawId.isBlank()) return null
         for (prefix in listOf("full:", "preview:")) {
-            if (historyId.startsWith(prefix)) {
-                val rest = historyId.removePrefix(prefix)
+            if (rawId.startsWith(prefix)) {
+                val rest = rawId.removePrefix(prefix)
                 val provider = rest.substringBefore(":")
                 val track = rest.substringAfter(":", "")
-                if (provider.isBlank() || track.isBlank()) return null
-                return "${provider.lowercase()}:$track"
+                if (provider.isNotBlank() && track.isNotBlank()) return "${provider.lowercase()}:$track"
             }
         }
-        // Auto-persisted streams record saved_<dbid>; look up the saved
-        // entity to recover its provider identity.
-        if (historyId.startsWith("saved_")) {
-            val dbId = historyId.removePrefix("saved_").toLongOrNull() ?: return null
+        if (rawId.startsWith("saved_")) {
+            val dbId = rawId.removePrefix("saved_").toLongOrNull() ?: return null
             return try {
                 val saved = savedProviderTrackDataSource.getSavedTrackById(dbId) ?: return null
                 val provider = saved.providerId?.takeIf { it.isNotBlank() }?.lowercase() ?: return null
@@ -179,16 +198,74 @@ class MusicRepositoryImpl @Inject constructor(
                 null
             }
         }
+        if (rawId.startsWith("download_")) {
+            val downloadId = DownloadedMediaDataSource.downloadIdFromSongId(MediaId(rawId)) ?: return null
+            return try {
+                val entity = downloadedMediaDataSource.getDownloadEntity(downloadId) ?: return null
+                val provider = entity.provider.takeIf { it.isNotBlank() }?.lowercase() ?: return null
+                val track = entity.providerItemId.takeIf { it.isNotBlank() } ?: return null
+                "$provider:$track"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (rawId.contains(":") && !rawId.startsWith("file:") && !rawId.startsWith("content:") && !rawId.startsWith("http:") && !rawId.startsWith("https:")) {
+            val provider = rawId.substringBefore(":").lowercase()
+            val track = rawId.substringAfter(":")
+            if (provider.isNotBlank() && track.isNotBlank()) return "$provider:$track"
+        }
+        val curated = curatedSource.findCuratedTrack(rawId)
+        if (curated != null && !curated.providerId.isNullOrBlank() && !curated.providerTrackId.isNullOrBlank()) {
+            return "${curated.providerId.lowercase()}:${curated.providerTrackId}"
+        }
         return null
     }
 
+    private suspend fun getEquivalentSongIds(rawId: String): Set<String> {
+        val out = mutableSetOf(rawId)
+        val providerKey = getCanonicalProviderKey(rawId) ?: return out
+        out.add(providerKey)
+        val provider = providerKey.substringBefore(":")
+        val trackId = providerKey.substringAfter(":")
+
+        curatedSource.findCuratedTrack(providerKey)?.let {
+            out.add(it.id.value)
+        }
+
+        try {
+            savedProviderTrackDataSource.getSavedEntity(provider, trackId)?.let {
+                out.add("saved_${it.id}")
+            }
+        } catch (_: Exception) {}
+
+        try {
+            downloadedMediaDataSource.getDownloadEntityByProvider(provider, trackId)?.let {
+                out.add("download_${it.id}")
+            }
+        } catch (_: Exception) {}
+
+        return out
+    }
+
+    /**
+     * Maps a history row recorded for stream playback to the logical
+     * provider identity (`provider:track`, lowercase provider) used by
+     * [getRecentlyPlayedSongs]' fallback index. Returns null for plain
+     * library ids, which resolve directly.
+     */
+    private suspend fun resolveStreamedIdentity(historyId: String): String? =
+        getCanonicalProviderKey(historyId)
+
     override suspend fun toggleFavorite(songId: MediaId): Boolean {
-        val id = songId.value
-        return if (favoriteDao.isFavorite(id)) {
-            favoriteDao.delete(id)
+        val ids = getEquivalentSongIds(songId.value)
+        val isFav = ids.any { favoriteDao.isFavorite(it) }
+        return if (isFav) {
+            ids.forEach { favoriteDao.delete(it) }
             false
         } else {
-            favoriteDao.insert(FavoriteEntity(songId = id))
+            favoriteDao.insert(FavoriteEntity(songId = songId.value))
             true
         }
     }
@@ -200,16 +277,28 @@ class MusicRepositoryImpl @Inject constructor(
     }
 
     override suspend fun renamePlaylist(playlistId: Long, newName: String) {
+        if (CuratedPlaylistDataSource.isCurated(playlistId)) {
+            android.util.Log.w("MusicRepositoryImpl", "Cannot rename curated playlist $playlistId")
+            return
+        }
         val trimmed = newName.trim()
         require(trimmed.isNotBlank()) { "Playlist name cannot be blank" }
         playlistDao.rename(playlistId, trimmed, System.currentTimeMillis())
     }
 
     override suspend fun deletePlaylist(playlistId: Long) {
+        if (CuratedPlaylistDataSource.isCurated(playlistId)) {
+            android.util.Log.w("MusicRepositoryImpl", "Cannot delete curated playlist $playlistId")
+            return
+        }
         playlistDao.delete(playlistId)
     }
 
     override suspend fun updatePlaylistCover(playlistId: Long, coverPath: String?) {
+        if (CuratedPlaylistDataSource.isCurated(playlistId)) {
+            android.util.Log.w("MusicRepositoryImpl", "Cannot update cover of curated playlist $playlistId")
+            return
+        }
         playlistDao.updateCoverPath(playlistId, coverPath, System.currentTimeMillis())
     }
 
@@ -228,22 +317,47 @@ class MusicRepositoryImpl @Inject constructor(
     // The inner DAO calls already hop to IO internally; flowOn keeps the
     // orchestration itself off the Main collector.
     override fun getPlaylistSongs(playlistId: Long): Flow<List<Song>> =
-        combine(
-            playlistSongDao.observeSongs(playlistId),
-            getSongs()
-        ) { playlistEntities, allSongs ->
-            if (playlistEntities.isEmpty()) emptyList()
-            else {
-                val map = allSongs.associateBy { it.id.value }
-                val providerTrackMap = allSongs.filter { it.providerTrackId != null }.associateBy { it.providerTrackId!! }
-                val providerCompositeMap = allSongs.filter { it.providerId != null && it.providerTrackId != null }
+        if (CuratedPlaylistDataSource.isCurated(playlistId)) {
+            val baseTracks = curatedSource.getCuratedTracks(playlistId)
+            getSongs().map { allSongs ->
+                val mapByComposite = allSongs.filter { it.providerId != null && it.providerTrackId != null }
                     .associateBy { "${it.providerId}:${it.providerTrackId}" }
-                playlistEntities.mapNotNull { entity ->
-                    map[entity.songId] ?: providerTrackMap[entity.songId] ?: providerCompositeMap[entity.songId]
-                    ?: resolveStalePlaylistRef(entity.songId)
+                val mapByProviderTrackId = allSongs.filter { it.providerTrackId != null }
+                    .associateBy { it.providerTrackId!! }
+                val mapByMediaId = allSongs.associateBy { it.id.value }
+
+                baseTracks.map { curated ->
+                    val compositeKey = "${curated.providerId}:${curated.providerTrackId}"
+                    mapByComposite[compositeKey]
+                        ?: mapByProviderTrackId[curated.providerTrackId]
+                        ?: mapByMediaId[curated.id.value]
+                        ?: curated
                 }
-            }
-        }.flowOn(Dispatchers.IO)
+            }.flowOn(Dispatchers.Default)
+        } else {
+            combine(
+                playlistSongDao.observeSongs(playlistId),
+                getSongs()
+            ) { playlistEntities, allSongs ->
+                if (playlistEntities.isEmpty()) emptyList()
+                else {
+                    val map = allSongs.associateBy { it.id.value }
+                    val providerTrackMap = allSongs.filter { it.providerTrackId != null }.associateBy { it.providerTrackId!! }
+                    val providerCompositeMap = allSongs.filter { it.providerId != null && it.providerTrackId != null }
+                        .associateBy { "${it.providerId!!.lowercase()}:${it.providerTrackId}" }
+                    playlistEntities.mapNotNull { entity ->
+                        val canonicalKey = if (entity.songId.contains(":") && !entity.songId.startsWith("file:") && !entity.songId.startsWith("content:")) {
+                            "${entity.songId.substringBefore(":").lowercase()}:${entity.songId.substringAfter(":")}"
+                        } else entity.songId
+                        map[entity.songId]
+                            ?: providerCompositeMap[canonicalKey]
+                            ?: providerCompositeMap[entity.songId]
+                            ?: providerTrackMap[entity.songId]
+                            ?: resolveStalePlaylistRef(entity.songId)
+                    }
+                }
+            }.flowOn(Dispatchers.IO)
+        }
 
     /**
      * Recovers a playlist reference that is absent from the live unified library.
@@ -253,6 +367,7 @@ class MusicRepositoryImpl @Inject constructor(
      *   streaming placeholder built from the retained download metadata, carrying the
      *   stable provider identity with [Uri.EMPTY] so the playback resolver streams it
      *   and the UI never reports it as downloaded.
+     * - Curated tracks: resolved via [CuratedPlaylistDataSource].
      *
      * Returns null only when no metadata survives (row deleted); the playlist row itself
      * is left untouched.
@@ -270,7 +385,9 @@ class MusicRepositoryImpl @Inject constructor(
                     val entity = downloadedMediaDataSource.getDownloadEntity(downloadId) ?: return null
                     entity.toStreamingFallback()
                 }
-                else -> null
+                else -> {
+                    curatedSource.findCuratedTrack(songId)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -307,11 +424,27 @@ class MusicRepositoryImpl @Inject constructor(
         playlistSongDao.getSongs(playlistId).map { it.songId }
 
     override suspend fun addSongToPlaylist(playlistId: Long, songId: MediaId) {
+        if (CuratedPlaylistDataSource.isCurated(playlistId)) {
+            android.util.Log.w("MusicRepositoryImpl", "Cannot add song to curated playlist $playlistId")
+            return
+        }
+        val existingSongs = playlistSongDao.getSongs(playlistId)
+        val equivalentIds = getEquivalentSongIds(songId.value)
+        if (existingSongs.any { it.songId in equivalentIds }) {
+            return
+        }
         playlistSongDao.insertWithPosition(playlistId, songId.value)
     }
 
     override suspend fun removeSongFromPlaylist(playlistId: Long, songId: MediaId) {
-        playlistSongDao.delete(playlistId, songId.value)
+        if (CuratedPlaylistDataSource.isCurated(playlistId)) {
+            android.util.Log.w("MusicRepositoryImpl", "Cannot remove song from curated playlist $playlistId")
+            return
+        }
+        val equivalentIds = getEquivalentSongIds(songId.value)
+        for (id in equivalentIds) {
+            playlistSongDao.delete(playlistId, id)
+        }
     }
 
     override suspend fun recordRecentlyPlayed(songId: MediaId) {
@@ -322,9 +455,17 @@ class MusicRepositoryImpl @Inject constructor(
         historyDao.clear()
     }
 
-    override suspend fun isFavorite(songId: MediaId): Boolean = favoriteDao.isFavorite(songId.value)
+    override suspend fun isFavorite(songId: MediaId): Boolean {
+        val ids = getEquivalentSongIds(songId.value)
+        return ids.any { favoriteDao.isFavorite(it) }
+    }
 
-    override fun observeIsFavorite(songId: MediaId): Flow<Boolean> = favoriteDao.observeIsFavorite(songId.value)
+    override fun observeIsFavorite(songId: MediaId): Flow<Boolean> =
+        favoriteDao.observeFavoriteIds().map { allFavs ->
+            val favSet = allFavs.toSet()
+            val ids = getEquivalentSongIds(songId.value)
+            ids.any { it in favSet }
+        }.flowOn(Dispatchers.IO)
 
     override suspend fun deleteLocalSong(song: Song): Boolean = withContext(Dispatchers.IO) {
         try {
