@@ -33,8 +33,8 @@ android {
         applicationId = "com.arclune.redesigned"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
         buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
         buildConfigField("String", "OPENVERSE_CLIENT_ID", "\"$openverseClientId\"")
         buildConfigField("String", "OPENVERSE_CLIENT_SECRET", "\"$openverseClientSecret\"")
@@ -91,6 +91,11 @@ android {
             isMinifyEnabled = false
             // No applicationIdSuffix: the debug APK must install as
             // com.arclune.redesigned exactly (side-by-side with stable).
+        }
+        create("benchmark") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".benchmark"
+            matchingFallbacks += listOf("debug")
         }
     }
 
@@ -229,4 +234,24 @@ dependencies {
     // Debug tooling
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+tasks.register("syncCuratedPlaylists") {
+    description = "Syncs curated playlists from the Web application single source of truth into Android assets"
+    doLast {
+        try {
+            project.exec {
+                workingDir = rootDir
+                val nodeBin = listOf("/usr/bin/node", "/usr/local/bin/node", "node").firstOrNull { file(it).exists() } ?: "node"
+                commandLine(nodeBin, "tools/sync-curated-playlists.js")
+                isIgnoreExitValue = true
+            }
+        } catch (e: Exception) {
+            logger.warn("Could not execute node syncCuratedPlaylists, using cached curated_playlists.json: ${e.message}")
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn("syncCuratedPlaylists")
 }
