@@ -31,6 +31,7 @@ import com.arclune.domain.usecase.GetPlaylistsUseCase
 import com.arclune.domain.usecase.GetSongsUseCase
 import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
+import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.arclune.domain.usecase.SearchSongsUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.playback.PlaybackController
@@ -245,9 +246,11 @@ class OfflineFailureHardeningTest {
     private fun searchViewModel(repo: MusicRepository): SearchViewModel {
         val playbackController = Mockito.mock(PlaybackController::class.java)
         val helper = Mockito.mock(SongDownloadHelper::class.java)
+        val discoveryUseCase = Mockito.mock(SearchDiscoveryUseCase::class.java)
         whenever(helper.observeDownloads()).thenReturn(emptyFlow())
         return SearchViewModel(
             searchSongsUseCase = SearchSongsUseCase(repo),
+            searchDiscoveryUseCase = discoveryUseCase,
             playSongUseCase = PlaySongUseCase(playbackController),
             toggleFavoriteUseCase = ToggleFavoriteUseCase(repo),
             addSongToPlaylistUseCase = AddSongToPlaylistUseCase(repo),

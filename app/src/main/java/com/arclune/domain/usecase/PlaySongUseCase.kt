@@ -16,36 +16,58 @@ class PlaySongUseCase @Inject constructor(
      * place the failure is transient: the next tap rebuilds and plays.
      */
     suspend operator fun invoke(song: Song, queue: List<Song> = emptyList()) {
+        invoke(song, queue, null)
+    }
+
+    suspend operator fun invoke(song: Song, queue: List<Song>, playlistId: Long?) {
         try {
-            invokeOrThrow(song, queue)
+            invokeOrThrow(song, queue, playlistId)
         } catch (e: Exception) {
             Log.w("PlaySongUseCase", "Play request failed for ${song.id.value}", e)
         }
     }
 
-    private suspend fun invokeOrThrow(song: Song, queue: List<Song>) {
+    private suspend fun invokeOrThrow(song: Song, queue: List<Song>, playlistId: Long?) {
         if (queue.isNotEmpty()) {
             val index = queue.indexOfFirst { it.id == song.id }
             val startIndex = if (index >= 0) {
                 index
             } else {
-                val matchByProviderTrackId = if (!song.providerTrackId.isNullOrBlank()) {
-                    queue.indexOfFirst { it.providerTrackId == song.providerTrackId }
+                // 1. Match by composite provider identity (providerId + providerTrackId)
+                val matchByComposite = if (!song.providerId.isNullOrBlank() && !song.providerTrackId.isNullOrBlank()) {
+                    queue.indexOfFirst {
+                        it.providerId.equals(song.providerId, ignoreCase = true) &&
+                        it.providerTrackId == song.providerTrackId
+                    }
                 } else -1
 
-                if (matchByProviderTrackId >= 0) {
-                    matchByProviderTrackId
+                if (matchByComposite >= 0) {
+                    matchByComposite
                 } else {
-                    val matchByMetadata = queue.indexOfFirst {
-                        it.title == song.title && it.artist == song.artist
+                    // 2. Only match by metadata if unambiguous (e.g. self-titled "Kaavish - Kaavish")
+                    val metadataMatches = queue.indices.filter { i ->
+                        val candidate = queue[i]
+                        val sameTitle = candidate.title.equals(song.title, ignoreCase = true)
+                        val sameArtist = candidate.artist.equals(song.artist, ignoreCase = true)
+                        if (!sameTitle || !sameArtist) return@filter false
+                        if (song.album.isNotBlank() && candidate.album.isNotBlank()) {
+                            candidate.album.equals(song.album, ignoreCase = true)
+                        } else {
+                            true
+                        }
                     }
-                    if (matchByMetadata >= 0) {
-                        matchByMetadata
+                    if (metadataMatches.size == 1) {
+                        metadataMatches.first()
                     } else {
+                        // Ambiguous or not found in queue: play the exact selected song standalone.
+                        // NEVER silently substitute an adjacent/neighboring song.
                         playbackController.play(song)
                         return
                     }
                 }
+            }
+            if (playlistId != null) {
+                playbackController.setPlaylistAttribution(playlistId)
             }
             playbackController.playQueue(queue, startIndex)
         } else {

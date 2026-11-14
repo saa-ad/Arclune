@@ -4,6 +4,7 @@ import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,21 +17,43 @@ class ProviderPlaybackSource @Inject constructor(
     private val providers: List<@JvmSuppressWildcards MusicProvider>
 ) : AuthorizedPlaybackSource {
 
+    private val capabilityCache = ConcurrentHashMap<String, PlaybackCapability>()
+
     override suspend fun getCapability(item: DiscoveryItem): PlaybackCapability {
-        // Fast path: if streamUri, streamUrl, or audioUrl already in extra, return FullPlayback directly
-        val immediateStream = item.extra["streamUri"] ?: item.extra["streamUrl"] ?: item.extra["audioUrl"]
+        val cacheKey = "${item.provider.lowercase()}:${item.providerItemId}"
+        capabilityCache[cacheKey]?.let { return it }
+
+        val resolved = resolveCapability(item)
+        capabilityCache[cacheKey] = resolved
+        return resolved
+    }
+
+    private suspend fun resolveCapability(item: DiscoveryItem): PlaybackCapability {
+        // Fast path: if streamUri, streamUrl, audioUrl, or resourceUrl already in extra, return FullPlayback directly
+        val immediateStream = item.extra["streamUri"]
+            ?: item.extra["streamUrl"]
+            ?: item.extra["audioUrl"]
+            ?: item.extra["resourceUrl"]
         if (!immediateStream.isNullOrBlank()) {
             return PlaybackCapability.FullPlayback(immediateStream)
         }
 
-        // Fast path for NetEase VIP / restricted tracks (fee != 0 cannot be streamed for free)
+        // Fast path for NetEase VIP / restricted tracks (fee != 0)
         if (item.provider.equals("netease", ignoreCase = true) && item.extra["fee"] != null && item.extra["fee"] != "0") {
-            val preview = item.previewUrl ?: item.extra["itunesPreviewUrl"]
-            return if (!preview.isNullOrBlank()) {
-                PlaybackCapability.PreviewOnly(preview)
-            } else {
-                PlaybackCapability.NotPlayable
+            val preview = item.previewUrl ?: item.extra["previewUrl"] ?: item.extra["itunesPreviewUrl"]
+            if (!preview.isNullOrBlank()) {
+                return PlaybackCapability.PreviewOnly(preview)
             }
+            // Probe provider to see if upstream EAPI returns an accessible preview trial
+            val provider = findProvider(item.provider)
+            val trackResult = provider?.getTrack(item.providerItemId)
+            if (trackResult is com.arclune.core.common.Result.Success && trackResult.data != null) {
+                val cap = provider.getPlaybackCapability(trackResult.data)
+                if (cap !is PlaybackCapability.NotPlayable) {
+                    return cap
+                }
+            }
+            return PlaybackCapability.NotPlayable
         }
 
         // Fast path for iTunes: preview only

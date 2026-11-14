@@ -30,7 +30,10 @@ class SongResolver(
      * so the existing ExoPlayer error/offline path handles it gracefully.
      */
     suspend fun resolve(song: Song): Song {
-        if (song.isSavedProviderTrack) return resolveSavedProviderTrack(song)
+        val needsProviderResolution = song.isSavedProviderTrack ||
+            (song.providerId != null && song.providerTrackId != null && !song.hasLocalFileReference &&
+                (song.uri == Uri.EMPTY || (!song.providerId.equals("itunes", ignoreCase = true) && song.uri.toString().contains("itunes.apple.com"))))
+        if (needsProviderResolution) return resolveSavedProviderTrack(song)
         if (song.hasLocalFileReference && song.providerId != null && song.providerTrackId != null) {
             val fileMissing = withContext(ioDispatcher) {
                 try {
@@ -78,7 +81,12 @@ class SongResolver(
         val providerId = song.providerId ?: return song
         val providerTrackId = song.providerTrackId ?: return song
 
-        val provider = providers.find { it.providerId == providerId } ?: return song
+        val provider = providers.find {
+            it.providerId.equals(providerId, ignoreCase = true) ||
+            (it.providerId.equals("internet_archive", ignoreCase = true) &&
+                (providerId.equals("archiveorg", ignoreCase = true) || providerId.equals("archive", ignoreCase = true))) ||
+            (it.providerId.equals("netease", ignoreCase = true) && providerId.equals("163", ignoreCase = true))
+        } ?: return song
 
         // Get the track from the provider to resolve the stream URL.
         // A throwing provider (network, malformed response, timeout) must
@@ -106,7 +114,12 @@ class SongResolver(
                     val streamUrl = when (capability) {
                         is com.arclune.domain.model.PlaybackCapability.FullPlayback -> capability.streamUrl
                         is com.arclune.domain.model.PlaybackCapability.PreviewOnly -> capability.previewUrl
-                        else -> null
+                        else -> {
+                            providerTrack.streamUri
+                                ?: providerTrack.extra["streamUri"]
+                                ?: providerTrack.extra["streamUrl"]
+                                ?: providerTrack.extra["audioUrl"]
+                        }
                     }
                     streamUrl?.let { url ->
                         song.copy(uri = Uri.parse(url))

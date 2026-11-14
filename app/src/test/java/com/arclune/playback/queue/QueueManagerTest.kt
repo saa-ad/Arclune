@@ -134,4 +134,36 @@ class QueueManagerTest {
         assertThat(queueManager.findSongIndexById("gamma")).isEqualTo(-1)
         assertThat(queueManager.getSongByMediaId("alpha")?.title).isEqualTo("Song Alpha")
     }
+
+    @Test
+    fun removeAt_removesTrackAndUpdatesQueueFlow() {
+        val songs = listOf(
+            createSong("1", "Song 1"),
+            createSong("2", "Song 2"),
+            createSong("3", "Song 3")
+        )
+        queueManager.setQueue(songs, startIndex = 1)
+        assertThat(queueManager.queueFlow.value).hasSize(3)
+
+        val removed = queueManager.removeAt(0)
+        assertThat(removed?.id?.value).isEqualTo("1")
+        assertThat(queueManager.size).isEqualTo(2)
+        assertThat(queueManager.queueFlow.value).hasSize(2)
+        assertThat(queueManager.currentSong?.id?.value).isEqualTo("2")
+    }
+
+    @Test
+    fun move_reordersTracksAndUpdatesQueueFlow() {
+        val songs = listOf(
+            createSong("1", "Song 1"),
+            createSong("2", "Song 2"),
+            createSong("3", "Song 3")
+        )
+        queueManager.setQueue(songs, startIndex = 0)
+
+        val success = queueManager.move(0, 2)
+        assertThat(success).isTrue()
+        assertThat(queueManager.queueFlow.value.map { it.id.value }).containsExactly("2", "3", "1").inOrder()
+        assertThat(queueManager.currentSong?.id?.value).isEqualTo("1")
+    }
 }

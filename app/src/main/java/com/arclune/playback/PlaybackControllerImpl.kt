@@ -10,19 +10,25 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
+import com.arclune.data.db.PlaybackSessionEntity
 import com.arclune.domain.model.PlaybackState
+import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 import com.arclune.domain.provider.MusicProvider
+import com.arclune.domain.repository.ActivityStatsRepository
 import com.arclune.playback.mapper.PlaybackStateMapper
 import com.arclune.playback.mapper.SongMediaItemMapper
 import com.arclune.playback.queue.QueueManager
 import com.arclune.playback.service.ArclunePlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +45,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "PlaybackController"
+private const val TRACE_TAG = "ARCLUNE_PLAYBACK_TRACE"
 
 /** Consecutive-error budget before auto-advance gives up on a poison queue. */
 private const val MAX_CONSECUTIVE_ERROR_SKIPS = 3
@@ -50,14 +57,40 @@ class PlaybackControllerImpl @Inject constructor(
     private val queueManager: QueueManager,
     private val audioSessionBroadcaster: AudioSessionBroadcaster,
     providers: List<@JvmSuppressWildcards MusicProvider>,
+    private val activityStatsRepository: ActivityStatsRepository,
     @Dispatcher(ArcluneDispatchers.Main) private val mainDispatcher: CoroutineDispatcher,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
 ) : PlaybackController {
 
+    // Backward-compatible secondary constructor for unit tests
+    constructor(
+        context: Context,
+        queueManager: QueueManager,
+        audioSessionBroadcaster: AudioSessionBroadcaster,
+        providers: List<MusicProvider>,
+        mainDispatcher: CoroutineDispatcher,
+        ioDispatcher: CoroutineDispatcher
+    ) : this(
+        context = context,
+        queueManager = queueManager,
+        audioSessionBroadcaster = audioSessionBroadcaster,
+        providers = providers,
+        activityStatsRepository = object : ActivityStatsRepository {
+            override fun observeInsights(period: com.arclune.domain.model.ActivityPeriod) =
+                kotlinx.coroutines.flow.emptyFlow<com.arclune.domain.model.ListeningInsights>()
+            override suspend fun recordPlaybackSession(session: PlaybackSessionEntity): Long = 0L
+            override suspend fun recordAppUsageSession(session: com.arclune.data.db.AppUsageSessionEntity): Long = 0L
+        },
+        mainDispatcher = mainDispatcher,
+        ioDispatcher = ioDispatcher
+    )
+
     private val songResolver = SongResolver(providers, ioDispatcher)
+    private val preloadManager = com.arclune.playback.preload.PreloadManager(songResolver, ioDispatcher)
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val _playbackState = MutableStateFlow(PlaybackState())
     override val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+    override val queueFlow: StateFlow<List<Song>> = queueManager.queueFlow
 
     private var mediaController: MediaController? = null
     private val controllerMutex = Mutex()
@@ -70,6 +103,18 @@ class PlaybackControllerImpl @Inject constructor(
     // Phase 1.2: serializes concurrent playQueue calls so overlapping play
     // requests apply in call order (newest wins) instead of racing.
     private val playQueueMutex = Mutex()
+    private var queueResolutionJob: Job? = null
+    private val activePlayRequestId = java.util.concurrent.atomic.AtomicLong(0L)
+
+    // Listening session tracking & persistent statistics (Phase 6.5)
+    private var currentPlaylistId: Long? = null
+    private var activeSessionSong: Song? = null
+    private var activeSessionPlaylistId: Long? = null
+    private var activeSessionStartTime: Long = 0L
+    private var activeSessionListenedMs: Long = 0L
+    private var lastPlayTimestamp: Long = 0L
+    private var activeSessionRecordId: Long? = null
+    private var lastFlushTimeMs: Long = 0L
 
     /**
      * Phase 1.2: session-death signal. The framework invokes this when the
@@ -105,6 +150,14 @@ class PlaybackControllerImpl @Inject constructor(
                 }
             }
         }
+
+        // Phase 10B: Pre-warm MediaController connection so IPC binder is ready before first user tap
+        scope.launch {
+            try {
+                getController()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private val playerListener = object : Player.Listener {
@@ -112,6 +165,14 @@ class PlaybackControllerImpl @Inject constructor(
             updateStateFromPlayer(player)
 
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                // Transitioning tracks: flush existing session if any
+                val now = System.currentTimeMillis()
+                if (lastPlayTimestamp > 0L) {
+                    activeSessionListenedMs += (now - lastPlayTimestamp)
+                    lastPlayTimestamp = if (player.isPlaying) now else 0L
+                }
+                flushActivePlaybackSession(final = true)
+
                 val mediaId = player.currentMediaItem?.mediaId
                 val matchedSong = mediaId?.let { queueManager.getSongByMediaId(it) }
                 if (mediaId != null) {
@@ -122,14 +183,59 @@ class PlaybackControllerImpl @Inject constructor(
                 }
                 // A transition means playback is progressing: the error streak ends.
                 consecutivePlaybackErrors = 0
-                _playbackState.update { it.copy(currentSong = matchedSong ?: queueManager.currentSong) }
+                val newSong = matchedSong ?: queueManager.currentSong
+                _playbackState.update { it.copy(currentSong = newSong) }
+                android.util.Log.i(TRACE_TAG, "TRACK_TRANSITION mediaId=$mediaId title=\"${newSong?.title}\"")
+
+                // Schedule preload for subsequent tracks
+                preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
+
+                // Initialize new playback session
+                activeSessionSong = newSong
+                activeSessionPlaylistId = currentPlaylistId
+                activeSessionStartTime = now
+                activeSessionListenedMs = 0L
+                activeSessionRecordId = null
+                lastFlushTimeMs = now
+                if (player.isPlaying) {
+                    lastPlayTimestamp = now
+                }
+            }
+
+            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+                when (player.playbackState) {
+                    Player.STATE_BUFFERING -> android.util.Log.i(TRACE_TAG, "PLAYER_BUFFERING")
+                    Player.STATE_READY -> android.util.Log.i(TRACE_TAG, "PLAYER_READY isPlaying=${player.isPlaying}")
+                    Player.STATE_ENDED -> {
+                        android.util.Log.i(TRACE_TAG, "PLAYER_ENDED")
+                        if (player.shuffleModeEnabled || queueManager.isShuffleEnabled || player.repeatMode != Player.REPEAT_MODE_OFF) {
+                            skipNext()
+                        }
+                    }
+                }
             }
 
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
+                android.util.Log.i(TRACE_TAG, "ACTUAL_PLAYING=${player.isPlaying} position=${player.currentPosition}ms")
+                val now = System.currentTimeMillis()
                 if (player.isPlaying) {
+                    lastPlayTimestamp = now
+                    if (activeSessionSong == null) {
+                        activeSessionSong = queueManager.currentSong
+                        activeSessionPlaylistId = currentPlaylistId
+                        activeSessionStartTime = now
+                        activeSessionListenedMs = 0L
+                        activeSessionRecordId = null
+                        lastFlushTimeMs = now
+                    }
                     startProgressTicker(player)
                 } else {
+                    if (lastPlayTimestamp > 0L) {
+                        activeSessionListenedMs += (now - lastPlayTimestamp)
+                        lastPlayTimestamp = 0L
+                    }
                     stopProgressTicker()
+                    flushActivePlaybackSession(final = false)
                 }
             }
 
@@ -209,6 +315,7 @@ class PlaybackControllerImpl @Inject constructor(
                             fresh.addListener(playerListener)
                             val persistentShuffle = prefs.getBoolean("shuffle_mode", false)
                             fresh.shuffleModeEnabled = persistentShuffle
+                            queueManager.setShuffleModeEnabled(persistentShuffle)
                             // Phase 1.2: repeat, like shuffle, survives service
                             // recreation instead of silently resetting to OFF.
                             fresh.repeatMode =
@@ -235,6 +342,13 @@ class PlaybackControllerImpl @Inject constructor(
      * UI can never wedge permanently on a dead session.
      */
     private suspend fun invalidateController() {
+        val now = System.currentTimeMillis()
+        if (lastPlayTimestamp > 0L) {
+            activeSessionListenedMs += (now - lastPlayTimestamp)
+            lastPlayTimestamp = 0L
+        }
+        flushActivePlaybackSession(final = false)
+
         val stale = controllerMutex.withLock {
             val current = mediaController
             mediaController = null
@@ -301,6 +415,19 @@ class PlaybackControllerImpl @Inject constructor(
         progressTickerJob?.cancel()
         progressTickerJob = scope.launch {
             while (isActive && player.isPlaying) {
+                val now = System.currentTimeMillis()
+                if (lastPlayTimestamp > 0L) {
+                    val delta = now - lastPlayTimestamp
+                    activeSessionListenedMs += delta
+                }
+                lastPlayTimestamp = now
+
+                // Periodic flush every 5 seconds
+                if (now - lastFlushTimeMs >= 5000L) {
+                    lastFlushTimeMs = now
+                    flushActivePlaybackSession(final = false)
+                }
+
                 _playbackState.update {
                     it.copy(
                         currentPositionMs = player.currentPosition.coerceAtLeast(0L),
@@ -317,48 +444,231 @@ class PlaybackControllerImpl @Inject constructor(
         progressTickerJob = null
     }
 
+    private fun flushActivePlaybackSession(final: Boolean = false) {
+        val song = activeSessionSong ?: return
+        if (song.source == SongSource.PREVIEW) {
+            if (final) {
+                activeSessionSong = null
+                activeSessionRecordId = null
+                activeSessionListenedMs = 0L
+            }
+            return
+        }
+
+        val listened = activeSessionListenedMs
+        // Do not record transient skips less than 1 second
+        if (listened < 1000L) {
+            if (final) {
+                activeSessionSong = null
+                activeSessionRecordId = null
+                activeSessionListenedMs = 0L
+            }
+            return
+        }
+
+        val duration = if (song.durationMs > 0) song.durationMs else _playbackState.value.durationMs
+        val isQualifying = if (duration in 1..29_999L) {
+            listened >= (duration * 0.8).toLong()
+        } else {
+            listened >= 30_000L
+        }
+
+        val sessionEntity = PlaybackSessionEntity(
+            id = activeSessionRecordId ?: 0L,
+            songId = song.id.value,
+            title = song.title,
+            artist = song.artist,
+            album = song.album,
+            artworkUri = song.artworkUri?.toString(),
+            playlistId = activeSessionPlaylistId,
+            playedAt = activeSessionStartTime,
+            durationMs = duration,
+            listenedMs = listened,
+            isQualifyingPlay = isQualifying
+        )
+
+        scope.launch(ioDispatcher) {
+            try {
+                val recordId = activityStatsRepository.recordPlaybackSession(sessionEntity)
+                if (activeSessionRecordId == null && recordId > 0L) {
+                    activeSessionRecordId = recordId
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "Error recording playback session", e)
+            }
+        }
+
+        if (final) {
+            activeSessionSong = null
+            activeSessionRecordId = null
+            activeSessionListenedMs = 0L
+        }
+    }
+
     override suspend fun play(song: Song) {
-        playQueue(listOf(song), 0)
+        playQueue(listOf(song), 0, null)
     }
 
     override suspend fun playQueue(songs: List<Song>, startIndex: Int) {
-        if (songs.isEmpty()) return
-        // Phase 1.2: serialize overlapping play requests so rapid taps apply
-        // in call order (newest wins) instead of interleaving queue/prepare.
-        playQueueMutex.withLock {
-            // Resolve any saved provider tracks to get playable URIs
-            val resolvedSongs = songResolver.resolveQueue(songs)
-            val playableSongs = resolvedSongs.filter { it.uri != android.net.Uri.EMPTY }
-            if (playableSongs.isEmpty()) {
-                android.util.Log.w(TAG, "No playable songs in queue (all have empty URIs)")
-                return
-            }
-            val targetSong = resolvedSongs[startIndex.coerceIn(0, resolvedSongs.lastIndex)]
-            val safeStartIndex = playableSongs.indexOfFirst { it.id == targetSong.id }.takeIf { it >= 0 } ?: 0
+        playQueue(songs, startIndex, null)
+    }
 
-            // Phase 1.1: MediaItem mapping allocates a Bundle + extras per item.
-            // For large queues that is 50-150ms of CPU — build it off Main and
-            // enter the Main block only for the controller IPC sequence.
-            val mediaItems = withContext(ioDispatcher) {
-                playableSongs.map { SongMediaItemMapper.toMediaItem(it) }
+    override suspend fun playQueue(songs: List<Song>, startIndex: Int, playlistId: Long?) {
+        if (songs.isEmpty()) return
+        currentPlaylistId = playlistId
+        activeSessionPlaylistId = playlistId
+
+        val requestId = activePlayRequestId.incrementAndGet()
+        queueResolutionJob?.cancel()
+
+        val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
+        val targetSong = songs[safeIndex]
+        val t0 = System.currentTimeMillis()
+        android.util.Log.i(TRACE_TAG, "[$requestId] REQUEST_CREATED songId=${targetSong.id.value} title=\"${targetSong.title}\" safeIndex=$safeIndex totalQueue=${songs.size}")
+
+        // Check if target was pre-resolved
+        val preloadedTarget = preloadManager.getResolved(targetSong)
+
+        // Phase 10B/10D: Target-first playback resolution.
+        // Resolve ONLY the target song immediately off Main thread so audio starts in <350ms.
+        android.util.Log.i(TRACE_TAG, "[$requestId] RESOLVER_STARTED target=\"${targetSong.title}\"")
+        val resolverT0 = System.currentTimeMillis()
+        val resolvedTarget = if (preloadedTarget.uri != android.net.Uri.EMPTY) {
+            preloadedTarget
+        } else {
+            withContext(ioDispatcher) {
+                try {
+                    songResolver.resolve(targetSong)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    targetSong
+                }
             }
+        }
+        android.util.Log.i(TRACE_TAG, "[$requestId] RESOLVER_COMPLETED in ${System.currentTimeMillis() - resolverT0}ms uri=${resolvedTarget.uri}")
+
+        // Stale check: if another tap superseded this while resolving target, abort.
+        if (requestId != activePlayRequestId.get()) return
+
+        if (resolvedTarget.uri == android.net.Uri.EMPTY) {
+            android.util.Log.w(TAG, "Target song has empty URI and cannot be played: ${targetSong.id}")
+            return
+        }
+
+        val queueSongs = songs.toMutableList()
+        queueSongs[safeIndex] = resolvedTarget
+
+        // Check if all songs are already playable (e.g. local storage or pre-downloaded)
+        val allPlayable = queueSongs.all { it.uri != android.net.Uri.EMPTY && !it.isSavedProviderTrack }
+
+        val targetMediaItem = withContext(ioDispatcher) {
+            SongMediaItemMapper.toMediaItem(resolvedTarget)
+        }
+
+        playQueueMutex.withLock {
+            if (requestId != activePlayRequestId.get()) return@withLock
+
             withContext(mainDispatcher) {
                 val controller = getController()
-                queueManager.setQueue(playableSongs, safeStartIndex)
+                android.util.Log.i(TRACE_TAG, "[$requestId] CONTROLLER_ACQUIRED in ${System.currentTimeMillis() - t0}ms")
+                val persistentShuffle = prefs.getBoolean("shuffle_mode", false)
+                queueManager.setQueue(queueSongs, safeIndex, persistentShuffle)
 
-                controller.setMediaItems(mediaItems, safeStartIndex, 0L)
+                if (allPlayable && queueSongs.size <= 25) {
+                    val allMediaItems = withContext(ioDispatcher) {
+                        queueSongs.map { SongMediaItemMapper.toMediaItem(it) }
+                    }
+                    controller.setMediaItems(allMediaItems, safeIndex, 0L)
+                } else {
+                    // Fast path: pass target item immediately to start playback right now
+                    controller.setMediaItem(targetMediaItem, 0L)
+                }
+
                 controller.prepare()
                 controller.play()
                 consecutivePlaybackErrors = 0
 
                 _playbackState.update {
                     it.copy(
-                        currentSong = playableSongs[safeStartIndex],
+                        currentSong = resolvedTarget,
                         isPlaying = true
                     )
                 }
+
+                android.util.Log.i(TRACE_TAG, "[$requestId] MEDIA_ITEM_SUBMITTED & PLAYING totalElapsed=${System.currentTimeMillis() - t0}ms")
+
+                val now = System.currentTimeMillis()
+                activeSessionSong = resolvedTarget
+                activeSessionPlaylistId = playlistId
+                activeSessionStartTime = now
+                activeSessionListenedMs = 0L
+                activeSessionRecordId = null
+                lastPlayTimestamp = now
+                lastFlushTimeMs = now
+
+                // Start bounded 3-track ahead preloading
+                preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
             }
         }
+
+        // Background queue resolution: if other songs need stream resolution or queue is large,
+        // resolve and populate them asynchronously without holding any lock or blocking playback.
+        if ((!allPlayable || queueSongs.size > 25) && queueSongs.size > 1) {
+            queueResolutionJob = scope.launch(ioDispatcher) {
+                // Priority order: next song (safeIndex + 1), then previous (safeIndex - 1), then remainder
+                val indicesToResolve = mutableListOf<Int>()
+                if (safeIndex + 1 < queueSongs.size) indicesToResolve.add(safeIndex + 1)
+                if (safeIndex - 1 >= 0) indicesToResolve.add(safeIndex - 1)
+                for (i in queueSongs.indices) {
+                    if (i != safeIndex && !indicesToResolve.contains(i)) {
+                        indicesToResolve.add(i)
+                    }
+                }
+
+                for (idx in indicesToResolve) {
+                    if (!isActive || requestId != activePlayRequestId.get()) break
+                    val rawSong = queueSongs[idx]
+                    val preloaded = preloadManager.getResolved(rawSong)
+                    if (preloaded.uri != android.net.Uri.EMPTY) {
+                        queueSongs[idx] = preloaded
+                    } else if (rawSong.uri == android.net.Uri.EMPTY || rawSong.isSavedProviderTrack) {
+                        val resolved = try {
+                            songResolver.resolve(rawSong)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            rawSong
+                        }
+                        if (!isActive || requestId != activePlayRequestId.get()) break
+                        queueSongs[idx] = resolved
+                    }
+                }
+
+                if (!isActive || requestId != activePlayRequestId.get()) return@launch
+
+                val playableQueue = queueSongs.filter { it.uri != android.net.Uri.EMPTY }
+                val resolvedMediaItems = playableQueue.map { SongMediaItemMapper.toMediaItem(it) }
+                val newSafeIndex = playableQueue.indexOfFirst { it.id == resolvedTarget.id }.takeIf { it >= 0 } ?: 0
+
+                withContext(mainDispatcher) {
+                    if (!isActive || requestId != activePlayRequestId.get()) return@withContext
+                    val controller = currentController() ?: return@withContext
+                    val persistentShuffle = prefs.getBoolean("shuffle_mode", false)
+                    queueManager.setQueue(playableQueue, newSafeIndex, persistentShuffle)
+                    // Phase 10D fix: preserve current playing item and position
+                    val currentPos = controller.currentPosition.coerceAtLeast(0L)
+                    controller.setMediaItems(resolvedMediaItems, newSafeIndex, currentPos)
+                    android.util.Log.i(TRACE_TAG, "[$requestId] QUEUE_RESOLVED items=${resolvedMediaItems.size} index=$newSafeIndex pos=${currentPos}ms")
+                    preloadManager.schedulePreload(playableQueue, newSafeIndex)
+                }
+            }
+        }
+    }
+
+    override fun setPlaylistAttribution(playlistId: Long?) {
+        currentPlaylistId = playlistId
+        activeSessionPlaylistId = playlistId
     }
 
     override fun pause() {
@@ -402,17 +712,56 @@ class PlaybackControllerImpl @Inject constructor(
         scope.launch {
             try {
                 val controller = currentController() ?: return@launch
+                val isShuffle = controller.shuffleModeEnabled || queueManager.isShuffleEnabled
+                if (isShuffle) {
+                    val repeatMode = when (controller.repeatMode) {
+                        Player.REPEAT_MODE_ONE -> RepeatMode.REPEAT_ONE
+                        Player.REPEAT_MODE_ALL -> RepeatMode.REPEAT_ALL
+                        else -> RepeatMode.OFF
+                    }
+                    val nextSong = queueManager.getNextSong(repeatMode)
+                    if (nextSong != null) {
+                        val targetIndex = (0 until controller.mediaItemCount).firstOrNull { i ->
+                            controller.getMediaItemAt(i).mediaId == nextSong.id.value
+                        }
+                        if (targetIndex != null) {
+                            controller.seekTo(targetIndex, 0L)
+                            controller.play()
+                        } else {
+                            val preloaded = preloadManager.getResolved(nextSong)
+                            val resolvedNext = if (preloaded.uri != android.net.Uri.EMPTY) {
+                                preloaded
+                            } else {
+                                withContext(ioDispatcher) {
+                                    try {
+                                        songResolver.resolve(nextSong)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        nextSong
+                                    }
+                                }
+                            }
+                            if (resolvedNext.uri != android.net.Uri.EMPTY) {
+                                val mediaItem = withContext(ioDispatcher) { SongMediaItemMapper.toMediaItem(resolvedNext) }
+                                controller.addMediaItem(mediaItem)
+                                controller.seekTo(controller.mediaItemCount - 1, 0L)
+                                controller.play()
+                            } else if (controller.hasNextMediaItem()) {
+                                controller.seekToNextMediaItem()
+                            }
+                        }
+                        _playbackState.update { it.copy(currentSong = nextSong) }
+                        preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
+                        return@launch
+                    }
+                }
                 if (controller.hasNextMediaItem()) {
                     controller.seekToNextMediaItem()
-                } else if (controller.shuffleModeEnabled && controller.mediaItemCount > 1) {
-                    // When shuffle mode is enabled and at end of queue, pick a random next track
-                    val currentIndex = controller.currentMediaItemIndex
-                    val nextRandomIndex = (0 until controller.mediaItemCount).filter { it != currentIndex }.randomOrNull()
-                        ?: (0 until controller.mediaItemCount).random()
-                    controller.seekTo(nextRandomIndex, 0L)
                 } else if (controller.repeatMode == Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0) {
                     controller.seekTo(0, 0L)
                 }
+                preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "skipNext: controller unavailable, invalidating", e)
                 invalidateController()
@@ -426,7 +775,49 @@ class PlaybackControllerImpl @Inject constructor(
                 val controller = currentController() ?: return@launch
                 if (controller.currentPosition > 3000L) {
                     controller.seekTo(0L)
-                } else if (controller.hasPreviousMediaItem()) {
+                    return@launch
+                }
+                val isShuffle = controller.shuffleModeEnabled || queueManager.isShuffleEnabled
+                if (isShuffle) {
+                    val repeatMode = when (controller.repeatMode) {
+                        Player.REPEAT_MODE_ONE -> RepeatMode.REPEAT_ONE
+                        Player.REPEAT_MODE_ALL -> RepeatMode.REPEAT_ALL
+                        else -> RepeatMode.OFF
+                    }
+                    val prevSong = queueManager.getPreviousSong(controller.currentPosition, repeatMode)
+                    if (prevSong != null) {
+                        val targetIndex = (0 until controller.mediaItemCount).firstOrNull { i ->
+                            controller.getMediaItemAt(i).mediaId == prevSong.id.value
+                        }
+                        if (targetIndex != null) {
+                            controller.seekTo(targetIndex, 0L)
+                            controller.play()
+                        } else {
+                            val resolvedPrev = withContext(ioDispatcher) {
+                                try {
+                                    songResolver.resolve(prevSong)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    prevSong
+                                }
+                            }
+                            if (resolvedPrev.uri != android.net.Uri.EMPTY) {
+                                val mediaItem = withContext(ioDispatcher) { SongMediaItemMapper.toMediaItem(resolvedPrev) }
+                                controller.addMediaItem(0, mediaItem)
+                                controller.seekTo(0, 0L)
+                                controller.play()
+                            } else if (controller.hasPreviousMediaItem()) {
+                                controller.seekToPreviousMediaItem()
+                            } else {
+                                controller.seekTo(0L)
+                            }
+                        }
+                        _playbackState.update { it.copy(currentSong = prevSong) }
+                        return@launch
+                    }
+                }
+                if (controller.hasPreviousMediaItem()) {
                     controller.seekToPreviousMediaItem()
                 } else {
                     controller.seekTo(0L)
@@ -448,8 +839,10 @@ class PlaybackControllerImpl @Inject constructor(
                 val controller = mediaController ?: getController()
                 val newShuffle = !controller.shuffleModeEnabled
                 controller.shuffleModeEnabled = newShuffle
+                queueManager.setShuffleModeEnabled(newShuffle)
                 prefs.edit().putBoolean("shuffle_mode", newShuffle).apply()
                 updateStateFromPlayer(controller)
+                preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "toggleShuffle: controller unavailable", e)
                 invalidateController()
@@ -462,8 +855,10 @@ class PlaybackControllerImpl @Inject constructor(
             try {
                 val controller = mediaController ?: getController()
                 controller.shuffleModeEnabled = enabled
+                queueManager.setShuffleModeEnabled(enabled)
                 prefs.edit().putBoolean("shuffle_mode", enabled).apply()
                 updateStateFromPlayer(controller)
+                preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "setShuffleModeEnabled: controller unavailable", e)
                 invalidateController()
@@ -488,6 +883,75 @@ class PlaybackControllerImpl @Inject constructor(
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "cycleRepeatMode: controller unavailable, invalidating", e)
                 invalidateController()
+            }
+        }
+    }
+
+    override fun playQueueIndex(index: Int) {
+        scope.launch {
+            try {
+                val controller = currentController() ?: return@launch
+                if (index in 0 until controller.mediaItemCount) {
+                    queueManager.setCurrentIndex(index)
+                    controller.seekToDefaultPosition(index)
+                    controller.play()
+                    updateStateFromPlayer(controller)
+                    preloadManager.schedulePreload(queueManager.queue, index)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "playQueueIndex: controller unavailable", e)
+                invalidateController()
+            }
+        }
+    }
+
+    override fun removeQueueItem(index: Int) {
+        scope.launch {
+            try {
+                val controller = currentController()
+                if (controller != null && index in 0 until controller.mediaItemCount) {
+                    controller.removeMediaItem(index)
+                }
+                queueManager.removeAt(index)
+                preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "removeQueueItem: error", e)
+            }
+        }
+    }
+
+    override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        scope.launch {
+            try {
+                val controller = currentController()
+                if (controller != null && fromIndex in 0 until controller.mediaItemCount && toIndex in 0 until controller.mediaItemCount) {
+                    controller.moveMediaItem(fromIndex, toIndex)
+                }
+                queueManager.move(fromIndex, toIndex)
+                preloadManager.schedulePreload(queueManager.queue, queueManager.currentIndex)
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "moveQueueItem: error", e)
+            }
+        }
+    }
+
+    override fun clearQueue() {
+        val now = System.currentTimeMillis()
+        if (lastPlayTimestamp > 0L) {
+            activeSessionListenedMs += (now - lastPlayTimestamp)
+            lastPlayTimestamp = 0L
+        }
+        flushActivePlaybackSession(final = true)
+        preloadManager.invalidate()
+
+        scope.launch {
+            try {
+                val controller = currentController()
+                controller?.clearMediaItems()
+                queueManager.clear()
+                _playbackState.update { it.copy(currentSong = null, isPlaying = false) }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "clearQueue: error", e)
             }
         }
     }

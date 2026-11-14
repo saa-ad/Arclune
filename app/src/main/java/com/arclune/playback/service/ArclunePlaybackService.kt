@@ -40,14 +40,14 @@ class ArclunePlaybackService : MediaSessionService() {
 
     @Inject lateinit var audioSessionBroadcaster: AudioSessionBroadcaster
     @Inject lateinit var visualizerController: com.arclune.domain.visualizer.VisualizerController
+    @Inject lateinit var settingsRepository: com.arclune.domain.repository.SettingsRepository
 
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sessionMonitorJob: Job? = null
-    private var fadeInJob: Job? = null
-    private var fadeOutMonitorJob: Job? = null
+    @Volatile private var configuredCrossfadeMs: Int = 0
 
     /**
      * Primary audio session listener via Player.Listener.
@@ -72,10 +72,8 @@ class ArclunePlaybackService : MediaSessionService() {
             visualizerController.setPlaying(isPlaying)
             if (isPlaying) {
                 startSessionIdMonitor()
-                startFadeOutMonitor()
             } else {
                 stopSessionIdMonitor()
-                stopFadeOutMonitor()
             }
         }
 
@@ -84,21 +82,22 @@ class ArclunePlaybackService : MediaSessionService() {
             checkAndUpdateSessionId("onMediaItemTransition")
             visualizerController.onTrackChanged()
 
-            // Smooth Fade In: animate player.volume from 0.0f to 1.0f over first 2000ms
-            fadeInJob?.cancel()
+            // Non-overlapping gapless playback: maintain full volume steadily across transitions
             val activePlayer = player
             if (activePlayer != null) {
-                fadeInJob = serviceScope.launch {
-                    activePlayer.volume = 0f
-                    val durationMs = 2000L
-                    val stepMs = 50L
-                    val totalSteps = (durationMs / stepMs).toInt()
-                    for (step in 1..totalSteps) {
-                        delay(stepMs)
-                        if (!isActive) break
-                        activePlayer.volume = (step.toFloat() / totalSteps).coerceIn(0f, 1f)
-                    }
-                }
+                activePlayer.volume = 1.0f
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            // Seeks must discard stale PCM history so the spectrogram/waveform
+            // never display pre-seek audio as though it belongs to the new position.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                visualizerController.onSeek()
             }
         }
 
@@ -225,6 +224,14 @@ class ArclunePlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(MediaSessionCallback())
             .build()
+
+        serviceScope.launch {
+            try {
+                settingsRepository.crossfadeDurationMs.collect { duration ->
+                    configuredCrossfadeMs = duration
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     private fun checkAndUpdateSessionId(source: String) {
@@ -263,39 +270,17 @@ class ArclunePlaybackService : MediaSessionService() {
         sessionMonitorJob = null
     }
 
-    private fun startFadeOutMonitor() {
-        fadeOutMonitorJob?.cancel()
-        fadeOutMonitorJob = serviceScope.launch {
-            while (isActive) {
-                val p = player ?: break
-                if (p.isPlaying) {
-                    val duration = p.duration
-                    val position = p.currentPosition
-                    if (duration > 3000L) {
-                        val remaining = duration - position
-                        if (remaining in 1..2000L && fadeInJob?.isActive != true) {
-                            val volume = (remaining.toFloat() / 2000f).coerceIn(0f, 1f)
-                            p.volume = volume
-                        }
-                    }
-                }
-                delay(100L)
-            }
-        }
-    }
-
-    private fun stopFadeOutMonitor() {
-        fadeOutMonitorJob?.cancel()
-        fadeOutMonitorJob = null
-    }
-
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val activePlayer = mediaSession?.player
-        if (activePlayer == null || !activePlayer.playWhenReady || activePlayer.mediaItemCount == 0) {
+        // Recents swipe-away pauses playback (position/queue/session preserved).
+        // Plain backgrounding (Home/app switch) never reaches this callback,
+        // so background playback is unaffected. Idle/empty player: stop service.
+        if (TaskRemovalPlaybackPolicy.onTaskRemoved(mediaSession?.player) ==
+            TaskRemovalAction.StopService
+        ) {
             stopSelf()
         }
     }
@@ -304,8 +289,6 @@ class ArclunePlaybackService : MediaSessionService() {
         Log.d(TAG, "onDestroy")
         visualizerController.release()
         stopSessionIdMonitor()
-        fadeInJob?.cancel()
-        stopFadeOutMonitor()
         serviceScope.cancel()
         try {
             player?.removeListener(playbackErrorListener)
@@ -353,5 +336,37 @@ class ArclunePlaybackService : MediaSessionService() {
         ): ListenableFuture<List<MediaItem>> {
             return Futures.immediateFuture(mediaItems)
         }
+    }
+}
+
+/**
+ * What [ArclunePlaybackService.onTaskRemoved] decided for the player.
+ */
+internal enum class TaskRemovalAction {
+    /** Active playback was paused; position, queue and session are kept. */
+    Paused,
+
+    /** Nothing to pause (idle/empty); the service may stop itself. */
+    StopService
+}
+
+/**
+ * Recents-dismiss playback policy, extracted for unit testing.
+ *
+ * The framework invokes `Service.onTaskRemoved` only when the app task is
+ * explicitly removed from Recents — never for Home/app-switch/lock — so
+ * pausing here cannot affect normal background playback.
+ *
+ * The operation is a single lightweight `pause()` (position preserved by
+ * player contract; no queue/metadata/history/file changes, no Main-thread
+ * or blocking work). Cancellation/state-restore are owned by the player.
+ */
+internal object TaskRemovalPlaybackPolicy {
+    fun onTaskRemoved(player: Player?): TaskRemovalAction {
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            return TaskRemovalAction.StopService
+        }
+        player.pause()
+        return TaskRemovalAction.Paused
     }
 }
