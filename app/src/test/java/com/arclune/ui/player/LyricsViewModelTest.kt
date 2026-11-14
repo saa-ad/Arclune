@@ -11,7 +11,6 @@ import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
-import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerState
@@ -126,10 +125,11 @@ class LyricsViewModelTest {
             QueueManager(),
             useCase,
             fakeVisualizerController(),
-            RecordPlaybackHistoryUseCase(fakeRepo),
+            fakePersistStreamedSongUseCase(fakeRepo),
             ToggleFavoriteUseCase(fakeRepo),
             ObserveIsFavoriteUseCase(fakeRepo),
-            fakeSettingsRepository()
+            fakeSettingsRepository(),
+            fakeSongDownloadHelper()
         )
     }
 

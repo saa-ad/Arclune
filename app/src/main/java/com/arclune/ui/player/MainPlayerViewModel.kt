@@ -2,24 +2,27 @@ package com.arclune.ui.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.arclune.core.model.MediaId
 import com.arclune.domain.lyrics.LyricsSynchronizer
 import com.arclune.data.db.LyricsEntity
 import com.arclune.domain.model.Song
+import com.arclune.domain.model.Download
+import com.arclune.domain.model.SongDownloadMenuState
 import com.arclune.domain.model.LyricsLine
+import com.arclune.domain.model.LyricsSourceOption
 import com.arclune.domain.model.LyricsState
 import com.arclune.domain.provider.ProviderTrack
 import com.arclune.domain.repository.LyricsRepository
 import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
-import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
+import com.arclune.domain.usecase.PersistStreamedSongUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerMode
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
+import com.arclune.ui.downloads.SongDownloadHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,10 +48,11 @@ class MainPlayerViewModel @Inject constructor(
     private val queueManager: QueueManager,
     private val getLyricsUseCase: GetLyricsUseCase,
     private val visualizerController: VisualizerController,
-    private val recordHistoryUseCase: RecordPlaybackHistoryUseCase,
+    private val persistStreamedSongUseCase: PersistStreamedSongUseCase,
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
     private val observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
     private val settingsRepository: SettingsRepository,
+    private val songDownloadHelper: SongDownloadHelper,
     val lyricsRepository: LyricsRepository
 ) : ViewModel() {
 
@@ -58,19 +62,21 @@ class MainPlayerViewModel @Inject constructor(
         queueManager: QueueManager,
         getLyricsUseCase: GetLyricsUseCase,
         visualizerController: VisualizerController,
-        recordHistoryUseCase: RecordPlaybackHistoryUseCase,
+        persistStreamedSongUseCase: PersistStreamedSongUseCase,
         toggleFavoriteUseCase: ToggleFavoriteUseCase,
         observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
-        settingsRepository: SettingsRepository
+        settingsRepository: SettingsRepository,
+        songDownloadHelper: SongDownloadHelper
     ) : this(
         playbackController = playbackController,
         queueManager = queueManager,
         getLyricsUseCase = getLyricsUseCase,
         visualizerController = visualizerController,
-        recordHistoryUseCase = recordHistoryUseCase,
+        persistStreamedSongUseCase = persistStreamedSongUseCase,
         toggleFavoriteUseCase = toggleFavoriteUseCase,
         observeIsFavoriteUseCase = observeIsFavoriteUseCase,
         settingsRepository = settingsRepository,
+        songDownloadHelper = songDownloadHelper,
         lyricsRepository = object : LyricsRepository {
             override suspend fun getLyrics(song: Song) = emptyList<com.arclune.domain.model.LyricsLine>()
             override suspend fun getLyricsOffsetMs(songId: String) = 0L
@@ -131,6 +137,21 @@ class MainPlayerViewModel @Inject constructor(
     private val _lyricsUiState = MutableStateFlow<LyricsUiState>(LyricsUiState.Empty)
     val lyricsUiState: StateFlow<LyricsUiState> = _lyricsUiState.asStateFlow()
 
+    // ── Choose lyrics: validated usable sources + active source ──────────────
+    // Eagerly shared: the upstream repository flows are already hot, and the
+    // dropdown must reflect the latest resolution even if it subscribes late.
+    val lyricsOptions: StateFlow<List<LyricsSourceOption>> = lyricsRepository.lyricsOptions.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList()
+    )
+
+    val activeLyricsProviderId: StateFlow<String?> = lyricsRepository.activeLyricsProviderId.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = null
+    )
+
     /**
      * In-memory cache of the currently loaded lyric lines for the active song.
      * Retained so active-index updates (on every 500ms position tick) never
@@ -171,9 +192,51 @@ class MainPlayerViewModel @Inject constructor(
 
         // Observe playback for lyrics, visualizer, history, and favorites
         observePlaybackForLyrics()
+        observeLyricsState()
         observeVisualizerSession()
         observePlaybackHistory()
         observeCurrentFavorite()
+    }
+
+    private fun observeLyricsState() {
+        viewModelScope.launch {
+            lyricsRepository.lyricsState.collect { state ->
+                val song = playbackController.playbackState.value.currentSong
+                when (state) {
+                    is LyricsState.Synced -> {
+                        publishLyricsStateAsLines(state, song?.id?.value)
+                    }
+                    is LyricsState.Plain -> {
+                        publishLyricsStateAsLines(state, song?.id?.value)
+                    }
+                    is LyricsState.Searching -> {
+                        if (currentLyrics.isEmpty()) {
+                            _lyricsUiState.value = LyricsUiState.Searching(state.message)
+                        }
+                    }
+                    is LyricsState.TryingAnotherSource -> {
+                        if (currentLyrics.isEmpty()) {
+                            _lyricsUiState.value = LyricsUiState.TryingAnotherSource(state.providerName, state.message)
+                        }
+                    }
+                    is LyricsState.TemporarilyUnavailable -> {
+                        if (currentLyrics.isEmpty()) {
+                            _lyricsUiState.value = LyricsUiState.TemporarilyUnavailable(state.message)
+                        }
+                    }
+                    is LyricsState.NotFound -> {
+                        if (currentLyrics.isEmpty()) {
+                            _lyricsUiState.value = LyricsUiState.Empty
+                        }
+                    }
+                    is LyricsState.Unavailable -> {
+                        if (currentLyrics.isEmpty()) {
+                            _lyricsUiState.value = LyricsUiState.Empty
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -209,6 +272,14 @@ class MainPlayerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Notify the shared analysis pipeline of an explicit seek so stale PCM
+     * history is discarded immediately. Called alongside [PlaybackController.seekTo].
+     */
+    fun notifySeek() {
+        visualizerController.onSeek()
+    }
+
     private fun observeVisualizerSession() {
         viewModelScope.launch {
             var lastSongId: String? = null
@@ -229,6 +300,9 @@ class MainPlayerViewModel @Inject constructor(
      * playing. Not on every 500 ms ticker. `lastRecordedId` prevents duplicate
      * writes for the same song until a different song plays.
      * Transient preview songs are never recorded into history.
+     * Streamed songs are persisted (metadata) and recorded under their stable
+     * library identity via [PersistStreamedSongUseCase], so they enter the
+     * same Recently Played / Artist / Album lifecycle as downloaded songs.
      */
     private fun observePlaybackHistory() {
         viewModelScope.launch {
@@ -238,9 +312,10 @@ class MainPlayerViewModel @Inject constructor(
                 val id = song?.id?.value
                 if (song != null && song.source != com.arclune.domain.model.SongSource.PREVIEW && state.isPlaying && id != null && id != lastRecordedId) {
                     lastRecordedId = id
-                    // Fire-and-forget, never block playback
+                    // Fire-and-forget, never block playback. The use case does
+                    // its database work on background dispatchers internally.
                     launch {
-                        try { recordHistoryUseCase(MediaId(id)) } catch (_: Exception) {}
+                        try { persistStreamedSongUseCase(song) } catch (_: Exception) {}
                     }
                 }
                 if (song == null) lastRecordedId = null
@@ -248,6 +323,21 @@ class MainPlayerViewModel @Inject constructor(
                 // We keep lastRecordedId; if same song is played again after different song, it will record.
             }
         }
+    }
+
+    // ── Song download (player song-options menu) ─────────────────────────────
+    // Same shared wiring as Search/Home/Library: canonical state from the
+    // downloads flow, enqueue through the existing download pipeline
+    // (deduped per provider identity — a second tap retries, never duplicates).
+
+    val songDownloads: StateFlow<List<Download>> = songDownloadHelper.observeDownloads()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun downloadMenuState(song: Song): SongDownloadMenuState =
+        songDownloadHelper.menuState(song, songDownloads.value)
+
+    fun downloadSong(song: Song) {
+        viewModelScope.launch { songDownloadHelper.download(song) }
     }
 
     override fun onCleared() {
@@ -276,6 +366,7 @@ class MainPlayerViewModel @Inject constructor(
                 // 1. Song changed → reload lyrics
                 if (songId != lastSongId) {
                     lastSongId = songId
+                    lyricsRepository.clearLyrics()
                     if (song != null) {
                         val trackId = song.providerTrackId ?: ""
                         val title = song.title
@@ -302,8 +393,16 @@ class MainPlayerViewModel @Inject constructor(
                                     trackId = trackId,
                                     title = title,
                                     artist = artist,
-                                    durationMs = durationMs
+                                    durationMs = durationMs,
+                                    // Phase 1.4: genuine provider identity for
+                                    // exact-ID provider gating downstream.
+                                    provider = song.providerId
                                 )
+                            } catch (e: CancellationException) {
+                                // Superseded by a newer track: stay silent and
+                                // rethrow so cancellation is never converted
+                                // into a terminal lyrics state.
+                                throw e
                             } catch (_: Exception) {}
                         }
                     } else {
@@ -358,24 +457,12 @@ class MainPlayerViewModel @Inject constructor(
             val loadSongId = song.id.value
             try {
                 val lyrics = getLyricsUseCase(song)
-                // Phase 1.4: a superseded load past its last suspension point
-                // (cancellation can no longer retract it) must not overwrite
-                // the newly selected track's state.
-                if (!isCurrentSong(loadSongId)) return@launch
-                currentLyrics = lyrics
-                _lyricsUiState.value = if (lyrics.isEmpty()) {
-                    LyricsUiState.Empty
-                } else {
-                    val position = playbackController.playbackState.value.currentPositionMs + _syncOffsetMs.value
-                    val syncResult = LyricsSynchronizer.resolveSyncState(lyrics, position)
-                    LyricsUiState.Loaded(
-                        lines = lyrics,
-                        activeIndex = syncResult.activeLineIndex,
-                        activeWordIndex = syncResult.activeWordIndex,
-                        activeWordText = syncResult.activeWordText,
-                        isInstrumentalGap = syncResult.isInstrumentalGap
-                    )
-                }
+                publishLyricLines(lyrics, loadSongId)
+            } catch (e: CancellationException) {
+                // Superseded by a newer track/null-flap/refresh: stay silent so
+                // the stale job can never overwrite newer UI state with Error.
+                // Rethrow to preserve structured-concurrency cancellation.
+                throw e
             } catch (_: Exception) {
                 // Lyrics failures must never affect playback
                 _lyricsUiState.value = LyricsUiState.Error
@@ -395,47 +482,122 @@ class MainPlayerViewModel @Inject constructor(
         lyricsLoadJob = viewModelScope.launch {
             try {
                 val state = lyricsRepository.forceRefreshLyrics(song)
-                val converted: List<LyricsLine> = when (state) {
-                    is LyricsState.Synced -> state.lines.map {
-                        LyricsLine(
-                            timestampMs = it.timeMs,
-                            text = it.text,
-                            endTimestampMs = it.words.lastOrNull()?.endMs,
-                            words = it.words
-                        )
-                    }
-                    is LyricsState.Plain -> {
-                        state.text.lines()
-                            .filter { it.isNotBlank() }
-                            .mapIndexed { idx, line ->
-                                LyricsLine(timestampMs = idx * 3000L, text = line)
-                            }
-                    }
-                    is LyricsState.Unavailable,
-                    is LyricsState.NotFound -> emptyList()
+                if (state is LyricsState.Unavailable || state is LyricsState.NotFound) {
+                    // A failed refresh must not wipe existing local lyrics from
+                    // the panel: re-serve sidecar/Room/memory content when any
+                    // is still available (physically observed: Reload with dead
+                    // network replaced visible sidecar lyrics with Empty).
+                    try {
+                        val fallbackLines = getLyricsUseCase(song)
+                        if (fallbackLines.isNotEmpty()) {
+                            publishLyricLines(fallbackLines, song.id.value)
+                            return@launch
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {}
                 }
-
-                // Phase 1.4: same superseded-load guard as loadLyricsForSong.
-                if (!isCurrentSong(song.id.value)) return@launch
-                currentLyrics = converted
-                _lyricsUiState.value = if (converted.isEmpty()) {
-                    LyricsUiState.Empty
-                } else {
-                    val position = playbackController.playbackState.value.currentPositionMs + _syncOffsetMs.value
-                    val syncResult = LyricsSynchronizer.resolveSyncState(converted, position)
-                    LyricsUiState.Loaded(
-                        lines = converted,
-                        activeIndex = syncResult.activeLineIndex,
-                        activeWordIndex = syncResult.activeWordIndex,
-                        activeWordText = syncResult.activeWordText,
-                        isInstrumentalGap = syncResult.isInstrumentalGap
-                    )
-                }
+                publishLyricsStateAsLines(state, song.id.value)
+            } catch (e: CancellationException) {
+                // Superseded refresh (e.g. track changed mid-refresh): stay
+                // silent and rethrow; never convert cancellation into Error.
+                throw e
             } catch (_: Exception) {
                 _lyricsUiState.value = LyricsUiState.Error
             }
         }
     }
+
+    /**
+     * Manual Choose-lyrics override: applies the validated candidate for
+     * [providerId] immediately (persisting the per-track preference) and falls
+     * back to automatic ranking when that provider is unusable right now.
+     * Shares the cancellation/authority semantics of [refreshLyrics].
+     */
+    fun chooseLyricsProvider(providerId: String, song: Song? = playbackController.playbackState.value.currentSong) {
+        if (song == null || providerId.isBlank()) return
+        lyricsLoadJob?.cancel()
+        _lyricsUiState.value = LyricsUiState.Loading
+
+        lyricsLoadJob = viewModelScope.launch {
+            try {
+                val state = lyricsRepository.chooseLyricsProvider(
+                    trackId = song.providerTrackId ?: song.id.value,
+                    title = song.title,
+                    artist = song.artist,
+                    durationMs = song.durationMs,
+                    providerId = providerId,
+                    provider = song.providerId
+                )
+                publishLyricsStateAsLines(state, song.id.value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _lyricsUiState.value = LyricsUiState.Error
+            }
+        }
+    }
+
+    /**
+     * Converts a resolved [LyricsState] into lyric lines and publishes
+     * [LyricsUiState], preserving the active-line/word sync contract.
+     *
+     * Phase 1.4: [expectedSongId] guards the publish — a superseded load that
+     * already passed its last suspension point (cancellation can no longer
+     * retract it) must not overwrite the newly selected track's state.
+     */
+    private fun publishLyricsStateAsLines(state: LyricsState, expectedSongId: String? = null) {
+        val converted: List<LyricsLine> = when (state) {
+            is LyricsState.Synced -> state.lines.map {
+                LyricsLine(
+                    timestampMs = it.timeMs,
+                    text = it.text,
+                    endTimestampMs = it.words.lastOrNull()?.endMs,
+                    words = it.words
+                )
+            }
+            is LyricsState.Plain -> {
+                // Unsynchronized plain text: emit lines with timestamp 0L without fake ticking timestamps
+                state.text.lines()
+                    .filter { it.isNotBlank() }
+                    .map { line ->
+                        LyricsLine(timestampMs = 0L, text = line)
+                    }
+            }
+            is LyricsState.Unavailable,
+            is LyricsState.NotFound,
+            is LyricsState.Searching,
+            is LyricsState.TryingAnotherSource,
+            is LyricsState.TemporarilyUnavailable -> emptyList()
+        }
+        publishLyricLines(converted, expectedSongId)
+    }
+
+    /**
+     * Publishes already-resolved [lines] (e.g. sidecar/Room re-read after a
+     * failed refresh) with the same active-line/word sync contract.
+     *
+     * Phase 1.4: [expectedSongId] guard, see [publishLyricsStateAsLines].
+     */
+    private fun publishLyricLines(converted: List<LyricsLine>, expectedSongId: String? = null) {
+        if (!isCurrentSong(expectedSongId)) return
+        currentLyrics = converted
+        _lyricsUiState.value = if (converted.isEmpty()) {
+            LyricsUiState.Empty
+        } else {
+            val position = playbackController.playbackState.value.currentPositionMs + _syncOffsetMs.value
+            val syncResult = LyricsSynchronizer.resolveSyncState(converted, position)
+            LyricsUiState.Loaded(
+                lines = converted,
+                activeIndex = syncResult.activeLineIndex,
+                activeWordIndex = syncResult.activeWordIndex,
+                activeWordText = syncResult.activeWordText,
+                isInstrumentalGap = syncResult.isInstrumentalGap
+            )
+        }
+    }
+
+    // ── Existing API (unchanged) ──────────────────────────────────────────────
 
     /**
      * Phase 1.4 publish-guard predicate, unit-tested: a superseded load that
@@ -446,13 +608,29 @@ class MainPlayerViewModel @Inject constructor(
         songId == null ||
             playbackController.playbackState.value.currentSong?.id?.value == songId
 
-    // ── Existing API (unchanged) ──────────────────────────────────────────────
-
     fun getQueuePositionInfo(): String? {
         val current = playbackController.playbackState.value.currentSong ?: return null
         val total = queueManager.size
         if (total <= 0) return null
         val index = queueManager.findSongIndexById(current.id.value)
         return if (index >= 0) "TRACK ${index + 1} OF $total" else null
+    }
+
+    val queue: StateFlow<List<Song>> = playbackController.queueFlow
+
+    fun playQueueIndex(index: Int) {
+        playbackController.playQueueIndex(index)
+    }
+
+    fun removeQueueItem(index: Int) {
+        playbackController.removeQueueItem(index)
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        playbackController.moveQueueItem(fromIndex, toIndex)
+    }
+
+    fun clearQueue() {
+        playbackController.clearQueue()
     }
 }

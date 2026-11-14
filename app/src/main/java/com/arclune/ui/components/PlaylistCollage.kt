@@ -56,10 +56,14 @@ fun PlaylistCoverArt(
     fallback: @Composable () -> Unit
 ) {
     // Main-thread file stat runs once per path, not on every recomposition.
-    val customCover = remember(coverPath) {
+    val customCover: Any? = remember(coverPath) {
         if (!coverPath.isNullOrBlank()) {
-            val file = File(coverPath)
-            if (file.exists()) file else null
+            if (coverPath.startsWith("http://") || coverPath.startsWith("https://") || coverPath.startsWith("content://")) {
+                coverPath
+            } else {
+                val file = File(coverPath)
+                if (file.exists()) file else null
+            }
         } else {
             null
         }

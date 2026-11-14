@@ -17,10 +17,10 @@ data class SettingsUiState(
     val themeVariant: ArcluneThemeVariant = ArcluneThemeVariant.CRIMSON,
     val isDarkTheme: Boolean = true,
     val isVisualizerEnabled: Boolean = true,
-    val visualizerMode: VisualizerMode = VisualizerMode.ARC_SPECTRUM,
+    val visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
     val visualizerSensitivity: Float = 1.0f,
-    val appVersion: String = "1.0.0",
-    val buildNumber: String = "1",
+    val appVersion: String = "2.0.0",
+    val buildNumber: String = "2",
     val developer: String = "0.omni_man.0",
     val designer: String = "Saaaaad",
     val downloadPath: String = "Internal Storage/Android/data/com.arclune/files/downloads"

@@ -20,8 +20,11 @@ import kotlinx.coroutines.flow.map
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
@@ -31,7 +34,6 @@ import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
-import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerMode
@@ -54,8 +56,7 @@ private fun fakeVisualizerController() = object : VisualizerController {
     override fun release() {}
 }
 
-private fun fakeRecordHistoryUseCase() = RecordPlaybackHistoryUseCase(
-    object : MusicRepository {
+private fun fakeHistoryMusicRepository() = object : MusicRepository {
         override fun getSongs() = flowOf(emptyList<Song>())
         override fun getAlbums() = flowOf(emptyList<com.arclune.domain.model.Album>())
         override fun getArtists() = flowOf(emptyList<com.arclune.domain.model.Artist>())
@@ -76,7 +77,6 @@ private fun fakeRecordHistoryUseCase() = RecordPlaybackHistoryUseCase(
         override suspend fun recordRecentlyPlayed(songId: com.arclune.core.model.MediaId) {}
         override suspend fun clearHistory() {}
     }
-)
 
 private class FakeFavoriteMusicRepository : MusicRepository {
     private val favoriteIds = MutableStateFlow<Set<String>>(emptySet())
@@ -170,7 +170,8 @@ class MainPlayerViewModelTest {
             queueManager = queueManager,
             getLyricsUseCase = fakeLyricsUseCase(),
             visualizerController = fakeVisualizerController(),
-            recordHistoryUseCase = fakeRecordHistoryUseCase(),
+            persistStreamedSongUseCase = fakePersistStreamedSongUseCase(fakeFavoriteRepository),
+            songDownloadHelper = fakeSongDownloadHelper(),
             toggleFavoriteUseCase = ToggleFavoriteUseCase(fakeFavoriteRepository),
             observeIsFavoriteUseCase = ObserveIsFavoriteUseCase(fakeFavoriteRepository),
             settingsRepository = fakeSettingsRepository()
@@ -260,6 +261,126 @@ class MainPlayerViewModelTest {
 
         viewModel.toggleFavorite()
         assertThat(viewModel.isCurrentFavorite.value).isFalse()
+    }
+
+    // ── Song options → Download Song (existing pipeline) ────────────────────
+
+    private fun downloadTestVm(
+        downloadsRepo: com.arclune.domain.repository.DownloadRepository
+    ): MainPlayerViewModel = MainPlayerViewModel(
+        playbackController = fakePlaybackController,
+        queueManager = queueManager,
+        getLyricsUseCase = fakeLyricsUseCase(),
+        visualizerController = fakeVisualizerController(),
+        persistStreamedSongUseCase = fakePersistStreamedSongUseCase(fakeFavoriteRepository),
+        toggleFavoriteUseCase = ToggleFavoriteUseCase(fakeFavoriteRepository),
+        observeIsFavoriteUseCase = ObserveIsFavoriteUseCase(fakeFavoriteRepository),
+        settingsRepository = fakeSettingsRepository(),
+        songDownloadHelper = com.arclune.ui.downloads.SongDownloadHelper(
+            com.arclune.domain.usecase.ObserveDownloadsUseCase(downloadsRepo),
+            com.arclune.domain.usecase.EnqueueDownloadUseCase(downloadsRepo)
+        )
+    )
+
+    private fun streamSong() = Song(
+        id = MediaId("full:jamendo:j1"),
+        title = "Jam Track",
+        artist = "Artist",
+        album = "Album",
+        durationMs = 180000L,
+        source = SongSource.ARCLUNE_DOWNLOAD,
+        uri = dummyUri,
+        providerId = "jamendo",
+        providerTrackId = "j1"
+    )
+
+    @Test
+    fun downloadSong_enqueuesThroughExistingPipelineWithProviderIdentity() = runTest {
+        val downloadsRepo = Mockito.mock(com.arclune.domain.repository.DownloadRepository::class.java)
+        wheneverDownloads(downloadsRepo, emptyList())
+        org.mockito.kotlin.whenever(
+            downloadsRepo.getDownloadCapability(org.mockito.kotlin.any())
+        ).thenReturn(
+            com.arclune.domain.model.DownloadCapability.Downloadable(
+                sourceUrl = "https://example.com/j1.mp3",
+                fileName = "Jam Track.mp3"
+            )
+        )
+        org.mockito.kotlin.whenever(
+            downloadsRepo.enqueue(org.mockito.kotlin.any())
+        ).thenReturn(9L)
+        val vm = downloadTestVm(downloadsRepo)
+
+        assertThat(vm.downloadMenuState(streamSong()))
+            .isEqualTo(com.arclune.domain.model.SongDownloadMenuState.Ready)
+        vm.downloadSong(streamSong())
+        advanceUntilIdle()
+
+        // Existing pipeline invoked once with the stable provider identity;
+        // repository-level dedup prevents duplicate download rows.
+        org.mockito.Mockito.verify(downloadsRepo).enqueue(
+            org.mockito.kotlin.argThat {
+                provider == "jamendo" && providerItemId == "j1"
+            }
+        )
+    }
+
+    @Test
+    fun downloadMenuState_busyWhileQueuedOrDownloading() = runTest {
+        val downloadsRepo = Mockito.mock(com.arclune.domain.repository.DownloadRepository::class.java)
+        val flow = MutableStateFlow(
+            listOf(
+                com.arclune.domain.model.Download(
+                    id = 3L, provider = "jamendo", providerItemId = "j1",
+                    title = "Jam Track", artist = "Artist",
+                    status = com.arclune.domain.model.DownloadStatus.QUEUED
+                )
+            )
+        )
+        wheneverDownloads(downloadsRepo, flow.value, flow)
+        val vm = downloadTestVm(downloadsRepo)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.songDownloads.collect {}
+        }
+
+        assertThat(vm.downloadMenuState(streamSong()))
+            .isEqualTo(com.arclune.domain.model.SongDownloadMenuState.Busy)
+    }
+
+    @Test
+    fun downloadMenuState_doneWhenCompletedRecordExists() = runTest {
+        val downloadsRepo = Mockito.mock(com.arclune.domain.repository.DownloadRepository::class.java)
+        val flow = MutableStateFlow(
+            listOf(
+                com.arclune.domain.model.Download(
+                    id = 3L, provider = "jamendo", providerItemId = "j1",
+                    title = "Jam Track", artist = "Artist",
+                    status = com.arclune.domain.model.DownloadStatus.COMPLETED
+                )
+            )
+        )
+        wheneverDownloads(downloadsRepo, flow.value, flow)
+        val vm = downloadTestVm(downloadsRepo)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.songDownloads.collect {}
+        }
+
+        assertThat(vm.downloadMenuState(streamSong()))
+            .isEqualTo(com.arclune.domain.model.SongDownloadMenuState.Done)
+    }
+
+    @Test
+    fun downloadMenuState_hiddenForDeviceOnlySong() = runTest {
+        assertThat(viewModel.downloadMenuState(song1))
+            .isEqualTo(com.arclune.domain.model.SongDownloadMenuState.Hidden)
+    }
+
+    private fun wheneverDownloads(
+        repo: com.arclune.domain.repository.DownloadRepository,
+        value: List<com.arclune.domain.model.Download>,
+        flow: kotlinx.coroutines.flow.Flow<List<com.arclune.domain.model.Download>> = flowOf(value)
+    ) {
+        org.mockito.kotlin.whenever(repo.observeDownloads()).thenReturn(flow)
     }
 
     private class FakePlaybackController : PlaybackController {

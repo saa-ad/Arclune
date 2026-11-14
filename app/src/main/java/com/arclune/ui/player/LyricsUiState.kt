@@ -13,6 +13,9 @@ import com.arclune.domain.model.LyricsLine
  */
 sealed class LyricsUiState {
     data object Loading : LyricsUiState()
+    data class Searching(val message: String = "Searching for lyrics...") : LyricsUiState()
+    data class TryingAnotherSource(val providerName: String, val message: String = "Trying $providerName...") : LyricsUiState()
+    data class TemporarilyUnavailable(val message: String = "Lyrics temporarily unavailable") : LyricsUiState()
     data object Empty : LyricsUiState()
     data object Error : LyricsUiState()
     data class Loaded(

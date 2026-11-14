@@ -1,6 +1,7 @@
 package com.arclune.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +48,16 @@ import com.arclune.ui.components.CrimsonIconButton
 import com.arclune.ui.components.CrimsonSeekBar
 import com.arclune.ui.components.CrimsonSettingRow
 import com.arclune.ui.components.CrimsonToggle
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.arclune.ui.components.AeroCard
+import com.arclune.ui.components.AeroIconButton
+import com.arclune.ui.components.AeroSeekBar
+import com.arclune.ui.theme.AeroAqua
+import com.arclune.ui.theme.AeroDeepSky
+import com.arclune.ui.theme.AeroWater
+import com.arclune.ui.theme.isAero
 import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.theme.ArcluneThemeVariant
 import java.util.Locale
@@ -53,7 +66,7 @@ import java.util.Locale
  * Crimson Settings screen (design-sheet phone 6).
  *
  * Dense grouped sections: Theme / Playback / Visualizer / Lyrics /
- * Download / Providers / About. Toggle controls use the crimson switch;
+ * Download / About. Toggle controls use the crimson switch;
  * the theme selector exposes the three Arclune variants with a checkmark.
  * All rows reuse the existing ViewModel persistence (theme, visualizer,
  * downloads); the Lyrics group is informational (no fabricated settings).
@@ -71,35 +84,48 @@ fun SettingsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ArcluneTheme.colors.primaryBg,
+        // Transparent: shared atmospheric background (NavGraph root) shows through.
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
+            val isAero = ArcluneTheme.isAero()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .statusBarsPadding()
+                    .height(52.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CrimsonIconButton(
-                    onClick = onNavigateBack,
-                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Back",
-                    size = 36.dp,
-                    iconSize = 18.dp
-                )
+                if (isAero) {
+                    AeroIconButton(
+                        onClick = onNavigateBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        size = 38.dp,
+                        iconSize = 20.dp
+                    )
+                } else {
+                    CrimsonIconButton(
+                        onClick = onNavigateBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        size = 36.dp,
+                        iconSize = 18.dp
+                    )
+                }
                 Text(
                     text = "SETTINGS",
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontSize = 15.sp,
                         letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     ),
                     color = ArcluneTheme.colors.textPrimary,
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     maxLines = 1
                 )
-                Spacer(modifier = Modifier.size(36.dp))
+                Spacer(modifier = Modifier.size(38.dp))
             }
         }
     ) { innerPadding ->
@@ -116,15 +142,83 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // ── Theme ────────────────────────────────────────────────────
-            CrimsonGroupCard(title = "Theme") {
-                ArcluneThemeVariant.values().forEach { variant ->
-                    ThemeVariantRow(
-                        variant = variant,
-                        selected = uiState.themeVariant == variant,
-                        onClick = { viewModel.setThemeVariant(variant) }
-                    )
+            // ── User Profile (Frutiger Aero Hero Card) ───────────────────
+            if (ArcluneTheme.isAero()) {
+                val isDark = ArcluneTheme.config.darkTheme
+                AeroCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    elevation = 3.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .shadow(4.dp, CircleShape, spotColor = AeroAqua)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            AeroAqua,
+                                            AeroDeepSky,
+                                            AeroWater
+                                        )
+                                    )
+                                )
+                                .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "S",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = Color.White
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Saad",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ArcluneTheme.colors.textPrimary
+                            )
+                            Text(
+                                text = "@saad • Lossless Audio Enthusiast",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Normal
+                                ),
+                                color = if (isDark) AeroAqua else AeroDeepSky
+                            )
+                        }
+                    }
                 }
+            }
+            // ── Appearance ───────────────────────────────────────────────
+            CrimsonGroupCard(title = "Appearance") {
+                CrimsonSettingRow(
+                    label = "Theme",
+                    description = "Premium Crimson (Dark-first)",
+                    trailing = {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = "Active theme",
+                            tint = ArcluneTheme.colors.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
             }
 
             // ── Playback ─────────────────────────────────────────────────
@@ -214,23 +308,9 @@ fun SettingsScreen(
                 }
             }
 
-            // ── Providers ────────────────────────────────────────────────
-            CrimsonGroupCard(title = "Music Providers") {
-                val providers = listOf(
-                    "JioSaavn Native" to "320kbps CDN streaming & downloads",
-                    "Jamendo" to "Creative Commons full-length catalog",
-                    "iTunes" to "30-second official audio previews",
-                    "Internet Archive" to "Historical and public domain audio",
-                    "Musopen" to "Classical and public domain recordings",
-                    "ccMixter" to "Community remixes and samples",
-                    "Openverse" to "Creative Commons open music index"
-                )
-                providers.forEach { (name, desc) ->
-                    CrimsonSettingRow(label = name, description = desc)
-                }
-            }
-
             // ── About ────────────────────────────────────────────────────
+            // Provider information lives under About (Providers + legal),
+            // not as a standalone section here.
             CrimsonGroupCard(title = "About") {
                 CrimsonSettingRow(label = "Application", description = "ARCLUNE")
                 CrimsonSettingRow(label = "Version", description = "${uiState.appVersion} (${uiState.buildNumber})")
@@ -271,11 +351,13 @@ private fun ThemeVariantRow(
     onClick: () -> Unit
 ) {
     val description = when (variant) {
+        ArcluneThemeVariant.AERO -> "Frutiger Aero (Nature × Technology)"
         ArcluneThemeVariant.CRIMSON -> "Deep wine dark"
         ArcluneThemeVariant.MIDNIGHT -> "Indigo night"
         ArcluneThemeVariant.SKETCH -> "Hand-drawn paper"
     }
     val dotColor = when (variant) {
+        ArcluneThemeVariant.AERO -> com.arclune.ui.theme.AeroAqua
         ArcluneThemeVariant.CRIMSON -> ArcluneTheme.colors.accent
         ArcluneThemeVariant.MIDNIGHT -> ArcluneTheme.colors.tealAccent
         ArcluneThemeVariant.SKETCH -> ArcluneTheme.colors.accentWarm
@@ -359,18 +441,32 @@ private fun SensitivityRow(
                 fontWeight = FontWeight.SemiBold
             )
         }
-        CrimsonSeekBar(
-            fraction = displayFraction,
-            onSeekStart = {
-                dragging = true
-                dragFraction = restFraction
-            },
-            onSeek = { dragFraction = it },
-            onSeekEnd = {
-                dragging = false
-                onCommit((0.2f + it * 1.8f).coerceIn(0.2f, 2.0f))
-            },
-            contentDescriptionText = "Visualizer sensitivity"
-        )
+        if (ArcluneTheme.isAero()) {
+            AeroSeekBar(
+                fraction = displayFraction,
+                onSeekStart = {
+                    dragging = true
+                },
+                onSeek = { dragFraction = it },
+                onSeekEnd = {
+                    dragging = false
+                    onCommit((0.2f + it * 1.8f).coerceIn(0.2f, 2.0f))
+                },
+                contentDescriptionText = "Visualizer sensitivity"
+            )
+        } else {
+            CrimsonSeekBar(
+                fraction = displayFraction,
+                onSeekStart = {
+                    dragging = true
+                },
+                onSeek = { dragFraction = it },
+                onSeekEnd = {
+                    dragging = false
+                    onCommit((0.2f + it * 1.8f).coerceIn(0.2f, 2.0f))
+                },
+                contentDescriptionText = "Visualizer sensitivity"
+            )
+        }
     }
 }

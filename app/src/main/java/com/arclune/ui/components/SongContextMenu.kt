@@ -5,15 +5,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongDownloadMenuState
 import com.arclune.domain.model.SongSource
+import com.arclune.domain.provider.ProviderFormatter
 import com.arclune.ui.theme.ArcluneTheme
 
 /**
@@ -35,6 +42,15 @@ import com.arclune.ui.theme.ArcluneTheme
  * Play + Favorite toggle + Details. Screens with more capabilities
  * (Library's Add-to-Playlist/Delete rows) keep their own extended menu
  * and delegate the Details view to [SongDataDialog] below.
+ *
+ * Screens that want playlist membership from this menu (e.g. Search) pass
+ * [onAddToPlaylist]; when null the row is omitted (e.g. Home).
+ *
+ * Screens that want the download affordance pass [downloadMenuState] with
+ * [onDownloadClick]. State comes from the canonical downloads flow via
+ * SongDownloadHelper: Ready offers "Download Song" (kept open so the row
+ * flips reactively), Busy shows progress without duplicating, Done shows
+ * the downloaded state, Hidden omits the row.
  */
 @Composable
 fun SongContextMenuDialog(
@@ -44,6 +60,9 @@ fun SongContextMenuDialog(
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     onViewData: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
+    downloadMenuState: SongDownloadMenuState = SongDownloadMenuState.Hidden,
+    onDownloadClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     AlertDialog(
@@ -78,6 +97,16 @@ fun SongContextMenuDialog(
                         onDismiss()
                     }
                 )
+                if (onAddToPlaylist != null) {
+                    SongContextRow(
+                        icon = Icons.Outlined.PlaylistAdd,
+                        label = "Add to Playlist",
+                        tint = ArcluneTheme.colors.accent,
+                        onClick = {
+                            onAddToPlaylist()
+                        }
+                    )
+                }
                 SongContextRow(
                     icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     label = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
@@ -87,6 +116,29 @@ fun SongContextMenuDialog(
                         onDismiss()
                     }
                 )
+                if (onDownloadClick != null) {
+                    when (downloadMenuState) {
+                        is SongDownloadMenuState.Ready -> SongContextRow(
+                            icon = Icons.Outlined.Download,
+                            label = "Download Song",
+                            tint = ArcluneTheme.colors.accent,
+                            onClick = { onDownloadClick() }
+                        )
+                        is SongDownloadMenuState.Busy -> SongContextRow(
+                            icon = Icons.Outlined.CloudDownload,
+                            label = "Downloading…",
+                            tint = ArcluneTheme.colors.textMuted,
+                            onClick = { }
+                        )
+                        is SongDownloadMenuState.Done -> SongContextRow(
+                            icon = Icons.Outlined.Check,
+                            label = "Downloaded",
+                            tint = ArcluneTheme.colors.textMuted,
+                            onClick = { onDismiss() }
+                        )
+                        is SongDownloadMenuState.Hidden -> Unit
+                    }
+                }
                 SongContextRow(
                     icon = Icons.Outlined.Info,
                     label = "View Data",
@@ -116,6 +168,7 @@ private fun SongContextRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -137,20 +190,25 @@ private fun SongContextRow(
 
 /**
  * Shared song metadata display. Same fields everywhere (title, artist,
- * album, source/provider, URI, duration, file size).
+ * album, source, provider, URI, duration, file size).
  */
+fun resolveSongSourceLabel(song: Song): String = when {
+    song.source == SongSource.DEVICE -> "Device Storage (Local)"
+    song.source == SongSource.ARCLUNE_DOWNLOAD -> "Arclune Download (Local)"
+    song.source == SongSource.PREVIEW || song.providerId != null -> "Online Track"
+    else -> song.source.name
+}
+
+fun resolveSongProviderLabel(song: Song): String = ProviderFormatter.format(song.providerId)
+
 @Composable
 fun SongDataDialog(
     song: Song,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val sourceLabel = when {
-        song.providerId != null -> "${song.source.name} (${song.providerId})"
-        song.source == SongSource.DEVICE -> "Device Storage (Local)"
-        song.source == SongSource.ARCLUNE_DOWNLOAD -> "Arclune Download (Local)"
-        else -> song.source.name
-    }
+    val sourceLabel = resolveSongSourceLabel(song)
+    val providerLabel = resolveSongProviderLabel(song)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = ArcluneTheme.colors.secondaryBg,
@@ -169,7 +227,8 @@ fun SongDataDialog(
                 SongDataField(label = "Title", value = song.title)
                 SongDataField(label = "Artist", value = song.artist)
                 SongDataField(label = "Album", value = song.album.ifBlank { "Unknown Album" })
-                SongDataField(label = "Source / Provider", value = sourceLabel)
+                SongDataField(label = "Source", value = sourceLabel)
+                SongDataField(label = "Provider", value = providerLabel)
                 SongDataField(label = "File Path / URI", value = song.uri.toString().ifBlank { song.id.value })
                 SongDataField(label = "Duration", value = TimeUtils.formatDuration(song.durationMs))
                 if (song.sizeBytes > 0) {

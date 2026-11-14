@@ -1,27 +1,36 @@
 package com.arclune.ui.theme
 
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Stable
 enum class ArcluneThemeVariant(val id: String, val displayName: String, val defaultDarkTheme: Boolean) {
     CRIMSON("crimson", "Crimson", true),
+    AERO("aero", "Frutiger Aero", false),
     MIDNIGHT("midnight", "Midnight", true),
     SKETCH("sketch", "Sketch", false);
 
     companion object {
         /**
          * Maps a persisted theme_mode string to a variant.
-         * Legacy SYSTEM / DARK / LIGHT values (and any unknown/missing value)
-         * fall back deterministically to CRIMSON.
+         * Default is Premium Crimson (dark-first).
+         * Controlled migration: legacy variants safely collapse to Crimson.
          */
         fun fromPersisted(value: String?): ArcluneThemeVariant {
             return when (value?.trim()?.lowercase()) {
                 "crimson" -> CRIMSON
-                "midnight" -> MIDNIGHT
-                "sketch" -> SKETCH
+                // Controlled migration: map legacy variants safely to Crimson
+                "aero", "midnight", "sketch" -> CRIMSON
                 else -> CRIMSON
             }
         }
@@ -45,13 +54,36 @@ data class ArcluneColorScheme(
     val error: Color = ArcluneError,
     val success: Color = ArcluneSuccess,
     val warning: Color = ArcluneWarning,
+    // Premium Crimson & Graphite extensions
+    val cardSurface: Color = elevatedSurface,
+    val frostedGlass: Color = secondaryBg.copy(alpha = 0.90f),
+    val frostedBorder: Color = border.copy(alpha = 0.50f),
     // Sketch-specific
     val accentWarm: Color = Color.Unspecified,
     val paperLine: Color = Color.Unspecified,
     val ink: Color = Color.Unspecified,
     val redInk: Color = Color.Unspecified,
     // Midnight-specific
-    val tealAccent: Color = Color.Unspecified
+    val tealAccent: Color = Color.Unspecified,
+    // Aero-specific tokens (Section 1. Color Palette)
+    val sky: Color = AeroSky,
+    val deepSky: Color = AeroDeepSky,
+    val aqua: Color = AeroAqua,
+    val water: Color = AeroWater,
+    val freshGreen: Color = AeroFreshGreen,
+    val leafGreen: Color = AeroLeafGreen,
+    val cloud: Color = AeroCloud,
+    val foam: Color = AeroFoam,
+    val glassWhite: Color = AeroGlassWhite,
+    val glassBorder: Color = AeroGlassBorder,
+    val arcluneCrimson: Color = AeroArcluneCrimson,
+    // Semantic visualizer ramp (BLACK→WINE→CRIMSON→ROSE per variant).
+    val visualizerLow: Color,
+    val visualizerMid: Color,
+    val visualizerHigh: Color,
+    val visualizerPeak: Color,
+    // Shared ambient bloom source behind UI (subtle, never flat red).
+    val atmosphere: Color
 ) {
     // Backwards compatibility aliases
     val textPrimary: Color get() = primaryText
@@ -59,11 +91,78 @@ data class ArcluneColorScheme(
     val textMuted: Color get() = mutedText
     val deepTwilight: Color get() = deep
     companion object {
+        // Frutiger Aero Light (Day Theme - Primary)
+        val AeroLight = ArcluneColorScheme(
+            primaryBg = AeroFoam,
+            secondaryBg = AeroCloud,
+            elevatedSurface = Color(0xEEFFFFFF),
+            primaryText = AeroTextPrimary,
+            secondaryText = AeroTextSecondary,
+            mutedText = AeroTextMuted,
+            border = AeroGlassBorder,
+            borderStrong = AeroDeepSky.copy(alpha = 0.35f),
+            accent = AeroDeepSky,
+            accentBright = AeroAqua,
+            deep = AeroDeepSky,
+            glow = AeroAqua,
+            sky = AeroSky,
+            deepSky = AeroDeepSky,
+            aqua = AeroAqua,
+            water = AeroWater,
+            freshGreen = AeroFreshGreen,
+            leafGreen = AeroLeafGreen,
+            cloud = AeroCloud,
+            foam = AeroFoam,
+            glassWhite = AeroGlassWhite,
+            glassBorder = AeroGlassBorder,
+            arcluneCrimson = AeroArcluneCrimson,
+            visualizerLow = AeroWater.copy(alpha = 0.45f),
+            visualizerMid = AeroAqua,
+            visualizerHigh = AeroFreshGreen,
+            visualizerPeak = AeroSky,
+            atmosphere = AeroDeepSky,
+        )
+
+        // Frutiger Aero Dark (Night Theme)
+        val AeroDark = ArcluneColorScheme(
+            primaryBg = AeroDarkBase,
+            secondaryBg = AeroDarkSurface,
+            elevatedSurface = AeroDarkSurfaceElevated,
+            primaryText = AeroDarkTextPrimary,
+            secondaryText = AeroDarkTextSecondary,
+            mutedText = AeroDarkTextMuted,
+            border = AeroDarkBorder,
+            borderStrong = AeroDarkBorderStrong,
+            accent = AeroAqua,
+            accentBright = AeroSky,
+            deep = AeroDarkSurface,
+            glow = AeroAqua,
+            sky = AeroSky,
+            deepSky = AeroDeepSky,
+            aqua = AeroAqua,
+            water = AeroWater,
+            freshGreen = AeroFreshGreen,
+            leafGreen = AeroLeafGreen,
+            cloud = AeroDarkSurface,
+            foam = AeroDarkSurfaceElevated,
+            glassWhite = Color(0x2239D6D0),
+            glassBorder = AeroDarkBorder,
+            arcluneCrimson = AeroArcluneCrimson,
+            visualizerLow = AeroDarkSurfaceElevated,
+            visualizerMid = AeroWater,
+            visualizerHigh = AeroAqua,
+            visualizerPeak = AeroFreshGreen,
+            atmosphere = Color(0xFF0D253A),
+        )
+
         // Crimson Dark
         val CrimsonDark = ArcluneColorScheme(
             primaryBg = CrimsonPrimaryBg,
             secondaryBg = CrimsonSecondaryBg,
             elevatedSurface = CrimsonElevatedSurface,
+            cardSurface = CrimsonCardSurface,
+            frostedGlass = CrimsonFrostedGlass,
+            frostedBorder = CrimsonFrostedBorder,
             primaryText = CrimsonPrimaryText,
             secondaryText = CrimsonSecondaryText,
             mutedText = CrimsonMutedText,
@@ -75,12 +174,20 @@ data class ArcluneColorScheme(
             glow = CrimsonGlow,
             ink = CrimsonPrimaryText,
             paperLine = CrimsonBorder,
+            visualizerLow = CrimsonVisualizerLow,
+            visualizerMid = CrimsonVisualizerMid,
+            visualizerHigh = CrimsonVisualizerHigh,
+            visualizerPeak = CrimsonVisualizerPeak,
+            atmosphere = CrimsonAtmosphere,
         )
         // Crimson Light
         val CrimsonLight = ArcluneColorScheme(
             primaryBg = CrimsonLightPrimaryBg,
             secondaryBg = CrimsonLightSecondaryBg,
             elevatedSurface = CrimsonLightElevatedSurface,
+            cardSurface = CrimsonLightElevatedSurface,
+            frostedGlass = Color(0xF2FFFFFF),
+            frostedBorder = CrimsonLightBorder,
             primaryText = CrimsonLightPrimaryText,
             secondaryText = CrimsonLightSecondaryText,
             mutedText = CrimsonLightMutedText,
@@ -92,6 +199,11 @@ data class ArcluneColorScheme(
             glow = CrimsonLightAccent,
             ink = CrimsonLightPrimaryText,
             paperLine = CrimsonLightBorder,
+            visualizerLow = CrimsonVisualizerLow,
+            visualizerMid = CrimsonVisualizerMid,
+            visualizerHigh = CrimsonVisualizerHigh,
+            visualizerPeak = CrimsonVisualizerPeak,
+            atmosphere = CrimsonAtmosphere,
         )
 
         // Midnight Dark
@@ -111,6 +223,11 @@ data class ArcluneColorScheme(
             tealAccent = MidnightTealAccent,
             ink = MidnightPrimaryText,
             paperLine = MidnightBorder,
+            visualizerLow = MidnightDeep,
+            visualizerMid = MidnightAccent,
+            visualizerHigh = MidnightAccentBright,
+            visualizerPeak = Color(0xFF9FA8DA),
+            atmosphere = MidnightDeep,
         )
         // Midnight Light
         val MidnightLight = ArcluneColorScheme(
@@ -129,6 +246,11 @@ data class ArcluneColorScheme(
             tealAccent = MidnightTealAccent.copy(alpha = 0.8f),
             ink = MidnightLightPrimaryText,
             paperLine = MidnightLightBorder,
+            visualizerLow = MidnightLightDeep,
+            visualizerMid = MidnightLightAccent,
+            visualizerHigh = MidnightAccentBright,
+            visualizerPeak = Color(0xFF9FA8DA),
+            atmosphere = MidnightLightDeep,
         )
 
         // Sketch Light (primary)
@@ -148,7 +270,12 @@ data class ArcluneColorScheme(
             accentWarm = SketchAccentWarm,
             paperLine = SketchPaperLine,
             ink = SketchInk,
-            redInk = SketchRedInk
+            redInk = SketchRedInk,
+            visualizerLow = SketchDeep,
+            visualizerMid = SketchAccent,
+            visualizerHigh = SketchAccentBright,
+            visualizerPeak = SketchAccentWarm,
+            atmosphere = SketchDeep,
         )
         // Sketch Dark
         val SketchDark = ArcluneColorScheme(
@@ -167,12 +294,18 @@ data class ArcluneColorScheme(
             accentWarm = SketchDarkAccentWarm,
             paperLine = SketchDarkBorder.copy(alpha = 0.3f),
             ink = SketchDarkPrimaryText,
-            redInk = SketchRedInk
+            redInk = SketchRedInk,
+            visualizerLow = SketchDeep,
+            visualizerMid = SketchDarkAccent,
+            visualizerHigh = SketchDarkAccentWarm,
+            visualizerPeak = Color(0xFFE8D9A8),
+            atmosphere = SketchDeep,
         )
 
         fun getScheme(variant: ArcluneThemeVariant, isDark: Boolean): ArcluneColorScheme {
             return when (variant) {
                 ArcluneThemeVariant.CRIMSON -> if (isDark) CrimsonDark else CrimsonLight
+                ArcluneThemeVariant.AERO -> if (isDark) AeroDark else AeroLight
                 ArcluneThemeVariant.MIDNIGHT -> if (isDark) MidnightDark else MidnightLight
                 ArcluneThemeVariant.SKETCH -> if (isDark) SketchDark else SketchLight
             }
@@ -202,6 +335,11 @@ data class ArcluneShapes(
     val extraLarge: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
     val pill: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
     val circle: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.CircleShape,
+    // Aero-specific shapes (Design Sheet Section 3)
+    val aeroCard: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    val aeroChip: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+    val aeroButton: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+    val aeroIcon: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.CircleShape,
     // Sketch-specific organic shapes
     val organicSmall: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
     val organicMedium: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
@@ -243,12 +381,24 @@ data class ArcluneAdaptiveLayout(
     val isLandscape: Boolean
 ) {
     companion object {
-        fun create(windowWidth: androidx.compose.ui.unit.Dp): ArcluneAdaptiveLayout {
-            val isLandscape = windowWidth > 600.dp
+        fun create(
+            windowWidth: androidx.compose.ui.unit.Dp,
+            isLandscape: Boolean = false
+        ): ArcluneAdaptiveLayout {
             val widthDp = windowWidth.value
 
             return when {
-                widthDp >= 840 && !isLandscape -> {
+                isLandscape -> {
+                    ArcluneAdaptiveLayout(
+                        contentMaxWidth = androidx.compose.ui.unit.Dp.Unspecified,
+                        horizontalPadding = 20.dp,
+                        artworkWidthFraction = 0.65f,
+                        isTablet = widthDp >= 840,
+                        isLargePhone = false,
+                        isLandscape = true
+                    )
+                }
+                widthDp >= 840 -> {
                     ArcluneAdaptiveLayout(
                         contentMaxWidth = 680.dp,
                         horizontalPadding = 40.dp,
@@ -258,7 +408,7 @@ data class ArcluneAdaptiveLayout(
                         isLandscape = false
                     )
                 }
-                widthDp >= 600 && !isLandscape -> {
+                widthDp >= 600 -> {
                     ArcluneAdaptiveLayout(
                         contentMaxWidth = 520.dp,
                         horizontalPadding = 28.dp,
@@ -266,16 +416,6 @@ data class ArcluneAdaptiveLayout(
                         isTablet = false,
                         isLargePhone = true,
                         isLandscape = false
-                    )
-                }
-                isLandscape -> {
-                    ArcluneAdaptiveLayout(
-                        contentMaxWidth = androidx.compose.ui.unit.Dp.Unspecified,
-                        horizontalPadding = 20.dp,
-                        artworkWidthFraction = 0.65f,
-                        isTablet = false,
-                        isLargePhone = false,
-                        isLandscape = true
                     )
                 }
                 else -> {
@@ -319,108 +459,108 @@ data class ArcluneTypography(
 val DefaultArcluneTypography = ArcluneTypography(
     displayLarge = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Light,
-        fontSize = 36.sp,
-        lineHeight = 44.sp,
-        letterSpacing = 0.8.sp
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.4).sp
     ),
     displayMedium = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Light,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
         fontSize = 28.sp,
-        lineHeight = 36.sp,
-        letterSpacing = 0.5.sp
+        lineHeight = 34.sp,
+        letterSpacing = (-0.3).sp
     ),
     displaySmall = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Light,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
         fontSize = 22.sp,
         lineHeight = 28.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = (-0.2).sp
     ),
     headlineLarge = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        fontSize = 24.sp,
-        lineHeight = 32.sp,
-        letterSpacing = 0.2.sp
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.2).sp
     ),
     headlineMedium = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Light,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
         fontSize = 20.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.25.sp
+        lineHeight = 26.sp,
+        letterSpacing = (-0.15).sp
     ),
     headlineSmall = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
         fontSize = 18.sp,
         lineHeight = 24.sp,
-        letterSpacing = 0.15.sp
+        letterSpacing = 0.sp
     ),
     titleLarge = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        fontSize = 16.sp,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        fontSize = 17.sp,
         lineHeight = 22.sp,
-        letterSpacing = 0.15.sp
+        letterSpacing = 0.sp
     ),
     titleMedium = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
         fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        fontSize = 14.sp,
+        fontSize = 15.sp,
         lineHeight = 20.sp,
-        letterSpacing = 0.15.sp
+        letterSpacing = 0.sp
     ),
     titleSmall = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
         fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.1.sp
     ),
     bodyLarge = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
         fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         lineHeight = 22.sp,
-        letterSpacing = 0.25.sp
+        letterSpacing = 0.1.sp
     ),
     bodyMedium = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Light,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.25.sp
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.15.sp
     ),
     bodySmall = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
         fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
-        fontSize = 11.sp,
+        fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.2.sp
     ),
     labelLarge = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
         fontSize = 13.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.6.sp
+        letterSpacing = 0.2.sp
     ),
     labelMedium = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
         fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.6.sp
+        letterSpacing = 0.3.sp
     ),
     labelSmall = androidx.compose.ui.text.TextStyle(
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 13.sp,
-        letterSpacing = 0.5.sp
+        letterSpacing = 0.4.sp
     ),
     // Sketch handwritten styles (using cursive/serif for character)
     handwrittenLarge = androidx.compose.ui.text.TextStyle(
@@ -446,17 +586,72 @@ val DefaultArcluneTypography = ArcluneTypography(
     )
 )
 
+// SF Pro-inspired domain semantic typography accessors
+val ArcluneTypography.songTitle: androidx.compose.ui.text.TextStyle get() = titleMedium
+val ArcluneTypography.artistSubtitle: androidx.compose.ui.text.TextStyle get() = bodySmall
+val ArcluneTypography.albumHeading: androidx.compose.ui.text.TextStyle get() = titleLarge
+val ArcluneTypography.sectionHeading: androidx.compose.ui.text.TextStyle get() = headlineSmall
+val ArcluneTypography.navigationLabel: androidx.compose.ui.text.TextStyle get() = labelSmall
+val ArcluneTypography.tabLabel: androidx.compose.ui.text.TextStyle get() = labelSmall
+val ArcluneTypography.metaDetail: androidx.compose.ui.text.TextStyle get() = labelMedium
+
 @Stable
 data class ArcluneMotion(
-    val fast: androidx.compose.animation.core.AnimationSpec<Float> = androidx.compose.animation.core.tween(150),
-    val medium: androidx.compose.animation.core.AnimationSpec<Float> = androidx.compose.animation.core.tween(250),
-    val slow: androidx.compose.animation.core.AnimationSpec<Float> = androidx.compose.animation.core.tween(400),
-    val spring: androidx.compose.animation.core.SpringSpec<Float> = androidx.compose.animation.core.spring(
-        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-        stiffness = androidx.compose.animation.core.Spring.StiffnessLow
+    // ── Pass 0 canonical tiers (Phase 2 Motion Audit) ─────────────────────
+    // MICRO  = 120ms, FastOutSlowIn (default tween easing), no bounce.
+    // SHORT  = 200ms, FastOutSlowIn, no spring.
+    // MEDIUM = 350ms, FastOutSlowIn, deliberate larger transitions only.
+    // NAV ENTER = 300ms / NAV EXIT = 200ms (Player route fade standard).
+    val fast: FiniteAnimationSpec<Float> = tween(120),
+    val medium: FiniteAnimationSpec<Float> = tween(200),
+    val slow: FiniteAnimationSpec<Float> = tween(350),
+    val enter: FiniteAnimationSpec<Float> = tween(300),
+    val exit: FiniteAnimationSpec<Float> = tween(200),
+    // Existing artwork spring, frozen physical behavior (MediumBouncy / Low).
+    // ONLY for artwork play/pause scale + artwork drag-return. Do not spread.
+    val springArtwork: SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = Spring.StiffnessLow
     ),
-    val springQuick: androidx.compose.animation.core.SpringSpec<Float> = androidx.compose.animation.core.spring(
-        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioHighBouncy,
-        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-    )
+    // Preserved alias of the pre-Pass-0 `spring` field (identical behavior).
+    val spring: SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = Spring.StiffnessLow
+    ),
+    // Preserved pre-Pass-0 quick spring. NOT for general use; toggle uses
+    // the Micro tween below to avoid overshoot beyond its 19dp track.
+    val springQuick: SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioHighBouncy,
+        stiffness = Spring.StiffnessMedium
+    ),
+    // Typed variants sharing the same canonical durations so call sites never
+    // hardcode durations. No new tiers: these mirror fast/medium exactly.
+    // Short fade/slide content (sync pill, expander fades) = 200ms.
+    val colorMedium: FiniteAnimationSpec<Color> = tween(200),
+    // Library expand/shrink height = Short 200ms.
+    val expandShort: FiniteAnimationSpec<IntSize> = tween(200),
+    // Lyrics overlay slide = nav-scale durations (enter 300 / exit 200).
+    // Float tokens are type-incompatible with slide transitions, so these
+    // typed variants mirror enter/exit exactly. Slide distance unchanged.
+    val slideEnter: FiniteAnimationSpec<IntOffset> = tween(300),
+    val slideExit: FiniteAnimationSpec<IntOffset> = tween(200),
+    // Toggle thumb travel = Micro 120ms tween (no bounce, no overshoot).
+    // Track/border/alpha remain instant by design.
+    val toggleThumb: FiniteAnimationSpec<Dp> = tween(120),
+    // Phase 5 interactive spring tokens:
+    // Snappy compression on press (0.96x) with damped recovery
+    val springPress: SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioLowBouncy,
+        stiffness = Spring.StiffnessMediumLow
+    ),
+    // Bouncy spring for favorite toggle micro-interaction (burst & scale overshoot)
+    val springBounce: SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = Spring.StiffnessLow
+    ),
+    // Shimmer sweep period (P5-004)
+    val shimmerDurationMillis: Int = 1200,
+    // iOS-style nested detail navigation transitions (P5-002)
+    val detailEnter: FiniteAnimationSpec<IntOffset> = tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+    val detailExit: FiniteAnimationSpec<IntOffset> = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
 )

@@ -6,10 +6,10 @@ import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 
 enum class LibraryTab(val title: String) {
-    SONGS("Songs"),
+    DOWNLOADS("Downloads"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
-    PLAYLISTS("Playlists")
+    SONGS("Songs")
 }
 
 enum class SongSortOption(val displayName: String) {

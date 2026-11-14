@@ -1,8 +1,13 @@
 package com.arclune.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,18 +29,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.theme.ArcluneThemeVariant
-import com.arclune.ui.theme.HandDrawnUnderline
 import com.arclune.ui.theme.PaperCardBackground
+import com.arclune.ui.theme.SketchGraphiteDivider
 import com.arclune.ui.theme.SketchStroke
 import com.arclune.ui.theme.TornEdge
 import com.arclune.ui.theme.tornPaperEdge
@@ -83,10 +91,36 @@ fun ArcluneCard(
         }
     }
 
+    // Pass 5: subtle pressed feedback (1.0 → 0.98, Micro 120ms) on
+    // pressable cards, same pattern as the playlist long-press rows.
+    // GPU-layer scale only; layout and hitbox unchanged; default ripple
+    // preserved. Sketch paper rows keep scale 1.0 so press feedback
+    // never stacks on the hand-drawn tilt transform.
+    val clickAction = onClick
+    val pressInteraction = remember(clickAction) { MutableInteractionSource() }
+    val isPressed by pressInteraction.collectIsPressedAsState()
+    val pressFeedbackEnabled = clickAction != null && !(usePaperBg && isSketch)
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressFeedbackEnabled && isPressed) 0.98f else 1f,
+        animationSpec = if (ArcluneTheme.isReducedMotion) tween(0)
+        else ArcluneTheme.motion.fast,
+        label = "arcluneCardPress"
+    )
+
     val baseModifier = modifier
         .fillMaxWidth()
         .clip(effectiveShape)
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
+        .let {
+            if (clickAction != null) it.clickable(
+                interactionSource = pressInteraction,
+                indication = LocalIndication.current,
+                onClick = clickAction
+            ) else it
+        }
 
     if (usePaperBg && isSketch) {
         val paperModifier = baseModifier
@@ -379,14 +413,8 @@ fun ArcluneSectionHeader(
         }
         if (isSketch) {
             Spacer(modifier = Modifier.height(4.dp))
-            Box(
-                modifier = HandDrawnUnderline(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp),
-                    color = ArcluneTheme.colors.accent
-                )
-            )
+            // Approved graphite-divider raster for section separation.
+            SketchGraphiteDivider(modifier = Modifier.fillMaxWidth())
         } else {
             Spacer(modifier = Modifier.height(4.dp))
             Box(
@@ -459,15 +487,9 @@ fun ArcluneEmptyState(
 fun ArcluneDivider(modifier: Modifier = Modifier) {
     val isSketch = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
     if (isSketch) {
-        Box(
-            modifier = HandDrawnUnderline(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .height(4.dp),
-                color = ArcluneTheme.colors.border.copy(alpha = 0.5f),
-                thickness = 1f
-            )
-        )
+        // Approved graphite-divider raster (never stretched: cropped to a
+        // fixed height inside the asset composable).
+        SketchGraphiteDivider(modifier = modifier)
     } else {
         Box(
             modifier = modifier

@@ -1,14 +1,15 @@
 package com.arclune.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -32,8 +33,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,10 +51,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -59,11 +68,16 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arclune.domain.lyrics.LyricsSynchronizer
+import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.LyricsState
 import com.arclune.domain.model.SyncedLine
 import com.arclune.ui.theme.ArcluneTheme
+import com.arclune.ui.theme.ArcluneThemeVariant
+import com.arclune.ui.theme.SketchPencilUnderline
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Top-level screen composable that binds [MainPlayerViewModel] to [LyricsComponent].
@@ -82,6 +96,8 @@ fun LyricsScreen(
         currentPlaybackPositionMs = { viewModel.currentPlaybackPositionMs.value },
         syncOffsetMs = syncOffsetMs,
         onOffsetChange = { viewModel.setSyncOffsetMs(it) },
+        onRefreshLyrics = { viewModel.refreshLyrics() },
+        isMaximized = true,
         modifier = modifier,
         onLineClick = onLineClick ?: { line ->
             viewModel.playbackController.seekTo(line.timeMs)
@@ -91,10 +107,10 @@ fun LyricsScreen(
 
 /**
  * Reusable Jetpack Compose component that renders lyrics according to [LyricsState].
+ * Completely unboxed: displays lyrics directly on the screen without enclosing cards or borders.
  *
- * Performance guarantee: [currentPlaybackPositionMs] is passed as a lambda provider to
- * isolate high-frequency position ticks strictly to the lyrics component and active line
- * calculation without triggering unnecessary parent recompositions.
+ * Supports progressive karaoke word highlighting, centered auto-scrolling, manual scroll override,
+ * and a floating "Sync to Song" action.
  */
 @Composable
 fun LyricsComponent(
@@ -103,6 +119,8 @@ fun LyricsComponent(
     modifier: Modifier = Modifier,
     syncOffsetMs: Long = 0L,
     onOffsetChange: ((Long) -> Unit)? = null,
+    onRefreshLyrics: (() -> Unit)? = null,
+    isMaximized: Boolean = false,
     onLineClick: ((SyncedLine) -> Unit)? = null
 ) {
     Box(
@@ -110,13 +128,31 @@ fun LyricsComponent(
         contentAlignment = Alignment.Center
     ) {
         when (lyricsState) {
+            is LyricsState.Searching -> {
+                LyricsSearchingView(message = lyricsState.message)
+            }
+
+            is LyricsState.TryingAnotherSource -> {
+                LyricsSearchingView(message = lyricsState.message)
+            }
+
+            is LyricsState.TemporarilyUnavailable -> {
+                LyricsTemporarilyUnavailableView(
+                    message = lyricsState.message,
+                    onRetry = onRefreshLyrics
+                )
+            }
+
             is LyricsState.Unavailable,
             is LyricsState.NotFound -> {
-                LyricsUnavailableView()
+                LyricsUnavailableView(onRefresh = onRefreshLyrics)
             }
 
             is LyricsState.Plain -> {
-                LyricsPlainView(text = lyricsState.text)
+                LyricsPlainView(
+                    text = lyricsState.text,
+                    isMaximized = isMaximized
+                )
             }
 
             is LyricsState.Synced -> {
@@ -126,6 +162,7 @@ fun LyricsComponent(
                     currentPlaybackPositionMs = currentPlaybackPositionMs,
                     offsetMs = effectiveOffset,
                     onOffsetChange = onOffsetChange,
+                    isMaximized = isMaximized,
                     onLineClick = onLineClick
                 )
             }
@@ -143,21 +180,110 @@ fun LyricsComponent(
     modifier: Modifier = Modifier,
     syncOffsetMs: Long = 0L,
     onOffsetChange: ((Long) -> Unit)? = null,
+    onRefreshLyrics: (() -> Unit)? = null,
+    isMaximized: Boolean = false,
     onLineClick: ((SyncedLine) -> Unit)? = null
 ) = LyricsComponent(
     lyricsState = lyricsState,
     currentPlaybackPositionMs = { currentPlaybackPositionMs },
     syncOffsetMs = syncOffsetMs,
     onOffsetChange = onOffsetChange,
+    onRefreshLyrics = onRefreshLyrics,
+    isMaximized = isMaximized,
     modifier = modifier,
     onLineClick = onLineClick
 )
 
 /**
- * SCENARIO 1: Subtle, aesthetically pleasing fallback when lyrics are unavailable.
+ * Active search state displaying transparent progress messages ("Searching for lyrics...", "Trying NetEase...").
+ */
+@Composable
+private fun LyricsSearchingView(
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(ArcluneTheme.spacing.large),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        CircularProgressIndicator(
+            color = ArcluneTheme.colors.accent,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(28.dp)
+        )
+        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.4.sp
+            ),
+            color = ArcluneTheme.colors.textMuted,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/**
+ * Temporary network or timeout state with clear retry prompt.
+ */
+@Composable
+private fun LyricsTemporarilyUnavailableView(
+    message: String,
+    onRetry: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(ArcluneTheme.spacing.large),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Refresh,
+            contentDescription = null,
+            tint = ArcluneTheme.colors.accent.copy(alpha = 0.8f),
+            modifier = Modifier.size(36.dp)
+        )
+        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = ArcluneTheme.colors.textMuted,
+            textAlign = TextAlign.Center
+        )
+        if (onRetry != null) {
+            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(ArcluneTheme.colors.accent.copy(alpha = 0.15f))
+                    .clickable { onRetry() }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Tap to retry",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = ArcluneTheme.colors.accent
+                    )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Fallback when all applicable providers have been exhausted and no lyrics were found.
  */
 @Composable
 private fun LyricsUnavailableView(
+    onRefresh: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -170,44 +296,91 @@ private fun LyricsUnavailableView(
         Icon(
             imageVector = Icons.Default.MusicOff,
             contentDescription = null,
-            tint = ArcluneTheme.colors.textMuted.copy(alpha = 0.5f),
-            modifier = Modifier.size(44.dp)
+            tint = ArcluneTheme.colors.textMuted.copy(alpha = 0.45f),
+            modifier = Modifier.size(40.dp)
         )
-        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
         Text(
             text = "Lyrics not available for this track",
             style = MaterialTheme.typography.bodyMedium,
             color = ArcluneTheme.colors.textMuted,
             textAlign = TextAlign.Center
         )
+        if (onRefresh != null) {
+            Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(ArcluneTheme.colors.elevatedSurface.copy(alpha = 0.6f))
+                    .clickable { onRefresh() }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.accent,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Search again",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        color = ArcluneTheme.colors.accent
+                    )
+                )
+            }
+        }
     }
 }
 
 /**
- * SCENARIO 2: Vertically scrollable text block for plain lyrics.
+ * Scrollable text block for plain unsynchronized lyrics without truncation.
  */
 @Composable
 private fun LyricsPlainView(
     text: String,
+    isMaximized: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(
-                horizontal = ArcluneTheme.spacing.large,
-                vertical = ArcluneTheme.spacing.extraLarge
+                horizontal = if (isMaximized) ArcluneTheme.spacing.large else ArcluneTheme.spacing.medium,
+                vertical = if (isMaximized) 40.dp else 12.dp
             ),
-        contentAlignment = Alignment.TopCenter
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFFE5A93C).copy(alpha = 0.15f))
+                .border(1.dp, Color(0xFFE5A93C).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "UNSYNCHRONIZED LYRICS",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                ),
+                color = Color(0xFFE5A93C)
+            )
+        }
+        Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
+
         Text(
             text = text,
             style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 16.sp,
-                lineHeight = 30.sp,
+                fontSize = if (isMaximized) 17.sp else 15.sp,
+                lineHeight = if (isMaximized) 32.sp else 26.sp,
                 letterSpacing = 0.3.sp
             ),
             color = ArcluneTheme.colors.textPrimary.copy(alpha = 0.9f),
@@ -218,8 +391,13 @@ private fun LyricsPlainView(
 }
 
 /**
- * SCENARIO 3: Synchronized lyrics with active line/word highlighting, smooth auto-scroll,
- * manual scroll override, and a lyrics sync offset slider (-5000ms to +5000ms).
+ * Synchronized lyrics with:
+ * - Unboxed layout directly integrated into screen.
+ * - Progressive karaoke word-level highlighting with vibrant crimson glow.
+ * - Deep crimson active line emphasis.
+ * - Multiline verse expansion with zero ellipsis truncation.
+ * - Centered auto-scrolling with manual scroll override.
+ * - Floating "Sync to Song" button when auto-scroll is suspended.
  */
 @Composable
 private fun LyricsSyncedView(
@@ -227,59 +405,70 @@ private fun LyricsSyncedView(
     currentPlaybackPositionMs: () -> Long,
     offsetMs: Long,
     onOffsetChange: ((Long) -> Unit)?,
+    isMaximized: Boolean,
     modifier: Modifier = Modifier,
     onLineClick: ((SyncedLine) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
 
-    // Local position state updated on high-frequency tick without recomposing parents
+    // Local position state updated at 40ms interval for smooth syllable karaoke animation
     var rawPositionMs by remember { mutableLongStateOf(currentPlaybackPositionMs()) }
 
     LaunchedEffect(Unit) {
         while (isActive) {
             rawPositionMs = currentPlaybackPositionMs()
-            delay(50L) // 50ms tick ensures smooth syllable-level gradient animation
+            delay(40L)
         }
     }
 
-    // Effective position with user-defined drift offset applied
     val effectivePositionMs = rawPositionMs + offsetMs
 
-    // Active line index resolved via efficient binary search
+    // Active line index resolved via binary search without gap flushes
     val activeIndex by remember(lines, effectivePositionMs) {
         derivedStateOf {
             findActiveLineIndex(lines, effectivePositionMs)
         }
     }
 
-    // Manual override tracking: pause auto-scrolling when user drags, resume after inactivity
+    // Manual scroll suspension and "Sync to Song" button
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
-    var userScrolledTimeMs by remember { mutableLongStateOf(0L) }
+    var isAutoScrollSuspended by remember { mutableStateOf(false) }
 
     LaunchedEffect(isUserDragging) {
         if (isUserDragging) {
-            userScrolledTimeMs = System.currentTimeMillis()
+            isAutoScrollSuspended = true
         }
     }
 
-    // Smooth Auto-scroll with manual override pause
-    LaunchedEffect(activeIndex, userScrolledTimeMs) {
-        if (activeIndex < 0 || activeIndex >= lines.size) return@LaunchedEffect
+    // Reset suspension when lines list changes (e.g. song change)
+    LaunchedEffect(lines) {
+        isAutoScrollSuspended = false
+    }
 
-        val elapsed = System.currentTimeMillis() - userScrolledTimeMs
-        val pauseDurationMs = 3000L
-        if (elapsed < pauseDurationMs) {
-            delay(pauseDurationMs - elapsed)
-        }
+    val syncedReducedMotion = ArcluneTheme.isReducedMotion
 
-        // Center the active line in the viewport
+    // Centered auto-scrolling when auto-scroll is active
+    LaunchedEffect(activeIndex, isAutoScrollSuspended) {
+        if (isAutoScrollSuspended) return@LaunchedEffect
+        if (activeIndex !in lines.indices) return@LaunchedEffect
+
         val viewportHeight = listState.layoutInfo.viewportSize.height
-        val targetOffset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
+        val targetOffset = if (viewportHeight > 0) {
+            if (isMaximized) -(viewportHeight / 3) else -(viewportHeight / 4)
+        } else 0
 
-        listState.animateScrollToItem(
-            index = activeIndex,
-            scrollOffset = targetOffset
-        )
+        if (syncedReducedMotion) {
+            listState.scrollToItem(
+                index = activeIndex,
+                scrollOffset = targetOffset
+            )
+        } else {
+            listState.animateScrollToItem(
+                index = activeIndex,
+                scrollOffset = targetOffset
+            )
+        }
     }
 
     var isOffsetSliderExpanded by remember { mutableStateOf(false) }
@@ -290,10 +479,10 @@ private fun LyricsSyncedView(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             contentPadding = PaddingValues(
-                top = 180.dp,
-                bottom = 220.dp,
-                start = ArcluneTheme.spacing.medium,
-                end = ArcluneTheme.spacing.medium
+                top = if (isMaximized) 180.dp else 40.dp,
+                bottom = if (isMaximized) 220.dp else 44.dp,
+                start = if (isMaximized) ArcluneTheme.spacing.medium else ArcluneTheme.spacing.small,
+                end = if (isMaximized) ArcluneTheme.spacing.medium else ArcluneTheme.spacing.small
             )
         ) {
             itemsIndexed(
@@ -301,17 +490,65 @@ private fun LyricsSyncedView(
                 key = { index, line -> "${line.timeMs}_$index" }
             ) { index, line ->
                 val isActive = index == activeIndex
+                val distance = kotlin.math.abs(index - activeIndex)
                 SyncedLyricLineRow(
                     line = line,
                     isActive = isActive,
-                    effectivePositionMs = effectivePositionMs,
+                    distance = distance,
+                    isMaximized = isMaximized,
+                    effectivePositionMs = if (isActive) effectivePositionMs else Long.MIN_VALUE,
                     onClick = onLineClick?.let { { it(line) } }
                 )
             }
         }
 
-        // Lyrics Sync Offset Slider Control (Task 2)
-        if (onOffsetChange != null) {
+        // Floating "Sync to Song" button when user manually scrolls
+        AnimatedVisibility(
+            visible = isAutoScrollSuspended && activeIndex in lines.indices,
+            enter = fadeIn(animationSpec = ArcluneTheme.motion.medium),
+            exit = fadeOut(animationSpec = ArcluneTheme.motion.medium),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (isMaximized) 72.dp else 8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ArcluneTheme.colors.accent)
+                    .clickable {
+                        isAutoScrollSuspended = false
+                        coroutineScope.launch {
+                            val viewportHeight = listState.layoutInfo.viewportSize.height
+                            val targetOffset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
+                            listState.animateScrollToItem(
+                                index = activeIndex.coerceIn(0, lines.lastIndex),
+                                scrollOffset = targetOffset
+                            )
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Sync,
+                    contentDescription = "Sync to Song",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Sync to Song",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp
+                    ),
+                    color = Color.White
+                )
+            }
+        }
+
+        // Lyrics Sync Offset Slider Control (Fine-tuning)
+        if (onOffsetChange != null && isMaximized) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -320,8 +557,10 @@ private fun LyricsSyncedView(
             ) {
                 AnimatedVisibility(
                     visible = isOffsetSliderExpanded,
-                    enter = fadeIn(),
-                    exit = fadeOut()
+                    enter = if (syncedReducedMotion) EnterTransition.None
+                    else fadeIn(animationSpec = ArcluneTheme.motion.medium),
+                    exit = if (syncedReducedMotion) ExitTransition.None
+                    else fadeOut(animationSpec = ArcluneTheme.motion.medium)
                 ) {
                     Row(
                         modifier = Modifier
@@ -384,8 +623,10 @@ private fun LyricsSyncedView(
 
                 AnimatedVisibility(
                     visible = !isOffsetSliderExpanded,
-                    enter = fadeIn(),
-                    exit = fadeOut()
+                    enter = if (syncedReducedMotion) EnterTransition.None
+                    else fadeIn(animationSpec = ArcluneTheme.motion.medium),
+                    exit = if (syncedReducedMotion) ExitTransition.None
+                    else fadeOut(animationSpec = ArcluneTheme.motion.medium)
                 ) {
                     Row(
                         modifier = Modifier
@@ -417,35 +658,53 @@ private fun LyricsSyncedView(
 }
 
 /**
- * Line item for synchronized lyrics.
- * - Word-level syllable synchronization with animating gradient mask or color tint (Task 3).
- * - Standard line-level highlight fallback when syllable data is absent.
+ * Single synchronized lyric line row:
+ * - Never truncates with ellipses; multiline verses naturally expand in height.
+ * - Word-level progressive karaoke synchronization with vibrant crimson glow on active word.
+ * - Deep crimson emphasis for active line; soft distance fading for context lines.
  */
 @Composable
 private fun SyncedLyricLineRow(
     line: SyncedLine,
     isActive: Boolean,
+    distance: Int,
+    isMaximized: Boolean,
     effectivePositionMs: Long,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+
+    val targetAlpha = when {
+        isActive -> 1.0f
+        distance == 1 -> if (isMaximized) 0.65f else 0.55f
+        distance == 2 -> if (isMaximized) 0.45f else 0.35f
+        else -> if (isMaximized) 0.25f else 0.20f
+    }
+
+    val textAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = if (isReducedMotion) tween(0) else ArcluneTheme.motion.medium,
+        label = "lyric_line_alpha"
+    )
+
+    val targetFontSize = when {
+        isMaximized && isActive -> 22f
+        isMaximized -> 16f
+        isActive -> 17f
+        else -> 13f
+    }
+
+    val fontSize by animateFloatAsState(
+        targetValue = targetFontSize,
+        animationSpec = if (isReducedMotion) tween(0) else ArcluneTheme.motion.medium,
+        label = "lyric_line_size"
+    )
+
     val textColor by animateColorAsState(
         targetValue = if (isActive) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
-        animationSpec = tween(durationMillis = 300),
-        label = "lyric_row_color"
-    )
-    val textAlpha by animateFloatAsState(
-        targetValue = if (isActive) 1.0f else 0.45f,
-        animationSpec = tween(durationMillis = 300),
-        label = "lyric_row_alpha"
-    )
-    val fontSize by animateFloatAsState(
-        targetValue = if (isActive) 19f else 15f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "lyric_row_size"
+        animationSpec = if (isReducedMotion) tween(0) else ArcluneTheme.motion.colorMedium,
+        label = "lyric_line_color"
     )
 
     Box(
@@ -460,44 +719,51 @@ private fun SyncedLyricLineRow(
                     )
                 } else Modifier
             )
-            .padding(vertical = 10.dp, horizontal = 12.dp),
+            .padding(vertical = if (isMaximized) 8.dp else 4.dp, horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         if (line.words.isNotEmpty()) {
-            // Task 3: Word-level (Syllable) Synchronization
+            // Progressive Word-Level Karaoke Synchronization
+            val activeWordGlow = Shadow(
+                color = ArcluneTheme.colors.accent.copy(alpha = 0.85f),
+                blurRadius = 14f
+            )
+
             val annotatedString = buildAnnotatedString {
                 for (i in line.words.indices) {
                     val word = line.words[i]
-                    val duration = maxOf(1L, word.endMs - word.startMs)
-                    val wordProgress = when {
-                        effectivePositionMs <= word.startMs -> 0f
-                        effectivePositionMs >= word.endMs -> 1f
-                        else -> ((effectivePositionMs - word.startMs).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                    }
+                    val isPast = isActive && effectivePositionMs >= word.endMs
+                    val isCurrentlySinging = isActive && effectivePositionMs in word.startMs..word.endMs
 
-                    val spanStyle = if (!isActive) {
-                        SpanStyle(color = ArcluneTheme.colors.textMuted.copy(alpha = 0.45f))
-                    } else if (wordProgress >= 1f) {
-                        SpanStyle(
-                            color = ArcluneTheme.colors.accent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else if (wordProgress <= 0f) {
-                        SpanStyle(
-                            color = ArcluneTheme.colors.textMuted.copy(alpha = 0.6f),
-                            fontWeight = FontWeight.Medium
-                        )
-                    } else {
-                        // Animating gradient mask for active syllable in progress
-                        SpanStyle(
-                            brush = Brush.horizontalGradient(
-                                0.0f to ArcluneTheme.colors.accent,
-                                wordProgress to ArcluneTheme.colors.accent,
-                                (wordProgress + 0.06f).coerceAtMost(1f) to ArcluneTheme.colors.textMuted.copy(alpha = 0.6f),
-                                1.0f to ArcluneTheme.colors.textMuted.copy(alpha = 0.6f)
-                            ),
-                            fontWeight = FontWeight.Bold
-                        )
+                    val spanStyle = when {
+                        !isActive -> {
+                            SpanStyle(
+                                color = textColor.copy(alpha = textAlpha),
+                                fontWeight = FontWeight.Normal
+                            )
+                        }
+                        isCurrentlySinging -> {
+                            // Current word: vibrant crimson illumination + glowing shadow
+                            SpanStyle(
+                                color = ArcluneTheme.colors.accent,
+                                fontWeight = FontWeight.Black,
+                                shadow = activeWordGlow
+                            )
+                        }
+                        isPast -> {
+                            // Completed sung words: solid crimson bold
+                            SpanStyle(
+                                color = ArcluneTheme.colors.accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        else -> {
+                            // Upcoming words in active line: semi-muted
+                            SpanStyle(
+                                color = ArcluneTheme.colors.textMuted.copy(alpha = 0.55f),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
 
                     withStyle(spanStyle) {
@@ -509,33 +775,51 @@ private fun SyncedLyricLineRow(
                 }
             }
 
-            Text(
-                text = annotatedString,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = fontSize.sp,
-                    lineHeight = (fontSize * 1.55f).sp
-                ),
-                textAlign = TextAlign.Center
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = annotatedString,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = fontSize.sp,
+                        lineHeight = (fontSize * 1.55f).sp
+                    ),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isActive && ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH) {
+                    SketchPencilUnderline()
+                }
+            }
         } else {
-            // Standard line-level highlight fallback
-            Text(
-                text = line.text,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                    fontSize = fontSize.sp,
-                    lineHeight = (fontSize * 1.55f).sp
-                ),
-                color = textColor.copy(alpha = textAlpha),
-                textAlign = TextAlign.Center
-            )
+            // Standard line-level highlight fallback (clean multiline expansion)
+            val lineShadow = if (isActive) Shadow(
+                color = ArcluneTheme.colors.accent.copy(alpha = 0.5f),
+                blurRadius = 10f
+            ) else null
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = line.text,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = fontSize.sp,
+                        lineHeight = (fontSize * 1.55f).sp,
+                        shadow = lineShadow
+                    ),
+                    color = textColor.copy(alpha = textAlpha),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isActive && ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH) {
+                    SketchPencilUnderline()
+                }
+            }
         }
     }
 }
 
 /**
  * Calculates the active lyric line index using binary search O(log N).
- * Returns -1 if playback position is before the first timestamp.
+ * The line remains active until the next line starts.
  */
 internal fun findActiveLineIndex(lines: List<SyncedLine>, positionMs: Long): Int {
     if (lines.isEmpty() || positionMs < lines[0].timeMs) return -1

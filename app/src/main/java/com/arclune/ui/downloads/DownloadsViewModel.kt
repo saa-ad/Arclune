@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -47,6 +49,12 @@ class DownloadsViewModel @Inject constructor(
         viewModelScope.launch {
             observeDownloadsUseCase()
                 .catch { e -> _uiState.update { it.copy(isLoading = false, errorMessage = e.message) } }
+                // Progress callbacks can fire per byte written: normalize the
+                // volatile counters this screen never displays, then drop
+                // emissions with no visible change so progress ticks don't
+                // recompose every row (and re-probe artwork files) at I/O rate.
+                .map { list -> list.map { it.withoutVolatileProgress() } }
+                .distinctUntilChanged()
                 .collect { list ->
                     _uiState.update { it.copy(isLoading = false, downloads = list, errorMessage = null) }
                 }
@@ -77,8 +85,8 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Plays a completed downloaded song through the existing playback architecture.
+/**
+ * Plays a completed downloaded song through the existing playback architecture.
      *
      * Resolves the download record to a [com.arclune.domain.model.Song] via
      * [DownloadedMediaDataSource], then delegates to [PlaySongUseCase] which feeds
@@ -104,3 +112,11 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 }
+
+/**
+ * Strips per-byte volatile counters for UI diffing. The downloads screen
+ * renders integer percent + status only; byte counts and write timestamps
+ * must not invalidate the list on every I/O callback.
+ */
+internal fun Download.withoutVolatileProgress(): Download =
+    copy(downloadedBytes = 0L, totalBytes = null, updatedAt = 0L)

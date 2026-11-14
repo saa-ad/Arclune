@@ -3,20 +3,24 @@ package com.arclune.ui.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.model.MediaId
+import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.Download
 import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongDownloadMenuState
+import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.usecase.AddSongToPlaylistUseCase
 import com.arclune.domain.usecase.CreatePlaylistUseCase
 import com.arclune.domain.usecase.GetPlaylistsUseCase
+import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.arclune.domain.usecase.SearchSongsUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.ui.downloads.SongDownloadHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -29,13 +33,16 @@ import javax.inject.Inject
 
 data class SearchUiState(
     val query: String = "",
-    val results: List<Song> = emptyList(),
-    val isSearching: Boolean = false
+    val results: List<Song> = emptyList(), // "On This Device" local tracks
+    val onlineResults: List<DiscoveryItem> = emptyList(), // "Online Catalog" remote tracks
+    val isSearching: Boolean = false,
+    val isSearchingOnline: Boolean = false
 )
 
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val searchSongsUseCase: SearchSongsUseCase,
+    private val searchDiscoveryUseCase: SearchDiscoveryUseCase,
     private val playSongUseCase: com.arclune.domain.usecase.PlaySongUseCase,
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
     private val addSongToPlaylistUseCase: AddSongToPlaylistUseCase,
@@ -113,26 +120,85 @@ class SearchViewModel @Inject constructor(
         searchJob?.cancel()
 
         if (newQuery.isBlank()) {
-            _uiState.update { it.copy(results = emptyList(), isSearching = false) }
+            _uiState.update {
+                it.copy(
+                    results = emptyList(),
+                    onlineResults = emptyList(),
+                    isSearching = false,
+                    isSearchingOnline = false
+                )
+            }
             return
         }
 
         searchJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSearching = true) }
+            _uiState.update { it.copy(isSearching = true, isSearchingOnline = true) }
+            delay(300L) // 300ms debounce
+            if (generation != searchGeneration) return@launch
+
+            // 1. Instant local search
             try {
-                val results = searchSongsUseCase(newQuery).first()
-                // Stale guard: a superseded query must never overwrite newer state.
+                val local = searchSongsUseCase(newQuery).first()
                 if (generation != searchGeneration) return@launch
-                _uiState.update { it.copy(results = results, isSearching = false) }
+                _uiState.update { it.copy(results = local, isSearching = false) }
             } catch (e: CancellationException) {
-                // Superseded by a newer query: stay silent, preserve cancellation.
                 throw e
             } catch (_: Exception) {
-                // Genuine failure for the current query only; stale failures
-                // must never wipe a newer query's results/loading flag.
                 if (generation != searchGeneration) return@launch
                 _uiState.update { it.copy(results = emptyList(), isSearching = false) }
             }
+
+            // 2. Progressive online catalog search
+            try {
+                val onlineRes = searchDiscoveryUseCase(newQuery)
+                if (generation != searchGeneration) return@launch
+                val onlineItems = when (onlineRes) {
+                    is com.arclune.core.common.Result.Success -> onlineRes.data
+                    else -> emptyList()
+                }
+                _uiState.update { it.copy(onlineResults = onlineItems, isSearchingOnline = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (generation != searchGeneration) return@launch
+                _uiState.update { it.copy(onlineResults = emptyList(), isSearchingOnline = false) }
+            }
+        }
+    }
+
+    fun playDiscoveryItem(item: DiscoveryItem) {
+        viewModelScope.launch {
+            val song = Song(
+                id = MediaId("online:${item.provider.lowercase()}:${item.providerItemId}"),
+                title = item.title,
+                artist = item.artist,
+                album = item.album.orEmpty(),
+                durationMs = item.durationMs.coerceAtLeast(0L),
+                source = SongSource.ARCLUNE_DOWNLOAD,
+                uri = android.net.Uri.EMPTY,
+                artworkUri = item.artworkUrl?.let { android.net.Uri.parse(it) },
+                providerId = item.provider,
+                providerTrackId = item.providerItemId
+            )
+            playSongUseCase(song, listOf(song))
+        }
+    }
+
+    fun downloadDiscoveryItem(item: DiscoveryItem) {
+        viewModelScope.launch {
+            val song = Song(
+                id = MediaId("online:${item.provider.lowercase()}:${item.providerItemId}"),
+                title = item.title,
+                artist = item.artist,
+                album = item.album.orEmpty(),
+                durationMs = item.durationMs.coerceAtLeast(0L),
+                source = SongSource.ARCLUNE_DOWNLOAD,
+                uri = android.net.Uri.EMPTY,
+                artworkUri = item.artworkUrl?.let { android.net.Uri.parse(it) },
+                providerId = item.provider,
+                providerTrackId = item.providerItemId
+            )
+            songDownloadHelper.download(song)
         }
     }
 

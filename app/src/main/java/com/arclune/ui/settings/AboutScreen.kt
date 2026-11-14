@@ -47,7 +47,8 @@ fun AboutScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ArcluneTheme.colors.primaryBg,
+        // Transparent: shared atmospheric background (NavGraph root) shows through.
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -96,23 +97,27 @@ fun AboutScreen(
                         .fillMaxWidth()
                         .padding(ArcluneTheme.spacing.large)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = ArcluneTheme.colors.accent,
-                        modifier = Modifier.size(32.dp)
+                    com.arclune.ui.branding.ArcluneSymbol(
+                        size = 48.dp,
+                        variant = com.arclune.ui.branding.ArcluneBrandVariant.CRIMSON
                     )
                     Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
-                    Text(
-                        text = "ARCLUNE",
-                        style = MaterialTheme.typography.headlineMedium,
+                    com.arclune.ui.branding.ArcluneWordmark(
+                        fontSize = 22.sp,
+                        letterSpacing = 6.sp,
                         color = ArcluneTheme.colors.textPrimary,
                         fontWeight = FontWeight.Bold
                     )
+                    com.arclune.ui.branding.ArcluneTagline(
+                        fontSize = 9.5.sp,
+                        letterSpacing = 3.sp,
+                        color = ArcluneTheme.colors.accent
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Version ${uiState.appVersion} (Build ${uiState.buildNumber})",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = ArcluneTheme.colors.accent
+                        color = ArcluneTheme.colors.textSecondary
                     )
                     Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
                     Text(
@@ -210,7 +215,8 @@ fun AboutScreen(
                 }
             }
 
-            // Providers Credit card
+            // Providers — canonical user-facing home for service transparency
+            // (Settings no longer carries a standalone Providers section).
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium),
@@ -225,18 +231,75 @@ fun AboutScreen(
                         .padding(ArcluneTheme.spacing.large)
                 ) {
                     Text(
-                        text = "Catalog & Music Services",
+                        text = "Providers",
                         style = MaterialTheme.typography.titleMedium,
                         color = ArcluneTheme.colors.textPrimary,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
-                    CreditRow(name = "JioSaavn", role = "Lossless & high-bitrate media catalog")
-                    CreditRow(name = "Jamendo Music", role = "Independent Creative Commons audio")
-                    CreditRow(name = "Apple iTunes Search API", role = "Preview metadata and preview samples")
-                    CreditRow(name = "Internet Archive", role = "Community audio and live concert recordings")
-                    CreditRow(name = "Musopen & ccMixter", role = "Public domain classical and remix communities")
-                    CreditRow(name = "Openverse", role = "Open catalog discovery index")
+                    ProviderTransparency.services.forEach { service ->
+                        CreditRow(
+                            name = service.name,
+                            role = service.capabilities
+                        )
+                    }
+                }
+            }
+
+            // Legal / attribution — playful title, factual content.
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(ArcluneTheme.cornerRadius.medium),
+                colors = CardDefaults.cardColors(
+                    containerColor = ArcluneTheme.colors.secondaryBg.copy(alpha = 0.7f)
+                ),
+                border = BorderStroke(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(ArcluneTheme.spacing.large)
+                ) {
+                    Text(
+                        text = ProviderTransparency.LEGAL_TITLE,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ArcluneTheme.colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(ArcluneTheme.spacing.small))
+                    ProviderTransparency.legalParagraphs.forEach { paragraph ->
+                        Text(
+                            text = paragraph,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ArcluneTheme.colors.textSecondary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    // Playful creator credit — part of the existing legal section,
+                    // not a standalone disclaimer.
+                    Text(
+                        text = "More Please \"Dont Sue Me\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ArcluneTheme.colors.textPrimary,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Contact me at:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ArcluneTheme.colors.textMuted
+                    )
+                    Text(
+                        text = "shamshir_ke_abba",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ArcluneTheme.colors.accent,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Discord",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ArcluneTheme.colors.textMuted
+                    )
                 }
             }
         }

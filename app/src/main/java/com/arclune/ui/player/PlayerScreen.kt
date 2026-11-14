@@ -1,10 +1,12 @@
 package com.arclune.ui.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,23 +14,30 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,7 +47,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
@@ -55,14 +70,19 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.PaddingValues
@@ -88,29 +108,60 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.LyricsLine
-import com.arclune.domain.model.PlaybackState
+import com.arclune.domain.model.LyricsState
+import com.arclune.domain.model.LyricsSourceOption
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
+import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongDownloadMenuState
 import com.arclune.domain.visualizer.VisualizerMode
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.ui.components.ArcluneArtwork
+import com.arclune.ui.components.ArtworkVariant
 import com.arclune.ui.components.ArcluneDropdownMenu
 import com.arclune.ui.components.CrimsonIconButton
 import com.arclune.ui.components.CrimsonQueueCard
 import com.arclune.ui.components.CrimsonSeekBar
 import com.arclune.ui.components.EmptyState
 import com.arclune.ui.components.MiniPlayer
+import com.arclune.ui.components.AeroButton
+import com.arclune.ui.components.AeroButtonVariant
+import com.arclune.ui.components.AeroCard
+import com.arclune.ui.components.AeroIconButton
+import com.arclune.ui.components.AeroSeekBar
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.arclune.ui.components.ArcluneHaptics
+import com.arclune.ui.components.CrimsonFavoriteButton
+import com.arclune.ui.components.crimsonPress
+import com.arclune.ui.theme.AeroAqua
+import com.arclune.ui.theme.AeroDeepSky
+import com.arclune.ui.theme.AeroFreshGreen
+import com.arclune.ui.theme.AeroWater
 import com.arclune.ui.theme.ArcluneTheme
+import com.arclune.ui.theme.ArcluneThemeVariant
+import com.arclune.ui.theme.isAero
+import com.arclune.ui.theme.SketchPlayerHeroFrame
+import com.arclune.ui.visualizer.AudioHaloBox
 import com.arclune.ui.visualizer.VisualizerCanvas
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.QueueMusic
 import kotlin.math.roundToInt
 
 
@@ -126,28 +177,79 @@ fun PlayerScreen(
     onOpenVisualizerSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val playbackState by viewModel.playbackController.playbackState.collectAsStateWithLifecycle()
+    // Narrow observation of the 20 Hz playback flow: position ticks are isolated
+    // via lambda provider to SeekScrubber. Song/playing/shuffle/repeat/duration change
+    // rarely; distinctUntilChanged keeps 50 ms ticks out of this composition
+    // so the artwork, background, lyrics and visualizer wrappers —
+    // all stable-parameter children — are skipped instead of re-executed.
+    val playbackFlow = viewModel.playbackController.playbackState
+    val song by playbackFlow
+        .map { it.currentSong }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.currentSong)
+    val playerIsPlaying by playbackFlow
+        .map { it.isPlaying }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.isPlaying)
+    val shuffleState by playbackFlow
+        .map { it.shuffleState }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.shuffleState)
+    val repeatMode by playbackFlow
+        .map { it.repeatMode }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.repeatMode)
+    val durationMs by playbackFlow
+        .map { it.durationMs }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.durationMs)
     val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val visualizerMode by viewModel.visualizerMode.collectAsStateWithLifecycle()
     val isVisualizerEnabled by viewModel.isVisualizerEnabled.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isCurrentFavorite.collectAsStateWithLifecycle()
     val syncOffsetMs by viewModel.syncOffsetMs.collectAsStateWithLifecycle()
     val queueInfo = viewModel.getQueuePositionInfo()
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val lyricsOptions by viewModel.lyricsOptions.collectAsStateWithLifecycle()
+    val activeLyricsProviderId by viewModel.activeLyricsProviderId.collectAsStateWithLifecycle()
+    // Download affordance for the song-options menu: same shared wiring as
+    // Search/Home/Library (canonical downloads flow + existing pipeline).
+    // Recomputed only when the song or the downloads snapshot changes.
+    val songDownloads by viewModel.songDownloads.collectAsStateWithLifecycle()
+    val downloadMenuState = song?.let { viewModel.downloadMenuState(it) }
+        ?: SongDownloadMenuState.Hidden
 
     PlayerContent(
-        playbackState = playbackState,
+        song = song,
+        isPlaying = playerIsPlaying,
+        shuffleState = shuffleState,
+        repeatMode = repeatMode,
+        currentPositionMsProvider = { playbackFlow.value.currentPositionMs },
+        durationMs = durationMs,
         lyricsUiState = lyricsUiState,
+        lyricsState = lyricsState,
         visualizerStateProvider = { viewModel.visualizerState.value },
         visualizerMode = visualizerMode,
         isVisualizerEnabled = isVisualizerEnabled,
         isFavorite = isFavorite,
         queueInfo = queueInfo,
+        queue = queue,
+        onPlayQueueIndex = viewModel::playQueueIndex,
+        onRemoveQueueItem = viewModel::removeQueueItem,
+        onMoveQueueItem = viewModel::moveQueueItem,
+        onClearQueue = viewModel::clearQueue,
         syncOffsetMs = syncOffsetMs,
         onSyncOffsetChange = viewModel::setSyncOffsetMs,
         onToggleFavorite = viewModel::toggleFavorite,
         onRefreshLyrics = { viewModel.refreshLyrics() },
+        lyricsOptions = lyricsOptions,
+        activeLyricsProviderId = activeLyricsProviderId,
+        onChooseLyricsProvider = viewModel::chooseLyricsProvider,
+        downloadMenuState = downloadMenuState,
+        onDownloadClick = { song?.let { viewModel.downloadSong(it) } },
         onPlayPause = {
-            if (playbackState.isPlaying) {
+            if (playerIsPlaying) {
                 viewModel.playbackController.pause()
             } else {
                 viewModel.playbackController.resume()
@@ -155,7 +257,10 @@ fun PlayerScreen(
         },
         onSkipNext = viewModel.playbackController::skipNext,
         onSkipPrevious = viewModel.playbackController::skipPrevious,
-        onSeekTo = viewModel.playbackController::seekTo,
+        onSeekTo = { positionMs ->
+            viewModel.playbackController.seekTo(positionMs)
+            viewModel.notifySeek()
+        },
         onToggleShuffle = viewModel.playbackController::toggleShuffle,
         onCycleRepeat = viewModel.playbackController::cycleRepeatMode,
         onNavigateBack = onNavigateBack,
@@ -168,18 +273,35 @@ fun PlayerScreen(
 
 @Composable
 fun PlayerContent(
-    playbackState: PlaybackState,
+    song: Song?,
+    isPlaying: Boolean,
+    shuffleState: ShuffleState = ShuffleState.OFF,
+    repeatMode: RepeatMode = RepeatMode.OFF,
+    currentPositionMs: Long? = null,
+    currentPositionMsProvider: () -> Long = { currentPositionMs ?: 0L },
+    durationMs: Long = 0L,
     lyricsUiState: LyricsUiState = LyricsUiState.Empty,
+    lyricsState: LyricsState = LyricsState.Unavailable,
     visualizerState: VisualizerState = VisualizerState(),
     visualizerStateProvider: () -> VisualizerState = { visualizerState },
     visualizerMode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
     isVisualizerEnabled: Boolean = true,
     isFavorite: Boolean = false,
     queueInfo: String? = null,
+    queue: List<Song> = emptyList(),
+    onPlayQueueIndex: (Int) -> Unit = {},
+    onRemoveQueueItem: (Int) -> Unit = {},
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    onClearQueue: () -> Unit = {},
     syncOffsetMs: Long = 0L,
     onSyncOffsetChange: (Long) -> Unit = {},
     onToggleFavorite: () -> Unit = {},
     onRefreshLyrics: () -> Unit = {},
+    lyricsOptions: List<LyricsSourceOption> = emptyList(),
+    activeLyricsProviderId: String? = null,
+    onChooseLyricsProvider: (String) -> Unit = {},
+    downloadMenuState: SongDownloadMenuState = SongDownloadMenuState.Hidden,
+    onDownloadClick: () -> Unit = {},
     onPlayPause: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     onSkipPrevious: () -> Unit = {},
@@ -191,17 +313,73 @@ fun PlayerContent(
     onOpenVisualizerSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val song = playbackState.currentSong
     val adaptiveLayout = ArcluneTheme.adaptiveLayout
     val artworkWidthFraction = adaptiveLayout.artworkWidthFraction
 
     // Maximized lyrics state — overlay over entire player
     var lyricsMaximized by remember { mutableStateOf(false) }
 
+    // Queue bottom sheet state (P4-005)
+    var showQueueSheet by remember { mutableStateOf(false) }
+
+    // BackHandler priority (Phase 6.5):
+    // 1. Dismiss full-screen lyrics (Full Player -> Full-Screen Lyrics -> Android Back -> Full Player)
+    // 2. Dismiss open queue bottom sheet
+    // 3. Exit player only when no player overlay is active
+    BackHandler(enabled = lyricsMaximized || showQueueSheet) {
+        if (lyricsMaximized) {
+            lyricsMaximized = false
+        } else if (showQueueSheet) {
+            showQueueSheet = false
+        }
+    }
+
+    // Swipe-down dismissal gesture tracking (P4-004 / Phase 5 reconciliation spring return)
+    val dragAnim = remember { Animatable(0f) }
+    val gestureScope = rememberCoroutineScope()
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+    val motion = ArcluneTheme.motion
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 100.dp.toPx() }
+
+    val swipeDismissModifier = if (!lyricsMaximized && !showQueueSheet) {
+        Modifier.pointerInput(Unit) {
+            detectVerticalDragGestures(
+                onDragEnd = {
+                    if (dragAnim.value > dismissThresholdPx) {
+                        onNavigateBack()
+                    }
+                    gestureScope.launch {
+                        if (isReducedMotion) dragAnim.snapTo(0f)
+                        else dragAnim.animateTo(0f, animationSpec = motion.springPress)
+                    }
+                },
+                onDragCancel = {
+                    gestureScope.launch {
+                        if (isReducedMotion) dragAnim.snapTo(0f)
+                        else dragAnim.animateTo(0f, animationSpec = motion.springPress)
+                    }
+                },
+                onVerticalDrag = { _, dragAmount ->
+                    gestureScope.launch {
+                        val next = (dragAnim.value + dragAmount).coerceAtLeast(0f)
+                        dragAnim.snapTo(next)
+                    }
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ArcluneTheme.colors.primaryBg)
+            .offset { IntOffset(0, dragAnim.value.roundToInt()) }
+            .alpha((1f - (dragAnim.value / (dismissThresholdPx * 2.5f))).coerceIn(0.4f, 1f))
+            .then(swipeDismissModifier)
+            // Transparent: shared atmospheric background (NavGraph root) shows through.
+            .background(androidx.compose.ui.graphics.Color.Transparent)
     ) {
         if (song == null) {
             // Empty state when nothing is currently loaded/playing
@@ -247,125 +425,294 @@ fun PlayerContent(
                     onNavigateBack = onNavigateBack,
                     syncOffsetMs = syncOffsetMs,
                     onSyncOffsetChange = onSyncOffsetChange,
+                    lyricsOptions = lyricsOptions,
+                    activeLyricsProviderId = activeLyricsProviderId,
+                    onChooseLyricsProvider = onChooseLyricsProvider,
+                    downloadMenuState = downloadMenuState,
+                    onDownloadClick = onDownloadClick,
                     horizontalPadding = adaptiveLayout.horizontalPadding
                 )
 
-                // Scrollable player content area:
-                // artwork → metadata → seek → visualizer → lyrics
-                val scrollState = rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Large Artwork with dynamic scale and swipe gesture
-                    ArtworkPresentation(
-                        song = song,
-                        isPlaying = playbackState.isPlaying,
-                        onSwipeNext = onSkipNext,
-                        onSwipePrevious = onSkipPrevious,
+                if (!adaptiveLayout.isLandscape) {
+                    // Portrait: Fixed player presentation region (non-scrolling)
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth(artworkWidthFraction)
-                    )
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // Large Artwork with dynamic scale and swipe gesture.
+                        val isHaloMode = isVisualizerEnabled &&
+                            visualizerMode == VisualizerMode.AUDIO_HALO
+                        Box(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isHaloMode) {
+                                AudioHaloBox(
+                                    visualizerStateProvider = visualizerStateProvider,
+                                    isPlaying = isPlaying,
+                                    modifier = Modifier
+                                        .fillMaxWidth(artworkWidthFraction)
+                                        .aspectRatio(1f)
+                                ) {
+                                    ArtworkPresentation(
+                                        song = song,
+                                        isPlaying = isPlaying,
+                                        onSwipeNext = onSkipNext,
+                                        onSwipePrevious = onSkipPrevious,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else {
+                                ArtworkPresentation(
+                                    song = song,
+                                    isPlaying = isPlaying,
+                                    onSwipeNext = onSkipNext,
+                                    onSwipePrevious = onSkipPrevious,
+                                    modifier = Modifier
+                                        .fillMaxWidth(artworkWidthFraction)
+                                        .aspectRatio(1f)
+                                )
+                            }
+                        }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
-                    // Track Title, Artist, Album & Format Pill
-                    TrackMetadataSection(
-                        title = song.title,
-                        artist = song.artist,
-                        album = song.album,
-                        isPreview = song.source == com.arclune.domain.model.SongSource.PREVIEW
-                    )
+                        // Track Title, Artist, Album & Format Pill (Fixed)
+                        TrackMetadataSection(
+                            title = song.title,
+                            artist = song.artist,
+                            album = song.album,
+                            isPreview = song.source == com.arclune.domain.model.SongSource.PREVIEW
+                        )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
 
-                    // Compact lyrics context — moved up into the space freed
-                    // by the removed word box; word emphasis lives inside
-                    // the active line (same sync state as Full Lyrics).
-                    LyricsPanel(
-                        lyricsUiState = lyricsUiState,
-                        songId = song.id.value,
-                        onMaximize = { lyricsMaximized = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = adaptiveLayout.horizontalPadding)
-                            .height(120.dp)
-                    )
+                        // Real-time visualizer strip (Fixed bounds: 44dp height, no overflow)
+                        if (isVisualizerEnabled && visualizerMode != VisualizerMode.AUDIO_HALO) {
+                            VisualizerCanvas(
+                                visualizerStateProvider = visualizerStateProvider,
+                                isPlaying = isPlaying,
+                                mode = visualizerMode,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .padding(horizontal = adaptiveLayout.horizontalPadding)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Real-time FFT visualizer — compact strip (halted when visualizer disabled)
-                    if (isVisualizerEnabled) {
-                        VisualizerCanvas(
-                            visualizerStateProvider = visualizerStateProvider,
-                            isPlaying = playbackState.isPlaying,
-                            mode = visualizerMode,
+                        // Compact lyrics context: independently scrollable embedded lyrics section only
+                        LyricsPanel(
+                            lyricsUiState = lyricsUiState,
+                            lyricsState = lyricsState,
+                            songId = song.id.value,
+                            currentPositionMsProvider = currentPositionMsProvider,
+                            onSeekTo = onSeekTo,
+                            onRefreshLyrics = onRefreshLyrics,
+                            onMaximize = { lyricsMaximized = true },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
                                 .padding(horizontal = adaptiveLayout.horizontalPadding)
+                                .height(124.dp)
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    // Fixed bottom cluster: transport → seek → utility row → queue card
+                    PlaybackControlsRow(
+                        isPlaying = isPlaying,
+                        shuffleState = shuffleState,
+                        repeatMode = repeatMode,
+                        onPlayPause = onPlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onToggleShuffle = onToggleShuffle,
+                        onCycleRepeat = onCycleRepeat,
+                        horizontalPadding = adaptiveLayout.horizontalPadding
+                    )
+
+                    // Progress Slider & Timestamps — isolated 20 Hz updates
+                    SeekScrubber(
+                        currentPositionMsProvider = currentPositionMsProvider,
+                        durationMs = durationMs,
+                        onSeekTo = onSeekTo
+                    )
+
+                    PlayerUtilityRow(
+                        isFavorite = isFavorite,
+                        onToggleFavorite = onToggleFavorite,
+                        isLyricsActive = lyricsMaximized,
+                        onToggleLyrics = { lyricsMaximized = !lyricsMaximized },
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenVisualizerSettings = onOpenVisualizerSettings,
+                        horizontalPadding = adaptiveLayout.horizontalPadding
+                    )
+
+                    CrimsonQueueCard(
+                        queueInfo = queueInfo,
+                        title = song.title,
+                        artist = song.artist,
+                        onClick = { showQueueSheet = true },
+                        modifier = Modifier.padding(
+                            horizontal = adaptiveLayout.horizontalPadding,
+                            vertical = 8.dp
+                        )
+                    )
+                } else {
+                    // Landscape adaptation: Left = Artwork + Metadata, Right = Controls + Lyrics + Queue
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = adaptiveLayout.horizontalPadding),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            val isHaloMode = isVisualizerEnabled && visualizerMode == VisualizerMode.AUDIO_HALO
+                            if (isHaloMode) {
+                                AudioHaloBox(
+                                    visualizerStateProvider = visualizerStateProvider,
+                                    isPlaying = isPlaying,
+                                    modifier = Modifier
+                                        .sizeIn(maxWidth = 180.dp, maxHeight = 180.dp)
+                                        .aspectRatio(1f)
+                                ) {
+                                    ArtworkPresentation(
+                                        song = song,
+                                        isPlaying = isPlaying,
+                                        onSwipeNext = onSkipNext,
+                                        onSwipePrevious = onSkipPrevious,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else {
+                                ArtworkPresentation(
+                                    song = song,
+                                    isPlaying = isPlaying,
+                                    onSwipeNext = onSkipNext,
+                                    onSwipePrevious = onSkipPrevious,
+                                    modifier = Modifier
+                                        .sizeIn(maxWidth = 180.dp, maxHeight = 180.dp)
+                                        .aspectRatio(1f)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TrackMetadataSection(
+                                title = song.title,
+                                artist = song.artist,
+                                album = song.album,
+                                isPreview = song.source == com.arclune.domain.model.SongSource.PREVIEW
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .fillMaxHeight(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            LyricsPanel(
+                                lyricsUiState = lyricsUiState,
+                                lyricsState = lyricsState,
+                                songId = song.id.value,
+                                currentPositionMsProvider = currentPositionMsProvider,
+                                onSeekTo = onSeekTo,
+                                onRefreshLyrics = onRefreshLyrics,
+                                onMaximize = { lyricsMaximized = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(104.dp)
+                            )
+                            SeekScrubber(
+                                currentPositionMsProvider = currentPositionMsProvider,
+                                durationMs = durationMs,
+                                onSeekTo = onSeekTo
+                            )
+                            PlaybackControlsRow(
+                                isPlaying = isPlaying,
+                                shuffleState = shuffleState,
+                                repeatMode = repeatMode,
+                                onPlayPause = onPlayPause,
+                                onSkipPrevious = onSkipPrevious,
+                                onSkipNext = onSkipNext,
+                                onToggleShuffle = onToggleShuffle,
+                                onCycleRepeat = onCycleRepeat,
+                                horizontalPadding = 8.dp
+                            )
+                            PlayerUtilityRow(
+                                isFavorite = isFavorite,
+                                onToggleFavorite = onToggleFavorite,
+                                isLyricsActive = lyricsMaximized,
+                                onToggleLyrics = { lyricsMaximized = !lyricsMaximized },
+                                onOpenQueue = { showQueueSheet = true },
+                                onOpenVisualizerSettings = onOpenVisualizerSettings,
+                                horizontalPadding = 8.dp
+                            )
+                        }
                     }
                 }
-
-                // Fixed bottom cluster: transport → seek → utility row → queue card
-                PlaybackControlsRow(
-                    isPlaying = playbackState.isPlaying,
-                    shuffleState = playbackState.shuffleState,
-                    repeatMode = playbackState.repeatMode,
-                    onPlayPause = onPlayPause,
-                    onSkipPrevious = onSkipPrevious,
-                    onSkipNext = onSkipNext,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    horizontalPadding = adaptiveLayout.horizontalPadding
-                )
-
-                // Progress Slider & Timestamps
-                SeekScrubber(
-                    currentPositionMs = playbackState.currentPositionMs,
-                    durationMs = playbackState.durationMs,
-                    onSeekTo = onSeekTo
-                )
-
-                PlayerUtilityRow(
-                    isFavorite = isFavorite,
-                    onToggleFavorite = onToggleFavorite,
-                    onOpenVisualizerSettings = onOpenVisualizerSettings,
-                    horizontalPadding = adaptiveLayout.horizontalPadding
-                )
-
-                CrimsonQueueCard(
-                    queueInfo = queueInfo,
-                    title = song.title,
-                    artist = song.artist,
-                    modifier = Modifier.padding(
-                        horizontal = adaptiveLayout.horizontalPadding,
-                        vertical = 8.dp
-                    )
-                )
             }
 
-            // 3. Maximized lyrics overlay — slides in over the player
+            // 3. Maximized lyrics overlay — slides in over the player.
+            // Pass 2: canonical timing (enter 300 / exit 200); slide
+            // distance and structure unchanged.
+            // Pass 6: reduced motion snaps (None) via the centralized
+            // ArcluneTheme.isReducedMotion policy; overlay still opens.
             AnimatedVisibility(
                 visible = lyricsMaximized,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                enter = if (ArcluneTheme.isReducedMotion) EnterTransition.None
+                else slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = ArcluneTheme.motion.slideEnter
+                ) + fadeIn(animationSpec = ArcluneTheme.motion.enter),
+                exit = if (ArcluneTheme.isReducedMotion) ExitTransition.None
+                else slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = ArcluneTheme.motion.slideExit
+                ) + fadeOut(animationSpec = ArcluneTheme.motion.exit)
             ) {
                 MaximizedLyricsView(
-                    lyricsUiState = lyricsUiState,
+                    lyricsState = lyricsState,
+                    currentPositionMsProvider = currentPositionMsProvider,
+                    durationMs = durationMs,
                     songTitle = song.title,
                     artist = song.artist,
                     album = song.album,
                     artworkUri = song.artworkUri,
-                    isPlaying = playbackState.isPlaying,
+                    isPlaying = isPlaying,
+                    syncOffsetMs = syncOffsetMs,
+                    onSyncOffsetChange = onSyncOffsetChange,
                     onPlayPause = onPlayPause,
                     onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
+                    onSeekTo = onSeekTo,
+                    onRefreshLyrics = onRefreshLyrics,
                     onDismiss = { lyricsMaximized = false }
+                )
+            }
+
+            // 4. Draggable / interactive Queue Bottom Sheet (P4-005)
+            if (showQueueSheet) {
+                QueueBottomSheet(
+                    queue = queue,
+                    currentSong = song,
+                    onDismiss = { showQueueSheet = false },
+                    onPlayIndex = { index ->
+                        onPlayQueueIndex(index)
+                    },
+                    onRemoveItem = onRemoveQueueItem,
+                    onMoveItem = onMoveQueueItem,
+                    onClearQueue = onClearQueue
                 )
             }
         }
@@ -384,9 +731,15 @@ private fun PlayerTopBar(
     onNavigateBack: () -> Unit,
     syncOffsetMs: Long = 0L,
     onSyncOffsetChange: (Long) -> Unit = {},
+    lyricsOptions: List<LyricsSourceOption> = emptyList(),
+    activeLyricsProviderId: String? = null,
+    onChooseLyricsProvider: (String) -> Unit = {},
+    downloadMenuState: SongDownloadMenuState = SongDownloadMenuState.Hidden,
+    onDownloadClick: () -> Unit = {},
     horizontalPadding: Dp = ArcluneTheme.spacing.medium,
     modifier: Modifier = Modifier
 ) {
+    val isAero = ArcluneTheme.isAero()
     var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
@@ -395,32 +748,42 @@ private fun PlayerTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        CrimsonIconButton(
-            onClick = onNavigateBack,
-            icon = Icons.Outlined.KeyboardArrowDown,
-            contentDescription = "Collapse player",
-            size = 36.dp,
-            iconSize = 20.dp
-        )
+        if (isAero) {
+            AeroIconButton(
+                onClick = onNavigateBack,
+                icon = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = "Collapse player",
+                size = 38.dp,
+                iconSize = 22.dp
+            )
+        } else {
+            CrimsonIconButton(
+                onClick = onNavigateBack,
+                icon = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = "Collapse player",
+                size = 36.dp,
+                iconSize = 20.dp
+            )
+        }
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "FULL PLAYER",
+                text = if (isAero) "NOW PLAYING" else "FULL PLAYER",
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     letterSpacing = 1.2.sp
                 ),
                 color = ArcluneTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
 
             if (!queueInfo.isNullOrBlank()) {
                 Text(
                     text = queueInfo,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = ArcluneTheme.colors.accent,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = if (isAero) (if (ArcluneTheme.config.darkTheme) AeroAqua else AeroDeepSky) else ArcluneTheme.colors.accent,
                     letterSpacing = 1.0.sp
                 )
             }
@@ -428,20 +791,32 @@ private fun PlayerTopBar(
 
         // Song options button anchored in a Box so the popup has a valid anchor.
         Box {
-            CrimsonIconButton(
-                onClick = { expanded = !expanded },
-                icon = Icons.Outlined.MoreVert,
-                contentDescription = "Song options",
-                tint = ArcluneTheme.colors.textSecondary,
-                size = 36.dp,
-                iconSize = 18.dp
-            )
+            if (isAero) {
+                AeroIconButton(
+                    onClick = { expanded = !expanded },
+                    icon = Icons.Outlined.MoreVert,
+                    contentDescription = "Song options",
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+            } else {
+                CrimsonIconButton(
+                    onClick = { expanded = !expanded },
+                    icon = Icons.Outlined.MoreVert,
+                    contentDescription = "Song options",
+                    tint = ArcluneTheme.colors.textSecondary,
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+            }
             var showSyncPanel by remember { mutableStateOf(false) }
+            var showChoosePanel by remember { mutableStateOf(false) }
             ArcluneDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = {
                     expanded = false
                     showSyncPanel = false
+                    showChoosePanel = false
                 },
                 widthMin = 232.dp,
                 widthMax = 280.dp
@@ -486,6 +861,94 @@ private fun PlayerTopBar(
                 DropdownMenuItem(
                     text = {
                         Text(
+                            "Choose lyrics",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                            color = ArcluneTheme.colors.textPrimary
+                        )
+                    },
+                    onClick = { showChoosePanel = !showChoosePanel },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.LibraryMusic,
+                            contentDescription = "Choose lyrics",
+                            tint = ArcluneTheme.colors.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = if (showChoosePanel) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+                // Choose-lyrics provider list: ONLY currently validated usable
+                // sources (same set the ranker used). Empty = still resolving
+                // or no alternatives — never the full registry.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showChoosePanel,
+                    enter = if (ArcluneTheme.isReducedMotion) EnterTransition.None
+                    else fadeIn(animationSpec = ArcluneTheme.motion.medium),
+                    exit = if (ArcluneTheme.isReducedMotion) ExitTransition.None
+                    else fadeOut(animationSpec = ArcluneTheme.motion.medium)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (lyricsOptions.isEmpty()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "No other sources yet",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                        color = ArcluneTheme.colors.textMuted
+                                    )
+                                },
+                                onClick = { /* no-op, informational */ },
+                                enabled = false
+                            )
+                        } else {
+                            lyricsOptions.forEach { option ->
+                                val isActive = option.providerId == activeLyricsProviderId
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                option.displayName,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                                color = ArcluneTheme.colors.textPrimary,
+                                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                            Text(
+                                                option.secondaryLabel,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                color = ArcluneTheme.colors.textMuted
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        onChooseLyricsProvider(option.providerId)
+                                        expanded = false
+                                        showChoosePanel = false
+                                    },
+                                    trailingIcon = {
+                                        if (isActive) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = "Active lyrics source",
+                                                tint = ArcluneTheme.colors.accent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
                             "Adjust lyric sync",
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                             color = ArcluneTheme.colors.textPrimary
@@ -509,12 +972,83 @@ private fun PlayerTopBar(
                         )
                     }
                 )
-                androidx.compose.animation.AnimatedVisibility(visible = showSyncPanel) {
+                // Pass 2: canonical Short fade (200ms), matching the lyrics
+                // sync pill; disclosure structure unchanged.
+                // Pass 6: reduced motion snaps (None); panel still expands.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showSyncPanel,
+                    enter = if (ArcluneTheme.isReducedMotion) EnterTransition.None
+                    else fadeIn(animationSpec = ArcluneTheme.motion.medium),
+                    exit = if (ArcluneTheme.isReducedMotion) ExitTransition.None
+                    else fadeOut(animationSpec = ArcluneTheme.motion.medium)
+                ) {
                     LyricSyncPanel(
                         offsetMs = syncOffsetMs,
                         onOffsetCommit = onSyncOffsetChange,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                // Download Song: same shared download system as every other
+                // surface (SongDownloadHelper → EnqueueDownloadUseCase, deduped
+                // per provider identity). Labels mirror the song context menu.
+                // Ready keeps the menu open so the row flips to Downloading…;
+                // Busy never starts a duplicate; Done reflects the local file.
+                when (downloadMenuState) {
+                    is SongDownloadMenuState.Ready -> DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Download Song",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                color = ArcluneTheme.colors.textPrimary
+                            )
+                        },
+                        onClick = { onDownloadClick() },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = "Download song",
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    )
+                    is SongDownloadMenuState.Busy -> DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Downloading…",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                color = ArcluneTheme.colors.textMuted
+                            )
+                        },
+                        onClick = { /* no-op: already queued, never duplicate */ },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudDownload,
+                                contentDescription = "Downloading",
+                                tint = ArcluneTheme.colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    )
+                    is SongDownloadMenuState.Done -> DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Downloaded",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                color = ArcluneTheme.colors.textMuted
+                            )
+                        },
+                        onClick = { expanded = false },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Downloaded",
+                                tint = ArcluneTheme.colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    )
+                    is SongDownloadMenuState.Hidden -> Unit
                 }
             }
         }
@@ -572,7 +1106,6 @@ private fun LyricSyncPanel(
             fraction = displayFraction,
             onSeekStart = {
                 dragging = true
-                dragFraction = restFraction
             },
             onSeek = { dragFraction = it },
             onSeekEnd = {
@@ -611,8 +1144,8 @@ private fun LyricSyncPanel(
 }
 
 /**
- * Atmospheric background that renders a blurred artwork glow layered with
- * a deep twilight radial glow and a vertical darkening vignette for contrast.
+ * P4-003: Atmospheric background that renders a multi-stop radial gradient backdrop
+ * over Graphite (Decision 3). Replaces 70dp blur, eliminating frame drops and Mali GPU stalls.
  */
 @Composable
 private fun AtmosphericBackground(
@@ -622,35 +1155,29 @@ private fun AtmosphericBackground(
     val primaryBg = ArcluneTheme.colors.primaryBg
     val deepTwilight = ArcluneTheme.colors.deepTwilight
     val accent = ArcluneTheme.colors.accent
+    val elevated = ArcluneTheme.colors.elevatedSurface
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Subtle blurred artwork in the background
-        if (artworkUri != null) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(artworkUri)
-                    .crossfade(300)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.18f)
-                    .blur(radius = 70.dp)
-            )
-        }
+        // Base dark graphite surface
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(primaryBg)
+        )
 
-        // Deep twilight and accent radial gradient centered behind artwork
-        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+        // Multi-stop radial atmospheric bloom centered behind artwork (Decision 3)
+        // Inner wine/crimson glow -> deep twilight -> subtle elevated graphite -> transparent
+        Canvas(modifier = Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        deepTwilight.copy(alpha = 0.35f),
-                        accent.copy(alpha = 0.10f),
+                        accent.copy(alpha = 0.32f),
+                        deepTwilight.copy(alpha = 0.30f),
+                        elevated.copy(alpha = 0.15f),
                         Color.Transparent
                     ),
-                    center = Offset(size.width / 2f, size.height * 0.35f),
-                    radius = size.width * 0.90f
+                    center = Offset(size.width * 0.5f, size.height * 0.35f),
+                    radius = size.width * 0.95f
                 )
             )
         }
@@ -687,12 +1214,10 @@ private fun ArtworkPresentation(
     modifier: Modifier = Modifier
 ) {
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    // Pass 0: canonical artwork spring (frozen MediumBouncy / StiffnessLow).
     val animatedDragOffset by animateFloatAsState(
         targetValue = dragOffsetX,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = ArcluneTheme.motion.springArtwork,
         label = "artworkDragOffset"
     )
 
@@ -701,10 +1226,7 @@ private fun ArtworkPresentation(
         // No animation when reduced motion is enabled
         androidx.compose.animation.core.tween(0)
     } else {
-        spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        )
+        ArcluneTheme.motion.springArtwork
     }
 
     val artworkScale by animateFloatAsState(
@@ -715,6 +1237,11 @@ private fun ArtworkPresentation(
 
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 72.dp.toPx() }
+
+    // Sketch Full Player: the approved MainPlayerTornPaper raster frames the
+    // dynamic artwork (artwork shows through its transparent opening). Paper
+    // carries its own torn edges — no blur shadow, no drawn border, no clip.
+    val isSketch = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
 
     Box(
         modifier = modifier
@@ -729,13 +1256,18 @@ private fun ArtworkPresentation(
                     translationX = animatedDragOffset
                     scaleX = artworkScale
                     scaleY = artworkScale
-                    shadowElevation = 24.dp.toPx()
-                    shape = RoundedCornerShape(20.dp)
-                    clip = true
+                    if (!isSketch) {
+                        shadowElevation = 24.dp.toPx()
+                        shape = RoundedCornerShape(20.dp)
+                        clip = true
+                    }
                 }
-                .border(
-                    BorderStroke(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(20.dp)
+                .then(
+                    if (isSketch) Modifier
+                    else Modifier.border(
+                        BorderStroke(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(20.dp)
+                    )
                 )
                 .pointerInput(song.id) {
                     detectHorizontalDragGestures(
@@ -758,14 +1290,27 @@ private fun ArtworkPresentation(
                 },
             contentAlignment = Alignment.Center
         ) {
-            ArcluneArtwork(
-                artworkUri = song.artworkUri,
-                contentDescription = "${song.title} artwork",
-                shape = RoundedCornerShape(20.dp),
-                iconSize = 72.dp,
-                targetSize = 1024,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (isSketch) {
+                SketchPlayerHeroFrame(modifier = Modifier.fillMaxSize()) {
+                    ArcluneArtwork(
+                        artworkUri = song.artworkUri,
+                        contentDescription = "${song.title} artwork",
+                        shape = RoundedCornerShape(20.dp),
+                        iconSize = 72.dp,
+                        targetSize = 1024,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                ArcluneArtwork(
+                    artworkUri = song.artworkUri,
+                    contentDescription = "${song.title} artwork",
+                    shape = RoundedCornerShape(20.dp),
+                    iconSize = 72.dp,
+                    targetSize = 1024,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -853,19 +1398,36 @@ private fun TrackMetadataSection(
 /**
  * Interactive Seek Scrubber: thin crimson track with non-jumping drag
  * tracking, tap-to-seek, and duration formatting.
+ *
+ * P4-006: Isolates 20 Hz position updates strictly within SeekScrubber via
+ * [currentPositionMsProvider] lambda so PlayerScreen and PlayerContent do not recompose.
  */
 @Composable
 private fun SeekScrubber(
-    currentPositionMs: Long,
+    currentPositionMs: Long = 0L,
+    currentPositionMsProvider: () -> Long = { currentPositionMs },
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isAero = ArcluneTheme.isAero()
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
+    // P4-006: Local position observation isolated strictly to SeekScrubber
+    var localPositionMs by remember { mutableLongStateOf(currentPositionMsProvider()) }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            val fresh = currentPositionMsProvider()
+            if (localPositionMs != fresh) {
+                localPositionMs = fresh
+            }
+            delay(50L)
+        }
+    }
+
     val duration = if (durationMs > 0) durationMs else 1L
-    val restFraction = currentPositionMs.toFloat() / duration.toFloat()
+    val restFraction = localPositionMs.toFloat() / duration.toFloat()
     val displayFraction = if (isDragging) dragFraction else restFraction.coerceIn(0f, 1f)
     val displayPosition = (displayFraction * duration).toLong().coerceIn(0L, duration)
 
@@ -874,21 +1436,37 @@ private fun SeekScrubber(
             .fillMaxWidth()
             .padding(horizontal = ArcluneTheme.spacing.large)
     ) {
-        CrimsonSeekBar(
-            fraction = displayFraction,
-            onSeekStart = {
-                isDragging = true
-                dragFraction = restFraction.coerceIn(0f, 1f)
-            },
-            onSeek = { fraction ->
-                dragFraction = fraction
-            },
-            onSeekEnd = { fraction ->
-                onSeekTo((fraction * duration).toLong().coerceIn(0L, duration))
-                isDragging = false
-            },
-            contentDescriptionText = "Playback position, ${TimeUtils.formatDuration(displayPosition)} of ${TimeUtils.formatDuration(duration)}"
-        )
+        if (isAero) {
+            AeroSeekBar(
+                fraction = displayFraction,
+                onSeekStart = {
+                    isDragging = true
+                },
+                onSeek = { fraction ->
+                    dragFraction = fraction
+                },
+                onSeekEnd = { fraction ->
+                    onSeekTo((fraction * duration).toLong().coerceIn(0L, duration))
+                    isDragging = false
+                },
+                contentDescriptionText = "Playback position, ${TimeUtils.formatDuration(displayPosition)} of ${TimeUtils.formatDuration(duration)}"
+            )
+        } else {
+            CrimsonSeekBar(
+                fraction = displayFraction,
+                onSeekStart = {
+                    isDragging = true
+                },
+                onSeek = { fraction ->
+                    dragFraction = fraction
+                },
+                onSeekEnd = { fraction ->
+                    onSeekTo((fraction * duration).toLong().coerceIn(0L, duration))
+                    isDragging = false
+                },
+                contentDescriptionText = "Playback position, ${TimeUtils.formatDuration(displayPosition)} of ${TimeUtils.formatDuration(duration)}"
+            )
+        }
 
         Row(
             modifier = Modifier
@@ -927,145 +1505,230 @@ private fun PlaybackControlsRow(
     horizontalPadding: Dp = ArcluneTheme.spacing.large,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = horizontalPadding),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Shuffle Button
-        val isShuffleOn = shuffleState == ShuffleState.ON
-        IconButton(
-            onClick = onToggleShuffle,
-            modifier = Modifier
-                .size(40.dp)
-                .semantics {
-                    contentDescription = if (isShuffleOn) "Shuffle enabled" else "Shuffle disabled"
-                }
+    val isAero = ArcluneTheme.isAero()
+    val isShuffleOn = shuffleState == ShuffleState.ON
+    val isRepeatOn = repeatMode != RepeatMode.OFF
+    val repeatIcon = if (repeatMode == RepeatMode.REPEAT_ONE) {
+        Icons.Outlined.RepeatOne
+    } else {
+        Icons.Outlined.Repeat
+    }
+    val repeatDesc = when (repeatMode) {
+        RepeatMode.OFF -> "Repeat off"
+        RepeatMode.REPEAT_ALL -> "Repeat all"
+        RepeatMode.REPEAT_ONE -> "Repeat one"
+    }
+
+    if (isAero) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Shuffle,
-                contentDescription = null,
-                tint = if (isShuffleOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
-                modifier = Modifier.size(20.dp)
+            // Shuffle Button
+            AeroIconButton(
+                onClick = onToggleShuffle,
+                icon = Icons.Outlined.Shuffle,
+                contentDescription = if (isShuffleOn) "Shuffle enabled" else "Shuffle disabled",
+                isPrimary = isShuffleOn,
+                size = 42.dp,
+                iconSize = 20.dp
+            )
+
+            // Previous Button
+            AeroIconButton(
+                onClick = onSkipPrevious,
+                icon = Icons.Outlined.SkipPrevious,
+                contentDescription = "Previous track",
+                size = 48.dp,
+                iconSize = 26.dp
+            )
+
+            // Hero Play/Pause Button
+            AeroIconButton(
+                onClick = onPlayPause,
+                icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                isPrimary = true,
+                size = 68.dp,
+                iconSize = 34.dp
+            )
+
+            // Next Button
+            AeroIconButton(
+                onClick = onSkipNext,
+                icon = Icons.Outlined.SkipNext,
+                contentDescription = "Next track",
+                size = 48.dp,
+                iconSize = 26.dp
+            )
+
+            // Repeat Button
+            AeroIconButton(
+                onClick = onCycleRepeat,
+                icon = repeatIcon,
+                contentDescription = repeatDesc,
+                isPrimary = isRepeatOn,
+                size = 42.dp,
+                iconSize = 20.dp
             )
         }
+    } else {
+        val haptic = LocalHapticFeedback.current
+        val playPauseInteractionSource = remember { MutableInteractionSource() }
 
-        // Previous Button
-        IconButton(
-            onClick = onSkipPrevious,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    contentDescription = "Previous track"
-                }
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Outlined.SkipPrevious,
-                contentDescription = null,
-                tint = ArcluneTheme.colors.textPrimary,
-                modifier = Modifier.size(30.dp)
-            )
-        }
-
-        // Hero Play/Pause Button
-        // Read reduced-motion state in composable scope for AnimatedContent transitionSpec
-        val isReducedMotion = ArcluneTheme.isReducedMotion
-        val playPauseTransitionSpec = if (isReducedMotion) {
-            fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
-        } else {
-            fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(150))
-        }
-
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(ArcluneTheme.colors.accent)
-                .clickable(
-                    onClick = onPlayPause,
-                    role = Role.Button
-                )
-                .semantics {
-                    contentDescription = if (isPlaying) "Pause" else "Play"
+            // Shuffle Button
+            IconButton(
+                onClick = {
+                    ArcluneHaptics.click(haptic)
+                    onToggleShuffle()
                 },
-            contentAlignment = Alignment.Center
-        ) {
-            AnimatedContent(
-                targetState = isPlaying,
-                transitionSpec = { playPauseTransitionSpec },
-                label = "playPauseHeroIcon"
-            ) { playing ->
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics {
+                        contentDescription = if (isShuffleOn) "Shuffle enabled" else "Shuffle disabled"
+                    }
+            ) {
                 Icon(
-                    imageVector = if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    imageVector = Icons.Outlined.Shuffle,
                     contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(34.dp)
+                    tint = if (isShuffleOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-        }
 
-        // Next Button
-        IconButton(
-            onClick = onSkipNext,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    contentDescription = "Next track"
+            // Previous Button
+            IconButton(
+                onClick = {
+                    ArcluneHaptics.click(haptic)
+                    onSkipPrevious()
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = "Previous track"
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SkipPrevious,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.textPrimary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+
+            // Hero Play/Pause Button with spring compression & haptic feedback
+            val isReducedMotion = ArcluneTheme.isReducedMotion
+            val playPauseTransitionSpec = if (isReducedMotion) {
+                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+            } else {
+                fadeIn(animationSpec = ArcluneTheme.motion.fast) togetherWith fadeOut(
+                    animationSpec = ArcluneTheme.motion.fast
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .crimsonPress(interactionSource = playPauseInteractionSource, pressedScale = 0.92f)
+                    .clip(CircleShape)
+                    .background(ArcluneTheme.colors.accent)
+                    .clickable(
+                        interactionSource = playPauseInteractionSource,
+                        indication = null,
+                        onClick = {
+                            ArcluneHaptics.click(haptic)
+                            onPlayPause()
+                        },
+                        role = Role.Button
+                    )
+                    .semantics {
+                        contentDescription = if (isPlaying) "Pause" else "Play"
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = isPlaying,
+                    transitionSpec = { playPauseTransitionSpec },
+                    label = "playPauseHeroIcon"
+                ) { playing ->
+                    Icon(
+                        imageVector = if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(34.dp)
+                    )
                 }
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.SkipNext,
-                contentDescription = null,
-                tint = ArcluneTheme.colors.textPrimary,
-                modifier = Modifier.size(30.dp)
-            )
-        }
+            }
 
-        // Repeat Button
-        val isRepeatOn = repeatMode != RepeatMode.OFF
-        val repeatIcon = if (repeatMode == RepeatMode.REPEAT_ONE) {
-            Icons.Outlined.RepeatOne
-        } else {
-            Icons.Outlined.Repeat
-        }
-        val repeatDesc = when (repeatMode) {
-            RepeatMode.OFF -> "Repeat off"
-            RepeatMode.REPEAT_ALL -> "Repeat all"
-            RepeatMode.REPEAT_ONE -> "Repeat one"
-        }
+            // Next Button
+            IconButton(
+                onClick = {
+                    ArcluneHaptics.click(haptic)
+                    onSkipNext()
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = "Next track"
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SkipNext,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.textPrimary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
 
-        IconButton(
-            onClick = onCycleRepeat,
-            modifier = Modifier
-                .size(40.dp)
-                .semantics {
-                    contentDescription = repeatDesc
-                }
-        ) {
-            Icon(
-                imageVector = repeatIcon,
-                contentDescription = null,
-                tint = if (isRepeatOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
-                modifier = Modifier.size(20.dp)
-            )
+            // Repeat Button
+            IconButton(
+                onClick = {
+                    ArcluneHaptics.click(haptic)
+                    onCycleRepeat()
+                },
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics {
+                        contentDescription = repeatDesc
+                    }
+            ) {
+                Icon(
+                    imageVector = repeatIcon,
+                    contentDescription = null,
+                    tint = if (isRepeatOn) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
 
 /**
  * Utility row below transport (design-sheet lower player controls):
- * favorite toggle + Visualizer entry pill (opens visualizer settings).
+ * favorite toggle + Lyrics toggle + Queue sheet button + Visualizer entry pill.
  */
 @Composable
 private fun PlayerUtilityRow(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
+    isLyricsActive: Boolean,
+    onToggleLyrics: () -> Unit,
+    onOpenQueue: () -> Unit = {},
     onOpenVisualizerSettings: () -> Unit,
     horizontalPadding: Dp = ArcluneTheme.spacing.large,
     modifier: Modifier = Modifier
 ) {
+    val isAero = ArcluneTheme.isAero()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1073,34 +1736,433 @@ private fun PlayerUtilityRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        CrimsonIconButton(
-            onClick = onToggleFavorite,
-            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-            contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
-            tint = if (isFavorite) ArcluneTheme.colors.accent else ArcluneTheme.colors.textSecondary,
-            size = 36.dp,
-            iconSize = 18.dp
-        )
-        Row(
+        if (isAero) {
+            AeroIconButton(
+                onClick = onToggleFavorite,
+                icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                contentDescription = if (isFavorite) "Unfavorite" else "Favorite",
+                isPrimary = isFavorite,
+                tint = if (isFavorite) Color.White else null,
+                size = 38.dp,
+                iconSize = 20.dp
+            )
+            AeroButton(
+                text = "Lyrics",
+                icon = Icons.Outlined.Subtitles,
+                onClick = onToggleLyrics,
+                variant = if (isLyricsActive) AeroButtonVariant.ACCENT_GREEN else AeroButtonVariant.SECONDARY,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            )
+            AeroIconButton(
+                onClick = onOpenQueue,
+                icon = Icons.Outlined.QueueMusic,
+                contentDescription = "Queue",
+                size = 38.dp,
+                iconSize = 20.dp
+            )
+            AeroButton(
+                text = "Visualizer",
+                icon = Icons.Outlined.GraphicEq,
+                onClick = onOpenVisualizerSettings,
+                variant = AeroButtonVariant.PRIMARY,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            )
+        } else {
+            CrimsonFavoriteButton(
+                isFavorite = isFavorite,
+                onToggle = onToggleFavorite,
+                iconSize = 20.dp
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (isLyricsActive) ArcluneTheme.colors.accent else ArcluneTheme.colors.secondaryBg)
+                    .clickable(onClick = onToggleLyrics)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "Lyrics" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Subtitles,
+                    contentDescription = null,
+                    tint = if (isLyricsActive) Color.White else ArcluneTheme.colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Lyrics",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                    color = if (isLyricsActive) Color.White else ArcluneTheme.colors.textSecondary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            CrimsonIconButton(
+                onClick = onOpenQueue,
+                icon = Icons.Outlined.QueueMusic,
+                contentDescription = "Playback queue",
+                tint = ArcluneTheme.colors.textSecondary,
+                size = 36.dp,
+                iconSize = 18.dp
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ArcluneTheme.colors.accent)
+                    .clickable(onClick = onOpenVisualizerSettings)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.GraphicEq,
+                    contentDescription = null,
+                    tint = Color.Black,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Visualizer",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                    color = Color.Black,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+/**
+ * AeroQueueCard: Glassmorphic queue preview card per the Frutiger Aero design sheet.
+ */
+@Composable
+private fun AeroQueueCard(
+    queueInfo: String?,
+    title: String?,
+    artist: String?,
+    modifier: Modifier = Modifier
+) {
+    val isDark = ArcluneTheme.config.darkTheme
+    AeroCard(
+        modifier = modifier.fillMaxWidth(),
+        elevation = 3.dp
+    ) {
+        Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(ArcluneTheme.colors.accent)
-                .clickable(onClick = onOpenVisualizerSettings)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.QueueMusic,
+                        contentDescription = null,
+                        tint = if (isDark) AeroAqua else AeroDeepSky,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "UP NEXT",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.0.sp),
+                        color = ArcluneTheme.colors.textMuted,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (!queueInfo.isNullOrBlank()) {
+                    Text(
+                        text = queueInfo,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = if (isDark) AeroAqua else AeroDeepSky,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = title ?: "No track",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                color = ArcluneTheme.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!artist.isNullOrBlank()) {
+                Text(
+                    text = artist,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = ArcluneTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * P4-005: Interactive playback queue bottom sheet.
+ * Exposes real playback queue, current track indicator, tap-to-play, reorder handles,
+ * and track removal.
+ */
+@Composable
+private fun QueueBottomSheet(
+    queue: List<Song>,
+    currentSong: Song?,
+    onDismiss: () -> Unit,
+    onPlayIndex: (Int) -> Unit,
+    onRemoveItem: (Int) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onClearQueue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ArcluneTheme.colors.cardSurface,
+        scrimColor = Color.Black.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(ArcluneTheme.colors.textMuted.copy(alpha = 0.4f))
+            )
+        },
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            // Header: Title + count + Clear action
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "PLAYBACK QUEUE",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 13.sp,
+                            letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ArcluneTheme.colors.textPrimary
+                    )
+                    Text(
+                        text = if (queue.isEmpty()) "Queue empty" else "${queue.size} tracks",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        color = ArcluneTheme.colors.textSecondary
+                    )
+                }
+
+                if (queue.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearQueue,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                            color = ArcluneTheme.colors.accent
+                        )
+                    }
+                }
+            }
+
+            if (queue.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No tracks in queue",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ArcluneTheme.colors.textMuted
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 440.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    itemsIndexed(
+                        items = queue,
+                        key = { index, song -> "${song.id.value}_$index" }
+                    ) { index, item ->
+                        val isCurrent = item.id.value == currentSong?.id?.value
+                        QueueTrackRow(
+                            song = item,
+                            isCurrent = isCurrent,
+                            index = index,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < queue.lastIndex,
+                            onClick = { onPlayIndex(index) },
+                            onMoveUp = { onMoveItem(index, index - 1) },
+                            onMoveDown = { onMoveItem(index, index + 1) },
+                            onRemove = { onRemoveItem(index) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueTrackRow(
+    song: Song,
+    isCurrent: Boolean,
+    index: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onClick: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val rowBg = if (isCurrent) {
+        ArcluneTheme.colors.accent.copy(alpha = 0.12f)
+    } else {
+        Color.Transparent
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(rowBg)
+            .clickable(onClick = {
+                ArcluneHaptics.click(haptic)
+                onClick()
+            })
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Active indicator or index number
+        if (isCurrent) {
             Icon(
                 imageVector = Icons.Outlined.GraphicEq,
-                contentDescription = null,
-                tint = Color.Black,
-                modifier = Modifier.size(16.dp)
+                contentDescription = "Currently playing",
+                tint = ArcluneTheme.colors.accent,
+                modifier = Modifier.size(18.dp)
             )
+        } else {
             Text(
-                text = "Visualizer",
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                color = Color.Black,
-                fontWeight = FontWeight.SemiBold
+                text = "${index + 1}",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = ArcluneTheme.colors.textMuted,
+                modifier = Modifier.width(18.dp),
+                textAlign = TextAlign.Center
+            )
+        }
+
+        // Thumbnail artwork
+        ArcluneArtwork(
+            artworkUri = song.artworkUri,
+            contentDescription = "${song.title} artwork",
+            modifier = Modifier.size(38.dp),
+            shape = RoundedCornerShape(6.dp),
+            variant = ArtworkVariant.STANDARD
+        )
+
+        // Title and artist
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (isCurrent) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!song.artist.isNullOrBlank()) {
+                Text(
+                    text = song.artist,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = ArcluneTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Move Up / Move Down buttons (48dp touch bounds)
+        if (canMoveUp) {
+            IconButton(
+                onClick = {
+                    ArcluneHaptics.tick(haptic)
+                    onMoveUp()
+                },
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowUp,
+                    contentDescription = "Move track up",
+                    tint = ArcluneTheme.colors.textMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        if (canMoveDown) {
+            IconButton(
+                onClick = {
+                    ArcluneHaptics.tick(haptic)
+                    onMoveDown()
+                },
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = "Move track down",
+                    tint = ArcluneTheme.colors.textMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Remove button (48dp touch bounds)
+        IconButton(
+            onClick = {
+                ArcluneHaptics.click(haptic)
+                onRemove()
+            },
+            modifier = Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Remove track from queue",
+                tint = ArcluneTheme.colors.textMuted,
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -1120,74 +2182,85 @@ private fun PlayerUtilityRow(
 @Composable
 private fun LyricsPanel(
     lyricsUiState: LyricsUiState,
+    lyricsState: LyricsState = LyricsState.Unavailable,
     songId: String,
+    currentPositionMsProvider: () -> Long = { 0L },
+    onSeekTo: (Long) -> Unit = {},
+    onRefreshLyrics: () -> Unit = {},
     onMaximize: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
-        when (lyricsUiState) {
-            is LyricsUiState.Loading -> {
-                Text(
-                    text = "Loading lyrics…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ArcluneTheme.colors.textMuted,
-                    textAlign = TextAlign.Center
-                )
-            }
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Header Row: Status Badge + Expand Action (Clean, unboxed)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val (badgeText, badgeColor) = when {
+                    lyricsUiState is LyricsUiState.Loaded && lyricsUiState.activeWordIndex != null ->
+                        "✦ WORD-SYNCED" to ArcluneTheme.colors.accent
+                    lyricsUiState is LyricsUiState.Loaded ->
+                        "● SYNCHRONIZED" to ArcluneTheme.colors.accent
+                    lyricsState is LyricsState.Plain ->
+                        "⚠ UNSYNCHRONIZED" to Color(0xFFE5A93C)
+                    lyricsState is LyricsState.Searching || lyricsUiState is LyricsUiState.Searching ->
+                        "SEARCHING..." to ArcluneTheme.colors.textMuted
+                    lyricsState is LyricsState.TryingAnotherSource || lyricsUiState is LyricsUiState.TryingAnotherSource ->
+                        "TRYING SOURCE..." to ArcluneTheme.colors.textMuted
+                    lyricsUiState is LyricsUiState.Loading ->
+                        "SEARCHING..." to ArcluneTheme.colors.textMuted
+                    else ->
+                        "LYRICS" to ArcluneTheme.colors.textMuted
+                }
 
-            is LyricsUiState.Error -> {
                 Text(
-                    text = "Lyrics unavailable",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ArcluneTheme.colors.textMuted,
-                    textAlign = TextAlign.Center
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = badgeColor
                 )
-            }
 
-            is LyricsUiState.Loaded -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Compact lyrics context: scroll list + maximize entry.
-                    // Word-level emphasis lives inside the active line
-                    // (Full Lyrics Mode), not in a dedicated word box.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        IconButton(
-                            onClick = onMaximize,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .semantics { contentDescription = "Open full lyrics" }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.KeyboardArrowUp,
-                                contentDescription = null,
-                                tint = ArcluneTheme.colors.textMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    LyricsScrollView(
-                        songId = songId,
-                        lines = lyricsUiState.lines,
-                        activeIndex = lyricsUiState.activeIndex,
-                        activeWordIndex = lyricsUiState.activeWordIndex,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                IconButton(
+                    onClick = onMaximize,
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Subtitles,
+                        contentDescription = "Expand lyrics",
+                        tint = ArcluneTheme.colors.textMuted,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            is LyricsUiState.Empty -> {
-                Text(
-                    text = "No lyrics available",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ArcluneTheme.colors.textMuted,
-                    textAlign = TextAlign.Center
+            // Unboxed, flowing lyrics content area with natural multiline wrapping and progressive karaoke
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clickable(onClick = onMaximize)
+            ) {
+                LyricsComponent(
+                    lyricsState = lyricsState,
+                    currentPlaybackPositionMs = currentPositionMsProvider,
+                    onLineClick = { line -> onSeekTo(line.timeMs) },
+                    onRefreshLyrics = onRefreshLyrics,
+                    isMaximized = false,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -1198,21 +2271,25 @@ private fun LyricsPanel(
  * Full-screen maximized lyrics overlay — the dedicated Lyrics Mode
  * presentation (design-sheet phone 4).
  *
- * Compact header, vertically centered synchronized lyrics with a strongly
- * emphasized active line, persistent current-word display, and the mini
- * player at the bottom. Uses the existing sync logic and activeIndex;
- * no new playback timer or lyrics engine.
+ * P4-007: Consolidates duplicate lyrics renderers into the unified [LyricsComponent].
  */
 @Composable
 private fun MaximizedLyricsView(
-    lyricsUiState: LyricsUiState,
+    lyricsState: LyricsState,
+    currentPositionMsProvider: () -> Long,
+    durationMs: Long,
     songTitle: String,
     artist: String,
     album: String,
     artworkUri: android.net.Uri?,
     isPlaying: Boolean,
+    syncOffsetMs: Long,
+    onSyncOffsetChange: (Long) -> Unit,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onRefreshLyrics: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1235,18 +2312,28 @@ private fun MaximizedLyricsView(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .semantics { contentDescription = "Close lyrics" }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = ArcluneTheme.colors.textPrimary,
-                        modifier = Modifier.size(24.dp)
+                if (ArcluneTheme.isAero()) {
+                    AeroIconButton(
+                        onClick = onDismiss,
+                        icon = Icons.Outlined.Close,
+                        contentDescription = "Close lyrics",
+                        size = 36.dp,
+                        iconSize = 20.dp
                     )
+                } else {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = "Close lyrics" }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = null,
+                            tint = ArcluneTheme.colors.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
                 Column(
@@ -1277,49 +2364,19 @@ private fun MaximizedLyricsView(
                 Spacer(modifier = Modifier.size(36.dp))
             }
 
-            // The lyrics — full height scrollable, active line emphasized
-            // with in-line word highlighting (existing sync state).
-            when (lyricsUiState) {
-                is LyricsUiState.Loaded -> {
-                    LyricsScrollView(
-                        songId = songTitle, // use title as key since we're in maximized mode for same song
-                        lines = lyricsUiState.lines,
-                        activeIndex = lyricsUiState.activeIndex,
-                        activeWordIndex = lyricsUiState.activeWordIndex,
-                        isMaximized = true,
-                        centerActive = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
-                }
-                is LyricsUiState.Loading -> {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Loading lyrics…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ArcluneTheme.colors.textMuted,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-                else -> {
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No lyrics available",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ArcluneTheme.colors.textMuted,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
+            // P4-007: Unified lyrics renderer supporting TTML word sync and line fallback
+            LyricsComponent(
+                lyricsState = lyricsState,
+                currentPlaybackPositionMs = currentPositionMsProvider,
+                syncOffsetMs = syncOffsetMs,
+                onOffsetChange = onSyncOffsetChange,
+                onLineClick = { line -> onSeekTo(line.timeMs) },
+                onRefreshLyrics = onRefreshLyrics,
+                isMaximized = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
 
             // Mini player anchored at the bottom (design-sheet phone 4)
             MiniPlayer(
@@ -1327,6 +2384,11 @@ private fun MaximizedLyricsView(
                 artist = artist,
                 artworkUri = artworkUri,
                 isPlaying = isPlaying,
+                progressProvider = {
+                    val dur = if (durationMs > 0) durationMs.toFloat() else 1f
+                    (currentPositionMsProvider().toFloat() / dur).coerceIn(0f, 1f)
+                },
+                onSkipPreviousClick = onSkipPrevious,
                 onPlayPauseClick = onPlayPause,
                 onSkipNextClick = onSkipNext,
                 onClick = onDismiss
@@ -1395,7 +2457,7 @@ private fun LyricsScrollView(
                 vertical = ArcluneTheme.spacing.extraSmall
             )
         ) {
-            itemsIndexed(lines) { index, line ->
+            itemsIndexed(lines, key = { index, line -> "lyric-$index-${line.text.hashCode()}" }) { index, line ->
                 LyricLineItem(
                     text = line.text,
                     isActive = index == activeIndex,

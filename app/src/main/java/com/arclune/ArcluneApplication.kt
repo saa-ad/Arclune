@@ -13,6 +13,9 @@ class ArcluneApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
+    @Inject
+    lateinit var foregroundAppUsageTracker: com.arclune.core.util.ForegroundAppUsageTracker
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -34,6 +37,7 @@ class ArcluneApplication : Application(), Configuration.Provider {
                 .setWorkerFactory(workerFactory)
                 .build()
         )
+        registerActivityLifecycleCallbacks(foregroundAppUsageTracker)
     }
 
 }

@@ -168,7 +168,10 @@ class DownloadsViewModelPhase10Test {
     @Test
     fun initialState_hasDownloads() = runTest(testDispatcher) {
         advanceUntilIdle()
-        assertThat(viewModel.uiState.value.downloads).containsExactly(completedDownload)
+        // UI state normalizes volatile counters (bytes/timestamps) so
+        // per-byte progress callbacks don't re-emit the list.
+        assertThat(viewModel.uiState.value.downloads)
+            .containsExactly(completedDownload.withoutVolatileProgress())
     }
 
     @Test

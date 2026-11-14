@@ -174,6 +174,23 @@ class HomeViewModel @Inject constructor(
                     emptyList()
                 }
 
+                val favIdSet = try {
+                    musicRepository.getFavoriteSongIds().first().map { it.value }.toSet()
+                } catch (_: Exception) {
+                    emptySet()
+                }
+                val favoriteSongs = songs.filter { it.id.value in favIdSet }.take(10)
+
+                // Made for you: tracks from favorite or recently listened artists not yet in recent history
+                val preferredArtists = (favoriteSongs.map { it.artist } + recentlyPlayed.map { it.artist })
+                    .filter { it.isNotBlank() && it != "Unknown Artist" }
+                    .toSet()
+                val recommendations = if (preferredArtists.isNotEmpty()) {
+                    val recentIds = recentlyPlayed.map { it.id.value }.toSet()
+                    songs.filter { it.artist in preferredArtists && it.id.value !in recentIds }.take(8)
+                } else {
+                    emptyList()
+                }
 
                 val recentlyAdded = songs.sortedByDescending { it.dateAdded }.take(5)
                 // Albums stay intentionally compact on Home; the full
@@ -190,6 +207,8 @@ class HomeViewModel @Inject constructor(
                         totalArtists = artists.size,
                         recentlyAddedSongs = recentlyAdded,
                         recentlyPlayed = recentlyPlayed,
+                        favoriteSongs = favoriteSongs,
+                        recommendations = recommendations,
                         albums = topAlbums,
                         artists = topArtists
                     )

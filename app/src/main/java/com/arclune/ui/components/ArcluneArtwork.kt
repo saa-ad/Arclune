@@ -1,9 +1,7 @@
 package com.arclune.ui.components
 
 import android.net.Uri
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +28,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.theme.ArcluneThemeVariant
+import com.arclune.ui.theme.SketchPlayerHeroFrame
 import com.arclune.ui.theme.SketchStroke
 
 @Composable
@@ -132,45 +131,73 @@ fun PlayerArtwork(
     modifier: Modifier = Modifier,
     isPlaying: Boolean = false
 ) {
+    // Pass 0: canonical artwork spring (frozen MediumBouncy / StiffnessLow).
     val animatedScale = animateFloatAsState(
         targetValue = if (isPlaying) 1.0f else 0.96f,
         animationSpec = if (ArcluneTheme.isReducedMotion)
             tween(0)
         else
-            spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessLow
-            ),
+            ArcluneTheme.motion.springArtwork,
         label = "playerArtworkScale"
     )
+    val isSketchArtwork = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
 
     Box(
         modifier = modifier
             .graphicsLayer {
                 scaleX = animatedScale.value
                 scaleY = animatedScale.value
-                shadowElevation = 28.dp.toPx()
+                // No blur shadow on paper: the ink outline carries the frame.
+                shadowElevation = if (isSketchArtwork) 0f else 28.dp.toPx()
                 shape = RoundedCornerShape(24.dp)
                 clip = true
             }
+            .then(
+                // Sketch gets the illustrated frame smaller artwork already
+                // carries (cheap now that SketchStroke is size-cached).
+                if (isSketchArtwork) {
+                    SketchStroke(color = ArcluneTheme.colors.ink.copy(alpha = 0.6f))
+                } else {
+                    Modifier
+                }
+            )
     ) {
-        ArcluneArtwork(
-            artworkUri = artworkUri,
-            contentDescription = contentDescription,
-            modifier = Modifier
-                .fillMaxSize()
-                .border(
-                    androidx.compose.foundation.BorderStroke(
-                        1.5.dp,
-                        ArcluneTheme.colors.border.copy(alpha = 0.6f)
+        if (isSketchArtwork) {
+            // Hero torn-paper mount: dynamic artwork shows through the
+            // transparent opening of the approved MainPlayerTornPaper raster
+            // (design-sheet Full Player language). No procedural frame.
+            SketchPlayerHeroFrame(
+                modifier = Modifier.fillMaxSize()
+            ) {
+                ArcluneArtwork(
+                    artworkUri = artworkUri,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(24.dp),
+                    iconSize = 80.dp,
+                    targetSize = 1024,
+                    variant = ArtworkVariant.PLAYER_LARGE
+                )
+            }
+        } else {
+            ArcluneArtwork(
+                artworkUri = artworkUri,
+                contentDescription = contentDescription,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        androidx.compose.foundation.BorderStroke(
+                            1.5.dp,
+                            ArcluneTheme.colors.border.copy(alpha = 0.6f)
+                        ),
+                        shape = RoundedCornerShape(24.dp)
                     ),
-                    shape = RoundedCornerShape(24.dp)
-                ),
-            shape = RoundedCornerShape(24.dp),
-            iconSize = 80.dp,
-            targetSize = 1024,
-            variant = ArtworkVariant.PLAYER_LARGE
-        )
+                shape = RoundedCornerShape(24.dp),
+                iconSize = 80.dp,
+                targetSize = 1024,
+                variant = ArtworkVariant.PLAYER_LARGE
+            )
+        }
     }
 }
 
@@ -183,6 +210,8 @@ fun CarouselArtwork(
     onClick: (() -> Unit)? = null
 ) {
     val clickableModifier = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
+    // Paper carries an ink outline instead of a blur shadow.
+    val isSketchCarousel = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
 
     ArcluneArtwork(
         artworkUri = artworkUri,
@@ -190,7 +219,7 @@ fun CarouselArtwork(
         modifier = clickableModifier
             .size(ArcluneTheme.dimensions.artworkCarouselItem)
             .graphicsLayer {
-                shadowElevation = 8.dp.toPx()
+                shadowElevation = if (isSketchCarousel) 0f else 8.dp.toPx()
             },
         shape = ArcluneTheme.shapes.medium,
         iconSize = 40.dp,

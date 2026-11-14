@@ -50,6 +50,38 @@ object TimeUtils {
         return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
     }
 
+    /**
+     * Sums known track durations (milliseconds) for playlist totals.
+     *
+     * Every hydrated playlist item contributes its canonical metadata duration —
+     * downloaded, streamed-only, and favorite tracks alike. Duration is never
+     * derived from local-file existence. Tracks with genuinely unknown durations
+     * (`<= 0` after normalization) are skipped gracefully instead of breaking
+     * the total; nothing is fabricated.
+     */
+    fun sumKnownDurationsMs(durationsMs: List<Long>): Long =
+        durationsMs.sumOf { normalizeDurationMs(it).coerceAtLeast(0L) }
+
+    /**
+     * Formats a playlist total (milliseconds) as "48 min 32 sec", "45 sec",
+     * or "1 hr 5 min". Returns "" when no known duration exists so callers can
+     * fall back to a bare track count.
+     */
+    fun formatTotalDuration(durationMs: Long): String {
+        val normalized = normalizeDurationMs(durationMs)
+        if (normalized <= 0L) return ""
+        val totalSeconds = TimeUnit.MILLISECONDS.toSeconds(normalized)
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return when {
+            hours > 0 && minutes > 0 -> "$hours hr $minutes min"
+            hours > 0 -> "$hours hr"
+            minutes > 0 -> "$minutes min $seconds sec"
+            else -> "$seconds sec"
+        }
+    }
+
     fun formatSize(bytes: Long): String {
         if (bytes <= 0) return "0 B"
         val units = arrayOf("B", "KB", "MB", "GB", "TB")

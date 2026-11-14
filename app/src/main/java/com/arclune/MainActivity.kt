@@ -57,9 +57,26 @@ class MainActivity : ComponentActivity() {
             val themeMode by settingsRepository.themeMode.collectAsStateWithLifecycle(
                 initialValue = ArcluneThemeVariant.CRIMSON.id
             )
+            val isDarkTheme by settingsRepository.isDarkTheme.collectAsStateWithLifecycle(
+                initialValue = true
+            )
+            val hasCompletedOnboarding by settingsRepository.hasCompletedOnboarding.collectAsStateWithLifecycle(
+                initialValue = settingsRepository.isCompletedOnboardingSync()
+            )
             val variant = ArcluneThemeVariant.fromPersisted(themeMode)
-            ArcluneTheme(variant = variant, darkTheme = variant.defaultDarkTheme) {
-                ArcluneNavGraph()
+            val effectiveDark = if (variant == ArcluneThemeVariant.CRIMSON) isDarkTheme else variant.defaultDarkTheme
+            ArcluneTheme(variant = variant, darkTheme = effectiveDark) {
+                if (!hasCompletedOnboarding) {
+                    com.arclune.ui.onboarding.OnboardingScreen(
+                        onFinish = {
+                            lifecycleScope.launch {
+                                settingsRepository.setCompletedOnboarding(true)
+                            }
+                        }
+                    )
+                } else {
+                    ArcluneNavGraph()
+                }
             }
         }
     }

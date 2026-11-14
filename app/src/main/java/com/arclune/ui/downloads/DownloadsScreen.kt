@@ -25,7 +25,7 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
+import com.arclune.ui.components.SongListSkeleton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,6 +34,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,7 +70,8 @@ fun DownloadsScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = ArcluneTheme.colors.primaryBg,
+        // Transparent: shared atmospheric background (NavGraph root) shows through.
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             // Compact centered DOWNLOADS header (Crimson density)
             Box(
@@ -95,9 +97,10 @@ fun DownloadsScreen(
     ) { innerPadding ->
         when {
             uiState.isLoading -> {
-                Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ArcluneTheme.colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(32.dp))
-                }
+                SongListSkeleton(
+                    count = 5,
+                    modifier = Modifier.padding(innerPadding).padding(top = 16.dp)
+                )
             }
             uiState.errorMessage != null -> {
                 Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
@@ -161,12 +164,20 @@ private fun DownloadItemCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val context = LocalContext.current
-            val artworkUri = download.localArtworkUri?.let { Uri.parse(it) }
-                ?: run {
-                    val file = File(context.filesDir, "covers/${download.providerItemId}.jpg")
-                    if (file.exists() && file.isFile && file.length() > 0) Uri.fromFile(file) else null
-                }
-                ?: download.artworkUrl?.let { Uri.parse(it) }
+            // File probe runs once per download identity, not on every
+            // progress-tick recomposition.
+            val artworkUri = remember(
+                download.localArtworkUri,
+                download.providerItemId,
+                download.artworkUrl
+            ) {
+                download.localArtworkUri?.let { Uri.parse(it) }
+                    ?: run {
+                        val file = File(context.filesDir, "covers/${download.providerItemId}.jpg")
+                        if (file.exists() && file.isFile && file.length() > 0) Uri.fromFile(file) else null
+                    }
+                    ?: download.artworkUrl?.let { Uri.parse(it) }
+            }
 
             ArcluneArtwork(
                 artworkUri = artworkUri,
@@ -214,9 +225,9 @@ private fun DownloadItemCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = when (download.status) {
-                            DownloadStatus.QUEUED -> "Queued • ${download.provider}"
-                            DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}% • ${download.provider}" else "Downloading • ${download.provider}"
-                            DownloadStatus.PAUSED -> "Paused • ${download.provider}"
+                            DownloadStatus.QUEUED -> "Queued"
+                            DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}%" else "Downloading"
+                            DownloadStatus.PAUSED -> "Paused"
                             DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
                             DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
                             DownloadStatus.CANCELLED -> "Cancelled"

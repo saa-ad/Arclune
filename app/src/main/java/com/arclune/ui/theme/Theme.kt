@@ -14,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -27,7 +28,7 @@ data class ArcluneThemeConfig(
     val useSketchOutlines: Boolean = false
 )
 
-private val LocalArcluneThemeConfig = staticCompositionLocalOf { ArcluneThemeConfig() }
+private val LocalArcluneThemeConfig = staticCompositionLocalOf { ArcluneThemeConfig(variant = ArcluneThemeVariant.CRIMSON, darkTheme = true) }
 private val LocalArcluneColors = staticCompositionLocalOf { ArcluneColorScheme.CrimsonDark }
 private val LocalArcluneShapes = staticCompositionLocalOf { ArcluneShapes() }
 private val LocalArcluneCornerRadius = staticCompositionLocalOf { ArcluneCornerRadius() }
@@ -153,14 +154,26 @@ fun ArcluneTheme(
     val view = LocalView.current
     val configuration = LocalConfiguration.current
     val windowWidth = configuration.screenWidthDp.dp
-    val adaptiveLayout = ArcluneAdaptiveLayout.create(windowWidth)
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val adaptiveLayout = ArcluneAdaptiveLayout.create(windowWidth, isLandscape)
 
-    // Detect system reduced-motion preference
+    // Detect system reduced-motion preference.
+    // Pass 6: Settings.Global.ANIMATOR_DURATION_SCALE is the platform source
+    // of truth backing Accessibility > "Remove animations" (scale 0 = reduced).
+    // Available since API 17, so no version branching is needed for
+    // minSdk 26..target 35. Compose exposes no built-in reduced-motion
+    // CompositionLocal in this stack, hence this minimal read into the
+    // existing LocalReducedMotion. ArcluneThemeConfig.reducedMotion remains
+    // as a test/instance override (not a user-facing toggle).
+    val context = LocalContext.current
     val systemReducedMotion: Boolean = try {
-        val field = configuration.javaClass.getDeclaredField("animatorDurationScale")
-        field.isAccessible = true
-        val scale = field.getFloat(configuration)
-        scale == 0f
+        ReducedMotionPolicy.isReducedAnimationScale(
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+        )
     } catch (_: Exception) {
         false
     }
@@ -171,8 +184,9 @@ fun ArcluneTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
-                window.statusBarColor = colorScheme.primaryBg.toArgb()
-                window.navigationBarColor = colorScheme.primaryBg.toArgb()
+                // Full edge-to-edge transparent system bars for Android 15 (targetSdk 35) & API 26..34
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
                 WindowCompat.getInsetsController(window, view).apply {
                     isAppearanceLightStatusBars = !darkTheme
                     isAppearanceLightNavigationBars = !darkTheme
@@ -241,6 +255,9 @@ fun ArcluneTheme(
 // Helper extension for easy access to variant-specific colors
 @Composable
 fun ArcluneTheme.getVariantColor(): ArcluneColorScheme = colors
+
+@Composable
+fun ArcluneTheme.isAero(): Boolean = config.variant == ArcluneThemeVariant.AERO
 
 @Composable
 fun ArcluneTheme.isSketch(): Boolean = config.variant == ArcluneThemeVariant.SKETCH

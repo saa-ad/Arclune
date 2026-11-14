@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +20,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -31,8 +37,10 @@ import com.arclune.ui.theme.ArcluneTheme
  * Shared playlist context menu (long-press surfaces).
  *
  * Crimson counterpart to [SongContextMenuDialog]: playlist name header
- * with Open / Rename / Delete rows on the shared [CrimsonDialogShell].
- * All operations delegate to existing ViewModel/repository callbacks.
+ * with Open / Rename / Change cover / Delete rows on the shared
+ * [CrimsonDialogShell]. All operations delegate to existing ViewModel/
+ * repository callbacks. [onChangeCover] is optional so existing callers
+ * without a cover picker keep working unchanged.
  */
 @Composable
 fun PlaylistContextMenuDialog(
@@ -40,17 +48,25 @@ fun PlaylistContextMenuDialog(
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onRename: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onChangeCover: (() -> Unit)? = null
 ) {
     CrimsonDialogShell(
         onDismissRequest = onDismiss,
         title = playlist.name
-    ) {
+    ) { dismiss ->
         Column(modifier = Modifier.fillMaxWidth()) {
+            val contextSubtitle = if (!playlist.subtitle.isNullOrBlank()) {
+                "${playlist.subtitle} • ${playlist.songCount} tracks"
+            } else if (playlist.songCount == 1) {
+                "1 track • Playlist"
+            } else {
+                "${playlist.songCount} tracks • Playlist"
+            }
             Text(
-                text = if (playlist.songCount == 1) "1 track • Playlist" else "${playlist.songCount} tracks • Playlist",
+                text = contextSubtitle,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = ArcluneTheme.colors.textMuted,
+                color = if (playlist.isCurated) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             Spacer(modifier = Modifier.size(4.dp))
@@ -59,26 +75,38 @@ fun PlaylistContextMenuDialog(
                 label = "Open Playlist",
                 onClick = {
                     onOpen()
-                    onDismiss()
+                    dismiss()
                 }
             )
-            PlaylistContextRow(
-                icon = Icons.Outlined.Edit,
-                label = "Rename",
-                onClick = {
-                    onRename()
-                    onDismiss()
+            if (!playlist.isCurated) {
+                PlaylistContextRow(
+                    icon = Icons.Outlined.Edit,
+                    label = "Rename",
+                    onClick = {
+                        onRename()
+                        dismiss()
+                    }
+                )
+                if (onChangeCover != null) {
+                    PlaylistContextRow(
+                        icon = Icons.Outlined.Image,
+                        label = "Change cover",
+                        onClick = {
+                            onChangeCover()
+                            dismiss()
+                        }
+                    )
                 }
-            )
-            PlaylistContextRow(
-                icon = Icons.Outlined.Delete,
-                label = "Delete",
-                destructive = true,
-                onClick = {
-                    onDelete()
-                    onDismiss()
-                }
-            )
+                PlaylistContextRow(
+                    icon = Icons.Outlined.Delete,
+                    label = "Delete",
+                    destructive = true,
+                    onClick = {
+                        onDelete()
+                        dismiss()
+                    }
+                )
+            }
             Spacer(modifier = Modifier.size(8.dp))
         }
     }
@@ -91,10 +119,19 @@ private fun PlaylistContextRow(
     onClick: () -> Unit,
     destructive: Boolean = false
 ) {
+    // Pass 1: single-fire guard — the shell exit keeps the dialog composed
+    // for ~120ms, so a second tap must not re-fire navigation/actions.
+    var fired by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable(onClick = {
+                if (!fired) {
+                    fired = true
+                    onClick()
+                }
+            })
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -130,7 +167,7 @@ fun CrimsonRenamePlaylistDialog(
     CrimsonDialogShell(
         onDismissRequest = onDismiss,
         title = "Rename playlist"
-    ) {
+    ) { dismiss ->
         Column(modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = name,
@@ -160,8 +197,15 @@ fun CrimsonRenamePlaylistDialog(
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PlaylistDialogAction(label = "Cancel", onClick = onDismiss)
-                PlaylistDialogAction(label = "Rename", accent = true, onClick = onConfirm)
+                PlaylistDialogAction(label = "Cancel", onClick = { dismiss() })
+                PlaylistDialogAction(
+                    label = "Rename",
+                    accent = true,
+                    onClick = {
+                        onConfirm()
+                        dismiss()
+                    }
+                )
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Spacer(modifier = Modifier.size(8.dp))
@@ -182,7 +226,7 @@ fun CrimsonDeletePlaylistDialog(
     CrimsonDialogShell(
         onDismissRequest = onDismiss,
         title = "Delete playlist?"
-    ) {
+    ) { dismiss ->
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "\"$playlistName\" will be deleted. Tracks stay in your library.",
@@ -196,8 +240,15 @@ fun CrimsonDeletePlaylistDialog(
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PlaylistDialogAction(label = "Cancel", onClick = onDismiss)
-                PlaylistDialogAction(label = "Delete", destructive = true, onClick = onConfirm)
+                PlaylistDialogAction(label = "Cancel", onClick = { dismiss() })
+                PlaylistDialogAction(
+                    label = "Delete",
+                    destructive = true,
+                    onClick = {
+                        onConfirm()
+                        dismiss()
+                    }
+                )
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Spacer(modifier = Modifier.size(8.dp))
@@ -219,7 +270,7 @@ fun CrimsonCreatePlaylistDialog(
     CrimsonDialogShell(
         onDismissRequest = onDismiss,
         title = "New playlist"
-    ) {
+    ) { dismiss ->
         Column(modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = name,
@@ -248,8 +299,15 @@ fun CrimsonCreatePlaylistDialog(
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PlaylistDialogAction(label = "Cancel", onClick = onDismiss)
-                PlaylistDialogAction(label = "Create", accent = true, onClick = onConfirm)
+                PlaylistDialogAction(label = "Cancel", onClick = { dismiss() })
+                PlaylistDialogAction(
+                    label = "Create",
+                    accent = true,
+                    onClick = {
+                        onConfirm()
+                        dismiss()
+                    }
+                )
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Spacer(modifier = Modifier.size(8.dp))
@@ -264,6 +322,9 @@ private fun PlaylistDialogAction(
     accent: Boolean = false,
     destructive: Boolean = false
 ) {
+    // Pass 1: single-fire guard — the shell exit keeps the dialog composed
+    // for ~120ms, so a second tap must not re-fire create/rename/delete.
+    var fired by remember { mutableStateOf(false) }
     Text(
         text = label,
         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
@@ -274,7 +335,12 @@ private fun PlaylistDialogAction(
         },
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
-            .clickable(onClick = onClick)
+            .clickable(onClick = {
+                if (!fired) {
+                    fired = true
+                    onClick()
+                }
+            })
             .padding(horizontal = 12.dp, vertical = 10.dp)
     )
 }

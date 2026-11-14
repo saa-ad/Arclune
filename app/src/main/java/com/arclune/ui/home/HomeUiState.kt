@@ -12,6 +12,8 @@ data class HomeUiState(
     val totalArtists: Int = 0,
     val recentlyAddedSongs: List<Song> = emptyList(),
     val recentlyPlayed: List<Song> = emptyList(),
+    val favoriteSongs: List<Song> = emptyList(),
+    val recommendations: List<Song> = emptyList(),
     val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList()
 )

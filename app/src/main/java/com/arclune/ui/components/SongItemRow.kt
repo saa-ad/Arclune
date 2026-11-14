@@ -14,18 +14,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -42,8 +46,6 @@ import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.theme.ArcluneThemeVariant
 import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.ArtworkVariant
-import com.arclune.ui.components.ArcluneCard
-import com.arclune.ui.components.CardVariant
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -57,6 +59,8 @@ fun SongItemRow(
     onFavoriteToggle: (() -> Unit)? = null,
     showRemove: Boolean = false,
     onRemove: (() -> Unit)? = null,
+    showAdd: Boolean = false,
+    onAdd: (() -> Unit)? = null,
     isPlaying: Boolean = false,
     isSelected: Boolean = false,
     isDownloaded: Boolean = false,
@@ -73,31 +77,38 @@ fun SongItemRow(
         else -> null
     }
 
-    val backgroundColor: androidx.compose.ui.graphics.Color
-    val borderModifier: androidx.compose.ui.Modifier
-    when {
-        isMissing -> {
-            backgroundColor = ArcluneTheme.colors.error.copy(alpha = 0.1f)
-            borderModifier = Modifier.border(1.dp, ArcluneTheme.colors.error.copy(alpha = 0.5f), rowShape)
+    val treatment = resolveSongRowTreatment(
+        isSketch = isSketch,
+        isPlaying = isPlaying,
+        isSelected = isSelected,
+        isMissing = isMissing,
+        accent = ArcluneTheme.colors.accent,
+        elevatedSurface = ArcluneTheme.colors.elevatedSurface,
+        error = ArcluneTheme.colors.error,
+        inkLine = ArcluneTheme.colors.textMuted
+    )
+    val backgroundColor: androidx.compose.ui.graphics.Color = treatment.backgroundColor
+    val borderModifier: androidx.compose.ui.Modifier =
+        if (treatment.borderColor != null) {
+            Modifier.border(treatment.borderWidth, treatment.borderColor, rowShape)
+        } else {
+            Modifier
         }
-        isPlaying -> {
-            backgroundColor = ArcluneTheme.colors.accent.copy(alpha = 0.08f)
-            borderModifier = Modifier.border(1.5.dp, ArcluneTheme.colors.accent.copy(alpha = 0.6f), rowShape)
-        }
-        isSelected -> {
-            backgroundColor = ArcluneTheme.colors.elevatedSurface.copy(alpha = 0.5f)
-            borderModifier = Modifier
-        }
-        else -> {
-            backgroundColor = androidx.compose.ui.graphics.Color.Transparent
-            borderModifier = Modifier
-        }
-    }
 
+    val rowInteractionSource = remember { MutableInteractionSource() }
     val clickModifier = if (onLongClick != null) {
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        Modifier.combinedClickable(
+            interactionSource = rowInteractionSource,
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
     } else {
-        Modifier.clickable(onClick = onClick)
+        Modifier.clickable(
+            interactionSource = rowInteractionSource,
+            indication = null,
+            onClick = onClick
+        )
     }
 
     val artworkSize = when (variant) {
@@ -113,6 +124,7 @@ fun SongItemRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .crimsonPress(interactionSource = rowInteractionSource, pressedScale = 0.985f)
                 .background(color = backgroundColor, shape = rowShape)
                 .then(borderModifier)
                 .then(clickModifier)
@@ -121,10 +133,10 @@ fun SongItemRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ArcluneTheme.spacing.medium)
         ) {
-            // Artwork
+            // Artwork (decorative within row; TalkBack reads row text)
             ArcluneArtwork(
                 artworkUri = song.artworkUri,
-                contentDescription = "${song.title} artwork",
+                contentDescription = null,
                 modifier = Modifier.size(artworkSize),
                 variant = when (variant) {
                     SongRowVariant.STANDARD -> ArtworkVariant.STANDARD
@@ -187,40 +199,99 @@ fun SongItemRow(
                 )
             }
 
-            // Favorite button
+            // Favorite button (P5-002: Animated Favorite with Spring Bounce & Haptics)
             if (showFavorite && onFavoriteToggle != null) {
-                IconButton(
-                    onClick = onFavoriteToggle,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .semantics { contentDescription = if (isFavorite) "Unfavorite ${song.title}" else "Favorite ${song.title}" }
-                ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        tint = if (isFavorite) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted
-                    )
-                }
+                CrimsonFavoriteButton(
+                    isFavorite = isFavorite,
+                    onToggle = onFavoriteToggle,
+                    contentDescription = if (isFavorite) "Unfavorite ${song.title}" else "Favorite ${song.title}"
+                )
             }
 
-            // Remove button
+            // Remove button (guaranteed 48dp minimum touch bounds)
             if (showRemove && onRemove != null) {
                 IconButton(
                     onClick = onRemove,
                     modifier = Modifier
-                        .size(36.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics { contentDescription = "Remove ${song.title} from playlist" }
                 ) {
                     Icon(imageVector = Icons.Outlined.Close, contentDescription = null, tint = ArcluneTheme.colors.textMuted)
+                }
+            }
+
+            // Add button for recommendations
+            if (showAdd && onAdd != null) {
+                IconButton(
+                    onClick = onAdd,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = "Add ${song.title} to playlist" }
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = ArcluneTheme.colors.accent)
                 }
             }
         }
     }
 
     if (isSketch && variant == SongRowVariant.STANDARD) {
-        ArcluneCard(variant = CardVariant.PAPER, onClick = onClick, content = content)
+        // Sketch rows render directly on the continuous paper background.
+        // A per-row paper card here would clip the texture into rounded
+        // rectangles and stack click handling; selection state is carried
+        // by the line-art border treatment above instead.
+        content()
     } else {
         content()
+    }
+}
+
+/**
+ * Selection/highlight treatment for a song row, as pure data so both
+ * selected and unselected states are unit-testable.
+ *
+ * Layering contract (Sketch): paper texture stays continuous underneath —
+ * highlight is line-art only (graphite/accent border, transparent fill),
+ * never a filled rounded surface that would cut a hole in the paper.
+ * Other themes keep their existing filled washes.
+ */
+internal data class SongRowTreatment(
+    val backgroundColor: androidx.compose.ui.graphics.Color,
+    val borderColor: androidx.compose.ui.graphics.Color?,
+    val borderWidth: androidx.compose.ui.unit.Dp
+)
+
+internal fun resolveSongRowTreatment(
+    isSketch: Boolean,
+    isPlaying: Boolean,
+    isSelected: Boolean,
+    isMissing: Boolean,
+    accent: androidx.compose.ui.graphics.Color,
+    elevatedSurface: androidx.compose.ui.graphics.Color,
+    error: androidx.compose.ui.graphics.Color,
+    inkLine: androidx.compose.ui.graphics.Color
+): SongRowTreatment {
+    val transparent = androidx.compose.ui.graphics.Color.Transparent
+    return when {
+        isMissing -> SongRowTreatment(
+            backgroundColor = if (isSketch) transparent else error.copy(alpha = 0.1f),
+            borderColor = error.copy(alpha = 0.5f),
+            borderWidth = 1.dp
+        )
+        isPlaying -> SongRowTreatment(
+            backgroundColor = if (isSketch) transparent else accent.copy(alpha = 0.08f),
+            borderColor = accent.copy(alpha = 0.6f),
+            borderWidth = 1.5.dp
+        )
+        isSelected -> SongRowTreatment(
+            backgroundColor = if (isSketch) transparent else elevatedSurface.copy(alpha = 0.5f),
+            borderColor = if (isSketch) inkLine.copy(alpha = 0.5f) else null,
+            borderWidth = 1.dp
+        )
+        else -> SongRowTreatment(
+            backgroundColor = transparent,
+            borderColor = null,
+            borderWidth = 0.dp
+        )
     }
 }
 

@@ -14,7 +14,6 @@ import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.repository.SettingsRepository
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
-import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerState
@@ -128,7 +127,8 @@ class LyricsComponentTest {
             queueManager = queueManager,
             getLyricsUseCase = GetLyricsUseCase(fakeRepo),
             visualizerController = fakeVisualizerController(),
-            recordHistoryUseCase = fakeRecordHistoryUseCase(),
+            persistStreamedSongUseCase = fakePersistStreamedSongUseCase(fakeHistoryMusicRepository()),
+            songDownloadHelper = fakeSongDownloadHelper(),
             toggleFavoriteUseCase = fakeToggleFavoriteUseCase(),
             observeIsFavoriteUseCase = fakeObserveIsFavoriteUseCase(),
             settingsRepository = fakeSettingsRepository(),
@@ -168,7 +168,8 @@ class LyricsComponentTest {
             queueManager = queueManager,
             getLyricsUseCase = GetLyricsUseCase(fakeRepo),
             visualizerController = fakeVisualizerController(),
-            recordHistoryUseCase = fakeRecordHistoryUseCase(),
+            persistStreamedSongUseCase = fakePersistStreamedSongUseCase(fakeHistoryMusicRepository()),
+            songDownloadHelper = fakeSongDownloadHelper(),
             toggleFavoriteUseCase = fakeToggleFavoriteUseCase(),
             observeIsFavoriteUseCase = fakeObserveIsFavoriteUseCase(),
             settingsRepository = fakeSettingsRepository(),
@@ -213,7 +214,8 @@ class LyricsComponentTest {
             trackId: String,
             title: String,
             artist: String,
-            durationMs: Long
+            durationMs: Long,
+            provider: String?
         ): LyricsState {
             lastResolvedTrack = ProviderTrack(
                 providerId = "",
@@ -264,8 +266,7 @@ class LyricsComponentTest {
         override fun release() {}
     }
 
-    private fun fakeRecordHistoryUseCase() = RecordPlaybackHistoryUseCase(
-        object : MusicRepository {
+    private fun fakeHistoryMusicRepository() = object : MusicRepository {
             override fun getSongs() = flowOf(emptyList<Song>())
             override fun getAlbums() = flowOf(emptyList<com.arclune.domain.model.Album>())
             override fun getArtists() = flowOf(emptyList<com.arclune.domain.model.Artist>())
@@ -286,7 +287,6 @@ class LyricsComponentTest {
             override suspend fun recordRecentlyPlayed(songId: MediaId) {}
             override suspend fun clearHistory() {}
         }
-    )
 
     private fun fakeToggleFavoriteUseCase() = ToggleFavoriteUseCase(
         object : MusicRepository {

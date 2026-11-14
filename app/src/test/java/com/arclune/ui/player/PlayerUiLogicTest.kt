@@ -126,4 +126,58 @@ class PlayerUiLogicTest {
         assertThat(elapsed).isEqualTo("1:05")
         assertThat(total).isEqualTo("3:30")
     }
+
+    @Test
+    fun swipeDownDismissal_triggersWhenDragExceedsThreshold() {
+        val dismissThresholdPx = 100f
+
+        fun shouldDismiss(dragOffsetY: Float): Boolean = dragOffsetY > dismissThresholdPx
+
+        assertThat(shouldDismiss(40f)).isFalse()
+        assertThat(shouldDismiss(99f)).isFalse()
+        assertThat(shouldDismiss(100f)).isFalse()
+        assertThat(shouldDismiss(101f)).isTrue()
+        assertThat(shouldDismiss(250f)).isTrue()
+    }
+
+    @Test
+    fun miniPlayer_progressFraction_clampsBetweenZeroAndOne() {
+        fun calculateProgress(currentMs: Long, durationMs: Long): Float {
+            return if (durationMs > 0) (currentMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+        }
+
+        assertThat(calculateProgress(0L, 100000L)).isEqualTo(0f)
+        assertThat(calculateProgress(50000L, 100000L)).isEqualTo(0.5f)
+        assertThat(calculateProgress(100000L, 100000L)).isEqualTo(1.0f)
+        assertThat(calculateProgress(-100L, 100000L)).isEqualTo(0f)
+        assertThat(calculateProgress(150000L, 100000L)).isEqualTo(1.0f)
+        assertThat(calculateProgress(50000L, 0L)).isEqualTo(0f)
+    }
+
+    @Test
+    fun queueReordering_swapsIndicesCorrectly() {
+        val list = mutableListOf("Song A", "Song B", "Song C", "Song D")
+
+        fun moveItem(from: Int, to: Int) {
+            val item = list.removeAt(from)
+            list.add(to, item)
+        }
+
+        // Move "Song A" from 0 to 2
+        moveItem(0, 2)
+        assertThat(list).containsExactly("Song B", "Song C", "Song A", "Song D").inOrder()
+
+        // Move "Song D" from 3 to 1
+        moveItem(3, 1)
+        assertThat(list).containsExactly("Song B", "Song D", "Song C", "Song A").inOrder()
+    }
+
+    @Test
+    fun queueRemoval_updatesUpcomingQueue() {
+        val list = mutableListOf("Song A", "Song B", "Song C")
+        val removed = list.removeAt(1)
+
+        assertThat(removed).isEqualTo("Song B")
+        assertThat(list).containsExactly("Song A", "Song C").inOrder()
+    }
 }

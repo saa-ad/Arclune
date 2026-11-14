@@ -8,9 +8,10 @@ import com.arclune.domain.model.SongSource
 import com.arclune.domain.repository.LyricsRepository
 import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.repository.SettingsRepository
+import com.arclune.data.sources.SavedProviderTrackDataSource
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
-import com.arclune.domain.usecase.RecordPlaybackHistoryUseCase
+import com.arclune.domain.usecase.PersistStreamedSongUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerState
@@ -118,10 +119,11 @@ class PlaybackHistoryViewModelTest {
             QueueManager(),
             fakeLyricsUseCase(),
             fakeVisualizer(),
-            RecordPlaybackHistoryUseCase(historyRepo),
+            fakePersistStreamedSongUseCase(historyRepo),
             ToggleFavoriteUseCase(historyRepo),
             ObserveIsFavoriteUseCase(historyRepo),
-            fakeSettingsRepository()
+            fakeSettingsRepository(),
+            fakeSongDownloadHelper()
         )
     }
 
@@ -175,5 +177,93 @@ class PlaybackHistoryViewModelTest {
         fakeController.push(PlaybackState(currentSong = null, isPlaying = true))
         advanceUntilIdle()
         assertThat(historyRepo.recorded).isEmpty()
+    }
+
+    @Test
+    fun history_previewSong_neverRecorded() = runTest(testDispatcher) {
+        val preview = Song(
+            MediaId("preview:itunes:1"), "Title", "Artist", "Album", 30000L,
+            SongSource.PREVIEW, dummyUri
+        )
+        fakeController.push(PlaybackState(currentSong = preview, isPlaying = true))
+        advanceUntilIdle()
+        assertThat(historyRepo.recorded).isEmpty()
+    }
+
+    /**
+     * Isolated fixtures: the setUp ViewModel also observes [fakeController],
+     * so streamed tests use a fresh controller + repo to assert exactly what
+     * one playback observer records.
+     */
+    private fun streamedViewModel(
+        controller: FakeController,
+        repo: FakeHistoryRepo,
+        savedTracks: SavedProviderTrackDataSource
+    ): MainPlayerViewModel = MainPlayerViewModel(
+        controller,
+        QueueManager(),
+        fakeLyricsUseCase(),
+        fakeVisualizer(),
+        PersistStreamedSongUseCase(savedTracks, repo),
+        ToggleFavoriteUseCase(repo),
+        ObserveIsFavoriteUseCase(repo),
+        fakeSettingsRepository(),
+        fakeSongDownloadHelper()
+    )
+
+    private fun streamSong() = Song(
+        MediaId("full:jamendo:j1"), "Jam Track", "Artist", "Album", 180000L,
+        SongSource.ARCLUNE_DOWNLOAD, dummyUri,
+        providerId = "jamendo", providerTrackId = "j1"
+    )
+
+    @Test
+    fun history_streamedSong_persistsMetadataAndRecordsStableSavedId() = runTest(testDispatcher) {
+        val controller = FakeController()
+        val repo = FakeHistoryRepo()
+        val savedTracks = Mockito.mock(SavedProviderTrackDataSource::class.java)
+        wheneverSavedTrack(savedTracks, 42L)
+        streamedViewModel(controller, repo, savedTracks)
+
+        controller.push(PlaybackState(currentSong = streamSong(), isPlaying = true))
+        advanceUntilIdle()
+
+        // Metadata persisted once; history recorded under the stable id so
+        // Recently Played / Artist / Album resolve like downloaded songs.
+        assertThat(repo.recorded).containsExactly("saved_42")
+        Mockito.verify(savedTracks).saveTrack(
+            org.mockito.kotlin.argThat {
+                providerId == "jamendo" && providerTrackId == "j1" && title == "Jam Track"
+            }
+        )
+    }
+
+    @Test
+    fun history_replayedStream_recordsSameStableId() = runTest(testDispatcher) {
+        val controller = FakeController()
+        val repo = FakeHistoryRepo()
+        val savedTracks = Mockito.mock(SavedProviderTrackDataSource::class.java)
+        wheneverSavedTrack(savedTracks, 42L)
+        streamedViewModel(controller, repo, savedTracks)
+
+        val other = makeSong("9")
+        controller.push(PlaybackState(currentSong = streamSong(), isPlaying = true))
+        advanceUntilIdle()
+        controller.push(PlaybackState(currentSong = other, isPlaying = true))
+        advanceUntilIdle()
+        controller.push(PlaybackState(currentSong = streamSong(), isPlaying = true))
+        advanceUntilIdle()
+
+        // Same stable id on replay — history GROUPs by id, so no duplicates.
+        assertThat(repo.recorded).containsExactly("saved_42", "9", "saved_42").inOrder()
+    }
+
+    private suspend fun wheneverSavedTrack(
+        savedTracks: SavedProviderTrackDataSource,
+        id: Long
+    ) {
+        org.mockito.kotlin.whenever(
+            savedTracks.saveTrack(org.mockito.kotlin.any())
+        ).thenReturn(id)
     }
 }
