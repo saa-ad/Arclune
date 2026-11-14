@@ -548,6 +548,15 @@ class MetadataLyricsFallbackTest {
                 albumName: String?,
                 durationSeconds: Int?
             ): LyricsState = result
+
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> =
+                result.toCandidates(
+                    providerId = LrcLibLyricsProvider.ID,
+                    title = metadata.title,
+                    artist = metadata.artist,
+                    durationMs = metadata.durationMs,
+                    providerConfidence = 0.8f
+                )
         }
     }
 

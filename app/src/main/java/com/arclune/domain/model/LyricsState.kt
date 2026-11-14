@@ -14,6 +14,11 @@ sealed class LyricsState {
     data class Plain(val text: String) : LyricsState()
     object Unavailable : LyricsState()
     object NotFound : LyricsState()
+
+    // Rich retrieval states for transparent user feedback
+    data class Searching(val message: String = "Searching for lyrics...") : LyricsState()
+    data class TryingAnotherSource(val providerName: String, val message: String = "Trying $providerName...") : LyricsState()
+    data class TemporarilyUnavailable(val message: String = "Lyrics temporarily unavailable") : LyricsState()
 }
 
 /**

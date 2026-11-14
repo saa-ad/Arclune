@@ -28,7 +28,9 @@ open class OvhLyricsProvider @Inject constructor(
     okHttpClient: OkHttpClient,
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
-) {
+) : LyricsProvider {
+
+    override val id: String = ID
 
     private val client: OkHttpClient = okHttpClient.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -58,6 +60,7 @@ open class OvhLyricsProvider @Inject constructor(
     internal var baseUrl: String = DEFAULT_BASE_URL
 
     companion object {
+        const val ID = "ovh"
         const val DEFAULT_BASE_URL = "https://api.lyrics.ovh/v1"
         private const val USER_AGENT = "Arclune/1.0"
     }
@@ -111,8 +114,35 @@ open class OvhLyricsProvider @Inject constructor(
                     LyricsState.Unavailable
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             LyricsState.Unavailable
+        }
+    }
+
+    override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
+        return try {
+            val variants = metadata.searchVariants().take(2)
+            for ((t, a) in variants) {
+                val state = getLyrics(artist = a, title = t)
+                // lyrics.ovh returns only a "lyrics" string: no track title,
+                // artist, or duration. Never echo the query as the result's
+                // identity (see YouTubeMusicSearchLyricsProvider.search).
+                val candidates = state.toCandidates(
+                    providerId = id,
+                    title = "",
+                    artist = "",
+                    durationMs = 0L,
+                    providerConfidence = 0.45f
+                ).map { it.copy(diagnostics = it.diagnostics + ("identity" to "unverified")) }
+                if (candidates.isNotEmpty()) return candidates
+            }
+            emptyList()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 }

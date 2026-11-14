@@ -39,7 +39,9 @@ open class NetEaseLyricsProvider @Inject constructor(
     okHttpClient: OkHttpClient,
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
-) {
+) : LyricsProvider {
+
+    override val id: String = ID
 
     // Fast-fail client (capped at 4s timeout so waterfall does not hang UI)
     private val client: OkHttpClient = okHttpClient.newBuilder()
@@ -77,6 +79,7 @@ open class NetEaseLyricsProvider @Inject constructor(
     internal var lyricBaseUrl: String = DEFAULT_LYRIC_URL
 
     companion object {
+        const val ID = "netease"
         const val DEFAULT_SEARCH_URL = "https://music.163.com/api/search/get/web?csrf_token="
         const val FALLBACK_SEARCH_URL = "https://music.163.com/api/search/get"
         const val DEFAULT_LYRIC_URL = "https://music.163.com/api/song/lyric"
@@ -131,12 +134,141 @@ open class NetEaseLyricsProvider @Inject constructor(
             } else {
                 LyricsState.Unavailable
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: IOException) {
             LyricsState.Unavailable
         } catch (_: HttpException) {
             LyricsState.Unavailable
         } catch (_: Exception) {
             LyricsState.Unavailable
+        }
+    }
+
+    override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> =
+        withContext(ioDispatcher) {
+            try {
+                val variants = metadata.searchVariants().take(2)
+                for ((t, a) in variants) {
+                    val query = if (a.isNotBlank() && t.isNotBlank()) "$t $a" else t.ifEmpty { a }
+                    if (query.isBlank()) continue
+                    val hit = searchSongHit(query) ?: continue
+                    val lrcContent = fetchLrcContent(hit.id) ?: continue
+                    val syncedLines = parseLrc(lrcContent)
+                    if (syncedLines.isEmpty()) continue
+                    // Provider-reported identity (not the query) so validation can
+                    // reject wrong-song responses.
+                    val hasWords = syncedLines.any { it.words.isNotEmpty() }
+                    return@withContext listOf(
+                        LyricsCandidate(
+                            providerId = id,
+                            providerTrackId = hit.id.toString(),
+                            title = hit.name.ifBlank { t },
+                            artist = hit.artist.ifBlank { a },
+                            durationMs = hit.durationMs.takeIf { it > 0 } ?: metadata.durationMs,
+                            rawLyrics = lrcContent,
+                            format = if (hasWords) LyricsCandidateFormat.SYNCED_WORD
+                            else LyricsCandidateFormat.SYNCED_LINE,
+                            providerConfidence = 0.75f
+                        )
+                    )
+                }
+                emptyList()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    internal data class NetEaseSongHit(
+        val id: Long,
+        val name: String,
+        val artist: String,
+        val durationMs: Long
+    )
+
+    /**
+     * Search hit with provider-reported identity. [searchSongId] behavior is
+     * preserved via delegation for backward compatibility.
+     */
+    internal fun searchSongHit(query: String): NetEaseSongHit? {
+        val formBody = FormBody.Builder()
+            .add("s", query)
+            .add("type", "1")
+            .add("offset", "0")
+            .add("limit", "1")
+            .build()
+
+        fun post(url: String): NetEaseSongHit? {
+            val request = Request.Builder()
+                .url(url)
+                .post(formBody)
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", REFERER)
+                .header("Cookie", COOKIE)
+                .build()
+            return try {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return null
+                    val bodyString = response.body?.string() ?: return null
+                    val root = gson.fromJson(bodyString, JsonObject::class.java) ?: return null
+                    extractSongHit(root)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                null
+            } catch (_: HttpException) {
+                null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        return post(searchBaseUrl) ?: if (searchBaseUrl != FALLBACK_SEARCH_URL) {
+            try {
+                post(FALLBACK_SEARCH_URL)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+    }
+
+    internal fun extractSongHit(root: JsonObject): NetEaseSongHit? {
+        return try {
+            val resultElem = root.get("result")
+            if (resultElem == null || !resultElem.isJsonObject) return null
+            val result = resultElem.asJsonObject
+            val songs = result.getAsJsonArray("songs") ?: return null
+            if (songs.size() == 0) return null
+            val firstSong = songs[0].asJsonObject ?: return null
+            val idElem = firstSong.get("id") ?: return null
+            val songId = if (idElem.isJsonPrimitive) idElem.asLong else return null
+            val name = firstSong.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            var artist = ""
+            try {
+                val artists = firstSong.getAsJsonArray("artists")
+                if (artists != null && artists.size() > 0) {
+                    artist = artists.mapNotNull {
+                        it.asJsonObject?.get("name")?.takeIf { p -> p.isJsonPrimitive }?.asString?.trim()
+                    }.filter { it.isNotEmpty() }.joinToString(", ")
+                }
+            } catch (_: Exception) {
+            }
+            // NetEase song duration is reported in milliseconds.
+            val durationMs = try {
+                firstSong.get("duration")?.asLong ?: 0L
+            } catch (_: Exception) {
+                0L
+            }
+            NetEaseSongHit(songId, name, artist, durationMs.coerceAtLeast(0L))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 

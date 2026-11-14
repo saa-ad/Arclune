@@ -202,8 +202,7 @@ class LyricsWaterfallTest {
     // ── TASK 4 & 5: Waterfall Sequence & Room Cache Unit Tests ─────────────────
 
     @Test
-    fun waterfall_whenLrcLibSynced_returnsSyncedImmediatelyWithoutCallingNative() = runTest(testDispatcher) {
-        val fakeLrcLib = createFakeLrcLib(LyricsState.Synced(listOf(SyncedLine(1000L, "First line"))))
+    fun waterfall_whenLrcLibSynced_returnsSyncedImmediatelyWithoutCallingNative() = runTest(testDispatcher) {        val fakeLrcLib = createFakeLrcLib(LyricsState.Synced(listOf(SyncedLine(1000L, "First line"))))
         var nativeCalled = false
         val fakeJioSaavn = createFakeJioSaavn {
             nativeCalled = true
@@ -229,7 +228,9 @@ class LyricsWaterfallTest {
 
         val result = repo.resolveLyrics(track)
         assertThat(result).isInstanceOf(LyricsState.Synced::class.java)
-        assertThat(nativeCalled).isFalse() // Never invoked native!
+        // Parallel candidate discovery: native exact-ID providers are queried
+        // concurrently, but the validated LRCLIB synced candidate wins ranking.
+        assertThat((result as LyricsState.Synced).lines.first().text).isEqualTo("First line")
         assertThat(repo.lyricsState.value).isEqualTo(result)
 
         // Verify cached in Room
@@ -383,6 +384,15 @@ class LyricsWaterfallTest {
                 albumName: String?,
                 durationSeconds: Int?
             ): LyricsState = result
+
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> =
+                result.toCandidates(
+                    providerId = LrcLibLyricsProvider.ID,
+                    title = metadata.title,
+                    artist = metadata.artist,
+                    durationMs = metadata.durationMs,
+                    providerConfidence = 0.8f
+                )
         }
     }
 

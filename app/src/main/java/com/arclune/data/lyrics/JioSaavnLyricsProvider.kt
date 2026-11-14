@@ -28,7 +28,9 @@ open class JioSaavnLyricsProvider @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
-) {
+) : LyricsProvider {
+
+    override val id: String = ID
 
     // Secondary test constructors
     constructor() : this(
@@ -53,6 +55,7 @@ open class JioSaavnLyricsProvider @Inject constructor(
     internal var nativeBaseUrl: String = DEFAULT_NATIVE_BASE_URL
 
     companion object {
+        const val ID = "jiosaavn"
         const val DEFAULT_WRAPPER_BASE_URL = "http://10.0.2.2:8080"
         const val DEFAULT_NATIVE_BASE_URL = "https://www.jiosaavn.com/api.php"
         private const val USER_AGENT = "Arclune/1.0"
@@ -80,6 +83,38 @@ open class JioSaavnLyricsProvider @Inject constructor(
         }
 
         LyricsState.Unavailable
+    }
+
+    /**
+     * Exact-ID candidate lookup. Only fires when the track carries a
+     * JioSaavn provider id (search optimization); never a blind text search.
+     *
+     * Phase 1.4: the provider gate is strict — a null/foreign provider never
+     * reaches the lyrics API. Otherwise any non-blank track id (e.g. a device
+     * song id) would query lyrics for an unrelated id, and the echoed
+     * identity would validate vacuously as the requested song.
+     */
+    override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
+        return try {
+            val trackId = metadata.providerTrackId?.takeIf { it.isNotBlank() }
+                ?: return emptyList()
+            if (!metadata.provider.equals("jiosaavn", ignoreCase = true) &&
+                !metadata.provider.equals("jio", ignoreCase = true)
+            ) return emptyList()
+            val state = getLyrics(trackId)
+            state.toCandidates(
+                providerId = id,
+                title = metadata.title,
+                artist = metadata.artist,
+                durationMs = metadata.durationMs,
+                providerTrackId = trackId,
+                providerConfidence = 0.7f
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun queryWrapperEndpoint(trackId: String): String? {

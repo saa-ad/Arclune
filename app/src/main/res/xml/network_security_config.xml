@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      Phase 10B Scoped Cleartext Exception:
+      KuGou's legacy mobile CDN (mobilecdn.kugou.com / m.kugou.com) only serves lyrics
+      over plain HTTP (their HTTPS certificate is self-signed/invalid).
+      Cleartext is strictly isolated to these exact domains and never enabled globally.
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">mobilecdn.kugou.com</domain>
+        <domain includeSubdomains="false">m.kugou.com</domain>
+    </domain-config>
+</network-security-config>

@@ -32,7 +32,9 @@ open class YouTubeMusicSearchLyricsProvider @Inject constructor(
     okHttpClient: OkHttpClient,
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
-) {
+) : LyricsProvider {
+
+    override val id: String = ID
 
     private val client: OkHttpClient = okHttpClient.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -64,6 +66,7 @@ open class YouTubeMusicSearchLyricsProvider @Inject constructor(
     internal var browseBaseUrl: String = DEFAULT_BROWSE_URL
 
     companion object {
+        const val ID = "ytm"
         const val DEFAULT_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search"
         const val DEFAULT_NEXT_URL = "https://music.youtube.com/youtubei/v1/next"
         const val DEFAULT_BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse"
@@ -106,8 +109,41 @@ open class YouTubeMusicSearchLyricsProvider @Inject constructor(
             // ── Step 3 (Browse): Parse lyrics from browse endpoint ────────────
             val lyricsResult = fetchLyricsFromBrowse(browseId)
             return@withContext lyricsResult
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             LyricsState.Unavailable
+        }
+    }
+
+    override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
+        return try {
+            val variants = metadata.searchVariants().take(1)
+            for ((t, a) in variants) {
+                val state = getLyrics(title = t, artist = a)
+                // The YTM browse payload carries NO track identity (no title,
+                // artist, or duration of the returned lyrics). The candidate
+                // must NOT echo the query as its identity: that would make
+                // validation compare the query against itself and accept a
+                // wrong-song/desynchronized LRC trivially. Identity stays
+                // blank (unverified) and duration unknown; the validator caps
+                // such candidates so they lose to verified lyrics and serve
+                // as fallback only. Confidence is unchanged so the pinned
+                // YTM-before-OVH order among unverified fallbacks is kept.
+                val candidates = state.toCandidates(
+                    providerId = id,
+                    title = "",
+                    artist = "",
+                    durationMs = 0L,
+                    providerConfidence = 0.55f
+                ).map { it.copy(diagnostics = it.diagnostics + ("identity" to "unverified")) }
+                if (candidates.isNotEmpty()) return candidates
+            }
+            emptyList()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 

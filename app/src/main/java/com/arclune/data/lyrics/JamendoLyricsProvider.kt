@@ -27,7 +27,9 @@ open class JamendoLyricsProvider @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
-) {
+) : LyricsProvider {
+
+    override val id: String = ID
 
     // Test constructors
     constructor() : this(
@@ -52,6 +54,7 @@ open class JamendoLyricsProvider @Inject constructor(
     internal var baseUrl: String = BASE_URL
 
     companion object {
+        const val ID = "jamendo"
         const val BASE_URL = "https://api.jamendo.com/v3.0/tracks/"
         private const val USER_AGENT = "Arclune/1.0"
     }
@@ -111,8 +114,39 @@ open class JamendoLyricsProvider @Inject constructor(
                     LyricsState.Unavailable
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             LyricsState.Unavailable
+        }
+    }
+
+    /**
+     * Exact-ID candidate lookup for Jamendo tracks only.
+     *
+     * Phase 1.4: strict provider gate (see JioSaavnLyricsProvider) — a
+     * null/foreign provider never reaches the tracks API, so a device song
+     * id can never return (and validate as) another track's lyrics.
+     */
+    override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
+        return try {
+            val trackId = metadata.providerTrackId?.takeIf { it.isNotBlank() }
+                ?: return emptyList()
+            if (!metadata.provider.equals("jamendo", ignoreCase = true)
+            ) return emptyList()
+            val state = getLyrics(trackId)
+            state.toCandidates(
+                providerId = id,
+                title = metadata.title,
+                artist = metadata.artist,
+                durationMs = metadata.durationMs,
+                providerTrackId = trackId,
+                providerConfidence = 0.7f
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 }

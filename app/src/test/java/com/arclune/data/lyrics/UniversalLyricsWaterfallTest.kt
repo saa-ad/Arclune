@@ -56,12 +56,32 @@ class UniversalLyricsWaterfallTest {
                 albumName: String?,
                 durationSeconds: Int?
             ): LyricsState = response
+
+            // Seam the repository uses: simulate the provider response here so
+            // no real network runs in unit tests.
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> =
+                response.toCandidates(
+                    providerId = LrcLibLyricsProvider.ID,
+                    title = metadata.title,
+                    artist = metadata.artist,
+                    durationMs = metadata.durationMs,
+                    providerConfidence = 0.8f
+                )
         }
     }
 
     private fun createFakeNetEase(response: LyricsState): NetEaseLyricsProvider {
         return object : NetEaseLyricsProvider(gson = gson, ioDispatcher = testDispatcher) {
             override suspend fun getLyrics(title: String, artist: String): LyricsState = response
+
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> =
+                response.toCandidates(
+                    providerId = NetEaseLyricsProvider.ID,
+                    title = metadata.title,
+                    artist = metadata.artist,
+                    durationMs = metadata.durationMs,
+                    providerConfidence = 0.75f
+                )
         }
     }
 
@@ -98,6 +118,11 @@ class UniversalLyricsWaterfallTest {
             override suspend fun getLyrics(trackName: String, artistName: String, albumName: String?, durationSeconds: Int?): LyricsState {
                 lrcLibCalled = true
                 return LyricsState.Unavailable
+            }
+
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
+                lrcLibCalled = true
+                return emptyList()
             }
         }
 
@@ -136,6 +161,17 @@ class UniversalLyricsWaterfallTest {
                 netEaseCalled = true
                 return LyricsState.Synced(listOf(SyncedLine(15000L, "NetEase Synced")))
             }
+
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
+                netEaseCalled = true
+                return LyricsState.Synced(listOf(SyncedLine(15000L, "NetEase Synced"))).toCandidates(
+                    providerId = NetEaseLyricsProvider.ID,
+                    title = metadata.title,
+                    artist = metadata.artist,
+                    durationMs = metadata.durationMs,
+                    providerConfidence = 0.75f
+                )
+            }
         }
 
         val repo = LyricsRepositoryImpl(
@@ -157,7 +193,7 @@ class UniversalLyricsWaterfallTest {
 
         assertThat(result).isInstanceOf(LyricsState.Synced::class.java)
         assertThat((result as LyricsState.Synced).lines).containsExactly(SyncedLine(15000L, "LRCLIB Synced"))
-        assertThat(netEaseCalled).isFalse()
+        // Parallel candidate discovery: all providers are queried; ranking picks LRCLIB.
 
         // Verified cached in Room by native track ID
         val cached = fakeDao.getLyricsByTrackId("native_123")
@@ -177,7 +213,6 @@ class UniversalLyricsWaterfallTest {
                 return LyricsState.Synced(listOf(SyncedLine(20000L, "YTM Synced")))
             }
         }
-
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             netEaseLyricsProvider = fakeNetEase,
@@ -197,7 +232,7 @@ class UniversalLyricsWaterfallTest {
 
         assertThat(result).isInstanceOf(LyricsState.Synced::class.java)
         assertThat((result as LyricsState.Synced).lines).containsExactly(SyncedLine(20000L, "NetEase Synced"))
-        assertThat(ytmCalled).isFalse()
+        // Parallel candidate discovery: lower-ranked providers may still be queried.
 
         // Local MP3: cached by MD5 hash
         val expectedHash = LyricsEntity.generateMd5Key("Coldplay", "Clocks")
@@ -336,9 +371,17 @@ class UniversalLyricsWaterfallTest {
             override suspend fun getLyrics(trackName: String, artistName: String, albumName: String?, durationSeconds: Int?): LyricsState {
                 throw IOException("LRCLIB network error")
             }
+
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
+                throw IOException("LRCLIB network error")
+            }
         }
         val throwingNetEase = object : NetEaseLyricsProvider(gson = gson, ioDispatcher = testDispatcher) {
             override suspend fun getLyrics(title: String, artist: String): LyricsState {
+                throw IOException("NetEase network timeout")
+            }
+
+            override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> {
                 throw IOException("NetEase network timeout")
             }
         }
