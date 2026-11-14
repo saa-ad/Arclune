@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { decryptMediaUrl, selectBitrateUrl, upgradeArtworkUrl } from '../utils/crypto';
 import { cleanHtmlText } from '../utils/htmlEntities';
 import { JioSaavnProvider } from '../providers/JioSaavnProvider';
+import { KuGouProvider } from '../providers/KuGouProvider';
+import { NetEaseProvider } from '../providers/NetEaseProvider';
 import { ProviderRegistry } from '../providers/ProviderRegistry';
 import { createApp } from '../app';
 
@@ -137,8 +139,11 @@ test('REST App: GET /providers lists active providers', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/providers`);
     assert.equal(res.status, 200);
     const list = await res.json() as any[];
-    assert.equal(list.length, 1);
-    assert.equal(list[0].providerId, 'jiosaavn');
+    assert.equal(list.length, 3);
+    const ids = list.map(p => p.providerId);
+    assert.ok(ids.includes('jiosaavn'));
+    assert.ok(ids.includes('kugou'));
+    assert.ok(ids.includes('netease'));
   } finally {
     server.close();
   }
@@ -174,4 +179,18 @@ test('REST App: GET /search returns 404 when unknown provider requested', async 
   } finally {
     server.close();
   }
+});
+
+test('KuGouProvider: initializes and exposes contract', () => {
+  const provider = new KuGouProvider();
+  assert.equal(provider.providerId, 'kugou');
+  assert.equal(provider.providerName, 'KuGou Music');
+  assert.deepEqual(provider.supportedCapabilities, ['SEARCH', 'METADATA', 'STREAM']);
+});
+
+test('NetEaseProvider: initializes and exposes contract', () => {
+  const provider = new NetEaseProvider();
+  assert.equal(provider.providerId, 'netease');
+  assert.equal(provider.providerName, 'NetEase Cloud Music');
+  assert.deepEqual(provider.supportedCapabilities, ['SEARCH', 'METADATA', 'STREAM']);
 });

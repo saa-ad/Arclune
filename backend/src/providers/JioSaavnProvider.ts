@@ -15,6 +15,43 @@ export class JioSaavnProvider implements BaseMusicProvider {
   };
 
   /**
+   * Resilient upstream fetch with 8s timeout, exponential backoff, and retries on cold/transient TCP/TLS failures.
+   */
+  private async fetchWithRetry(url: string, maxAttempts: number = 3): Promise<Response> {
+    let lastError: any = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await fetch(url, {
+          headers: this.defaultHeaders,
+          signal: AbortSignal.timeout(8000)
+        });
+        return response;
+      } catch (err: any) {
+        lastError = err;
+        const causeCode = (err?.cause as any)?.code || (err?.cause as any)?.message || '';
+        const isTransient =
+          err.name === 'TimeoutError' ||
+          err.name === 'AbortError' ||
+          err.message?.includes('fetch failed') ||
+          causeCode.includes('ECONNRESET') ||
+          causeCode.includes('ETIMEDOUT') ||
+          causeCode.includes('UND_ERR_CONNECT_TIMEOUT');
+
+        if (attempt < maxAttempts && isTransient) {
+          const delay = attempt * 500;
+          console.warn(`[JioSaavnProvider] Upstream request attempt ${attempt} failed (${err.message}${causeCode ? ` - ${causeCode}` : ''}). Retrying in ${delay}ms...`);
+          await new Promise(res => setTimeout(res, delay));
+        } else {
+          break;
+        }
+      }
+    }
+
+    throw lastError;
+  }
+
+  /**
    * Search JioSaavn catalog and return normalized ProviderTracks with streamUri resolved.
    */
   async search(query: string, limit: number = 20): Promise<ProviderTrack[]> {
@@ -34,9 +71,7 @@ export class JioSaavnProvider implements BaseMusicProvider {
     url.searchParams.set('q', query.trim());
 
     try {
-      const response = await fetch(url.toString(), {
-        headers: this.defaultHeaders
-      });
+      const response = await this.fetchWithRetry(url.toString());
 
       if (!response.ok) {
         throw new Error(`Upstream JioSaavn search returned HTTP ${response.status}`);
@@ -48,7 +83,8 @@ export class JioSaavnProvider implements BaseMusicProvider {
 
       return rawResults.map((raw: any) => this.mapToProviderTrack(raw));
     } catch (err: any) {
-      console.error(`[JioSaavnProvider] Search error for query "${query}":`, err.message);
+      const cause = (err?.cause as any)?.code || (err?.cause as any)?.message || '';
+      console.error(`[JioSaavnProvider] Search error for query "${query}":`, err.message, cause ? `(Cause: ${cause})` : '');
       return [];
     }
   }
@@ -68,9 +104,7 @@ export class JioSaavnProvider implements BaseMusicProvider {
     url.searchParams.set('ctx', 'web6dot0');
 
     try {
-      const response = await fetch(url.toString(), {
-        headers: this.defaultHeaders
-      });
+      const response = await this.fetchWithRetry(url.toString());
 
       if (!response.ok) {
         throw new Error(`Upstream JioSaavn song.getDetails returned HTTP ${response.status}`);
@@ -88,7 +122,8 @@ export class JioSaavnProvider implements BaseMusicProvider {
 
       return rawSong ? this.mapToProviderTrack(rawSong) : null;
     } catch (err: any) {
-      console.error(`[JioSaavnProvider] getTrack error for id "${trackId}":`, err.message);
+      const cause = (err?.cause as any)?.code || (err?.cause as any)?.message || '';
+      console.error(`[JioSaavnProvider] getTrack error for id "${trackId}":`, err.message, cause ? `(Cause: ${cause})` : '');
       return null;
     }
   }

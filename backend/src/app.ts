@@ -2,14 +2,18 @@ import express, { Request, Response } from 'express';
 import cors from 'cors';
 import { ProviderRegistry } from './providers/ProviderRegistry';
 import { JioSaavnProvider } from './providers/JioSaavnProvider';
+import { KuGouProvider } from './providers/KuGouProvider';
+import { NetEaseProvider } from './providers/NetEaseProvider';
 
 export function createApp(registry?: ProviderRegistry): express.Application {
   const app = express();
   const providerRegistry = registry || new ProviderRegistry();
 
-  // If no providers registered yet, register standard JioSaavnProvider
+  // If no providers registered yet, register standard backend providers
   if (providerRegistry.list().length === 0) {
     providerRegistry.register(new JioSaavnProvider());
+    providerRegistry.register(new KuGouProvider());
+    providerRegistry.register(new NetEaseProvider());
   }
 
   app.use(cors());
