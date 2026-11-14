@@ -4,4 +4,18 @@
         <item name="android:navigationBarColor">@color/arclune_primary_bg</item>
         <item name="android:windowBackground">@color/arclune_primary_bg</item>
     </style>
+
+    <!-- Cold-start window: static Arclune brand mark on Midnight.
+        This is the native Android 12+ starting window (system-rendered from
+        theme attributes before any app code runs): windowSplashScreenBackground
+        paints Midnight, windowSplashScreenAnimatedIcon centers the static
+        symbol above. The splash exits on the first Compose frame (no keep
+        condition): zero added delay, and the Compose planetary cinematic is
+        the next visual. Text cannot be expressed in splash drawables, so the
+        tip/card copy intentionally does NOT live here. -->
+    <style name="Theme.Arclune.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/arclune_primary_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/arclune_splash_icon</item>
+        <item name="postSplashScreenTheme">@style/Theme.Arclune</item>
+    </style>
 </resources>

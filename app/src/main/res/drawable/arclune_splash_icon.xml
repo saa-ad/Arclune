@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ARCLUNE — Static starting-window mark (native Android layer).
+
+    Rendered by the system inside the Android 12+ starting window via
+    Theme.Arclune.Starting / windowSplashScreenAnimatedIcon, BEFORE any app
+    code or Compose frame exists. Static resource only: the splash API
+    accepts colors and drawables (paths/shapes/bitmaps) — no drawable type
+    can render text, so no tip line can live here without a pre-rendered
+    bitmap. This stays an honest static brand mark: Midnight comes from
+    windowSplashScreenBackground, the symbol below is geometry only.
+
+    Geometry mirrors the canonical symbol (crescent arc + stylized 'A' +
+    four-point star, crimson-on-Midnight language from Brand.png). Compact
+    and centered, so it survives the platform's centered, size-constrained,
+    circle-maskable icon slot on API 31–35. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer Crescent / Orbital Arc -->
+    <path
+        android:pathData="M 37.67,40.33 C 44.00,33.00 52.67,29.33 59.67,29.33 C 73.33,29.33 84.00,41.00 84.00,53.33 C 84.00,58.67 82.33,63.33 80.00,66.67 C 81.33,62.67 82.00,58.00 82.00,53.33 C 82.00,43.00 72.67,32.00 59.67,32.00 C 52.00,32.00 44.00,35.67 37.67,40.33 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="37.67"
+                android:startY="29.33"
+                android:endX="84.00"
+                android:endY="66.67"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFF4D6D" />
+                <item android:offset="0.45" android:color="#FFFF2A55" />
+                <item android:offset="0.85" android:color="#FF8B0F1A" />
+                <item android:offset="1.0" android:color="#FF3A0A12" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized A Body -->
+    <path
+        android:pathData="M 52.00,41.67 C 50.67,48.33 44.67,60.33 38.00,69.67 C 32.67,77.00 28.00,78.00 24.00,78.67 C 28.00,77.67 31.33,76.33 34.67,74.67 C 40.67,66.67 46.67,57.67 51.33,50.33 C 52.00,49.33 52.67,49.33 53.00,50.33 C 55.00,53.67 60.00,64.33 66.67,74.67 C 69.33,76.33 71.67,77.67 74.33,78.67 C 70.33,76.33 64.67,67.00 59.33,57.00 C 55.00,49.00 52.67,43.67 52.00,41.67 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="52.00"
+                android:startY="41.67"
+                android:endX="38.00"
+                android:endY="78.67"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFF4D6D" />
+                <item android:offset="0.35" android:color="#FFFF2A55" />
+                <item android:offset="0.75" android:color="#FF8B0F1A" />
+                <item android:offset="1.0" android:color="#FF22060B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Stylized A Left Facet Highlight -->
+    <path
+        android:pathData="M 52.00,41.67 C 50.00,49.67 44.67,61.00 35.33,73.67 C 37.33,70.33 41.33,64.33 45.33,58.33 C 49.33,50.33 51.33,45.00 52.00,41.67 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="52.00"
+                android:startY="41.67"
+                android:endX="35.33"
+                android:endY="73.67"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#E6F5EDE9" />
+                <item android:offset="0.4" android:color="#FFFF4D6D" />
+                <item android:offset="1.0" android:color="#998B0F1A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Four-Point Celestial Star -->
+    <path
+        android:fillColor="#FFF5EDE9"
+        android:pathData="M 63.33,45.33 C 63.33,49.23 61.58,51.33 58.33,51.33 C 61.58,51.33 63.33,53.43 63.33,57.33 C 63.33,53.43 65.08,51.33 68.33,51.33 C 65.08,51.33 63.33,49.23 63.33,45.33 Z" />
+
+</vector>
