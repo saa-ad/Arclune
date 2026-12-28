@@ -1,91 +1,94 @@
 # ARCLUNE
 
-ARCLUNE is an offline-first Android music player focused on:
-- Local device music playback
-- Synchronized lyrics (.lrc)
-- Real-time audio visualization
-- Playlists, favorites, and listening history
-- Clean, minimal, atmospheric dark UI
-- Zero advertisements & no unnecessary network dependency
-- Optimized performance for low/mid-range Android hardware
+> **Latest Test Release — [`Arclune-V3`](https://github.com/shamshir-ke-abba/Arclune/releases/tag/Arclune-V3)**
+>
+> Download APK: [`arclune-redesigned-v2.0.0-vc2-playlist-bookmarks-debug.apk`](https://github.com/shamshir-ke-abba/Arclune/releases/download/Arclune-V3/arclune-redesigned-v2.0.0-vc2-playlist-bookmarks-debug.apk) (~37.7 MB • `com.arclune.redesigned` • `v2.0.0`, versionCode `2`)
+>
+> Installs side-by-side with the stable `com.arclune` build.
+
+ARCLUNE is an offline-first Android music player built with Jetpack Compose, Material 3, Media3/ExoPlayer, Room, and Hilt, accompanied by an optional web client in [`web/`](web/).
 
 ---
 
-## Architecture Overview
+## Key Features
 
-ARCLUNE is built following Clean Architecture + MVVM principles, adhering strictly to modern Android architecture standards.
+- **Unified Local Library** — Device music (MediaStore) and ARCLUNE downloads share one unified library with deduplication and offline-first playback.
+- **Immersive Collection Screens** — Artwork-tinted atmospheric backdrops and smooth scroll-linked collapsing headers shared across **Album Detail**, **Artist Detail**, and **Playlist Detail** (with reduced-motion support).
+- **Playlists & Curated Collections** — Create, rename, delete, set custom covers, auto-generate collages, add songs, reorder tracks (persisted in Room), bookmark playlists, and get playlist-aware recommendations. Curated gift playlists remain clearly separated from personal playlists.
+- **Unified Bookmarks** — Single Room-backed source of truth (`bookmarks`, DB v14) covering **Songs, Albums, Artists, and Playlists** with deduplication, accurate live counts (`All`, `Songs`, `Albums`, `Artists`, `Playlists`), sorting (`Recently bookmarked`, `Alphabetical`, `Recently released`), and offline metadata fallback.
+- **Discover & Search** — Provider-prioritized search ranking (YouTube Music > JioSaavn > secondary providers > Apple Music preview), playability filtering so confirmed-unplayable results are excluded, preview indicators, download eligibility gating, and search history.
+- **Your Activity Dashboard** — Real listening history insights including total listening time, tracks played, daily activity strip, **Most Played Playlist** with playback provenance (`playlistId`), recently played rail, top songs/artists podiums, and top albums.
+- **Synchronized Lyrics** — `.lrc` parsing, synchronized playback tracking, timing offset adjustment, and immersive lyrics view.
+- **Real-Time Audio Visualizer** — FFT spectrum analyzer with buffer reuse and reactive Canvas rendering.
+- **Adaptive Settings & UI** — Responsive single-column layout on narrow phones and paired side-by-side cards on wider/landscape screens, preserving full touch-target accessibility.
+
+---
+
+## Navigation
+
+Primary 4-tab bottom navigation:
+1. **Home** — Personalized overview, quick resume, recent music, and local recommendations.
+2. **Discover** — Search, landing collections, and playlists.
+3. **Library** — Songs, Albums, Artists, Downloads, Playlists, and **Bookmarks**.
+4. **Activity** — Listening statistics, history, and Most Played Playlist.
+
+Secondary destinations include **Playlist Detail**, **Album Detail**, **Artist Detail**, **Bookmarks**, **Playlists**, **Downloads**, **Settings**, **About**, and the expandable **Full Player** sheet.
+
+---
+
+## Architecture
 
 ```
 Compose UI  ──>  ViewModel  ──>  Domain UseCases  ──>  Repositories  ──>  Data Sources (MediaStore, Room, DataStore)
      │                                                     │
      ▼                                                     ▼
-PlaybackController ──> MediaController ──> MediaSession ──> PlaybackService ──> ExoPlayer
+PlaybackController ──> MediaController ──> MediaSession ──> ArclunePlaybackService ──> ExoPlayer
 ```
 
-### Core Architecture Layers
+### Module Structure (`app/src/main/java/com/arclune/`)
+- **`core/`** — Dispatchers, `Result`, value classes (`MediaId`), permission helpers, and pure utilities (`TimeUtils`).
+- **`data/`** — Room database (`ArcluneDatabase` v14 with migrations `1→2` through `13→14`), DAOs, MediaStore/download/saved-track data sources, catalog providers, and repository implementations.
+- **`domain/`** — Pure Kotlin models (`Song`, `Album`, `Artist`, `Playlist`, `BookmarkModels`, `PlaybackState`), search ranking & playability filtering, recommendation engine, repository interfaces, and use cases.
+- **`playback/`** — `PlaybackController`, `PlaybackResolutionCoordinator`, and `ArclunePlaybackService` (sole owner of `ExoPlayer` and `MediaSession`).
+- **`ui/`** — Jetpack Compose screens and ViewModels (`home`, `discover`, `library`, `playlists`, `bookmarks`, `activity`, `player`, `downloads`, `settings`, `navigation`, `components`, `theme`).
 
-1. **`core/`**
-   - **`common/`**: `Result<T>`, Dispatchers (`@Dispatcher(ArcluneDispatchers.IO)`), and global constants.
-   - **`coroutine/`**: `@ApplicationScope` supervisor scope for long-lived application tasks.
-   - **`model/`**: Value classes and core wrappers (`MediaId`, `Artwork`, `TimeRange`).
-   - **`platform/`**: Contextual permission management (`PermissionManager`, `AndroidVersion`).
-   - **`util/`**: Pure utility helpers (`TimeUtils`, `FileUtils`, `UriUtils`).
-
-2. **`domain/`**
-   - **`model/`**: Pure Kotlin models (`Song`, `Album`, `Artist`, `Playlist`, `LyricsLine`, `PlaybackState`, `RepeatMode`, `ShuffleState`, `VisualizerFrame`, `DiscoverResult`, `DownloadState`, `SongSource`).
-   - **`repository/`**: Abstractions for data access (`MusicRepository`, `LyricsRepository`, `SettingsRepository`).
-
-3. **`playback/`**
-   - Application-level playback interface (`PlaybackController`). ExoPlayer is strictly encapsulated within the background service and never instantiated in Compose UI.
-
-4. **`ui/`**
-   - **`theme/`**: Design tokens (`Color.kt`, `Type.kt`, `Spacing.kt`, `Theme.kt`) derived directly from the ARCLUNE Master Design Sheet.
-   - **`navigation/`**: Multi-destination navigation graph (`ArcluneNavGraph.kt`, `Routes.kt`) supporting bottom navigation across Home, Library, Discover, and Downloads, plus Player, Settings, and Search destinations.
-   - **`components/`**: Reusable UI components including `EmptyState` and `MiniPlayer`.
-   - **`home/`**, **`library/`**, **`discover/`**, **`downloads/`**, **`player/`**, **`search/`**, **`settings/`**: Modular MVVM screens and ViewModels.
+### Other Directories
+- **`web/`** — ARCLUNE Web client implementation and docs.
+- **`backend/`** — Supporting backend services.
+- **`debugAPK/`** — Phase-specific debug APK workflow for manual device playtesting.
+- **`docs/`** — Engineering audits, implementation reports, and release checklists.
 
 ---
 
-## Visual Design Language
-
-ARCLUNE's visual identity is derived directly from the **ARCLUNE Master Design Sheet**:
-- **Palette**: Dark atmospheric surfaces (`#101010` primary background, `#1C1C1D` secondary surface, `#262528` elevated surface) with restrained Twilight Blue accent (`#00A7D4`).
-- **Typography**: Geometric, light/medium typography hierarchy with ample negative space.
-- **Iconography**: Thin-line minimal icons.
-- **Empty States**: Elegant, informative states with contextual icons and clear guidance.
-
----
-
-## Build & Setup
+## Build & Test
 
 ### Prerequisites
 - JDK 17 or 21
-- Android SDK (API 35, Build Tools 35.0.0)
+- Android SDK (API 35, `minSdk 26`)
 - Gradle 8.13 (Gradle Wrapper included)
 
-### Building the Project
+### Commands
 ```bash
+# Build debug APK
 ./gradlew assembleDebug
-```
 
-### Running Unit Tests
-```bash
+# Run all unit tests
 ./gradlew testDebugUnitTest
+
+# Install debug build via ADB
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
 
-## Development Roadmap
+## Test Release Installation
 
-- **Phase 1: Foundation** (Completed: Gradle, Hilt, Theme, Navigation, Domain Models, Unit Tests)
-- **Phase 2: Local Music Library** (MediaStore, Permissions, Audio Metadata, Artwork)
-- **Phase 3: Playback Engine** (Media3, ExoPlayer, MediaSession, Background Playback)
-- **Phase 4: Main Player UI** (Atmospheric Player, Artwork, Scrubber, Controls)
-- **Phase 5: Offline Lyrics** (LRC Parsing, Synchronized Display, Time Offset)
-- **Phase 6: Real-time Visualizer** (AudioFX Visualizer, FFT Buffer Reuse, Canvas Rendering)
-- **Phase 7: Personal Library** (Room Database, Favorites, Playlists, History)
-- **Phase 10: Full Offline Mode** (Seamless unification of downloaded and local media)
-- **Phase 11: Performance Engineering** (Lazy loading, frame sampling, memory profiling)
-- **Phase 12: Reliability & Edge Cases** (Corrupt media, permission revocation, process death)
-- **Phase 13: Final UI/UX Polish** (Transitions, accessibility, dark & light themes)
-- **Phase 14: Release** (R8/ProGuard, signed release artifacts)
+1. Open the [`Arclune-V3` release page](https://github.com/shamshir-ke-abba/Arclune/releases/tag/Arclune-V3) on your Android device (or download the APK directly).
+2. Install `arclune-redesigned-v2.0.0-vc2-playlist-bookmarks-debug.apk` (allow *Install unknown apps* if prompted).
+3. Because the debug application ID is `com.arclune.redesigned`, it will not overwrite a stable `com.arclune` installation.
+
+---
+
+## Licenses
+
+See [`LICENSE`](LICENSE) and [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
