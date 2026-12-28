@@ -1,3 +1,9 @@
+/*
+ * Copyright (C) 2026 Arclune Contributors
+ * Media3 ResolvingDataSource, OkHttpDataSource, CacheDataSource, chunked subrange,
+ * and 403/410 cache invalidation adapted from BeatWave v6.1.1 & vivi-music (GPL-3.0).
+ * Licensed under the GNU General Public License v3.0 (GPL-3.0).
+ */
 package com.arclune.playback.service
 
 import android.app.PendingIntent
@@ -9,15 +15,23 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.arclune.MainActivity
+import com.arclune.domain.model.RepeatMode
 import com.arclune.playback.AudioSessionBroadcaster
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -28,8 +42,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 private const val TAG = "ArclunePlaybackService"
@@ -41,13 +59,47 @@ class ArclunePlaybackService : MediaSessionService() {
     @Inject lateinit var audioSessionBroadcaster: AudioSessionBroadcaster
     @Inject lateinit var visualizerController: com.arclune.domain.visualizer.VisualizerController
     @Inject lateinit var settingsRepository: com.arclune.domain.repository.SettingsRepository
+    @Inject lateinit var queueManager: com.arclune.playback.queue.QueueManager
+    @Inject lateinit var ytmStreamResolver: com.arclune.data.discovery.ytm.YouTubeMusicStreamResolver
 
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var playbackCache: SimpleCache? = null
+    private var cacheDatabaseProvider: StandaloneDatabaseProvider? = null
+    private var mediaOkHttpClient: okhttp3.OkHttpClient? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sessionMonitorJob: Job? = null
-    @Volatile private var configuredCrossfadeMs: Int = 0
+    private var widgetRefreshJob: Job? = null
+    @Volatile private var isVisualizerEnabledPref: Boolean = true
+
+    private fun updateWidgets() {
+        val mediaId = player?.currentMediaItem?.mediaId
+        if (mediaId != null) {
+            val index = queueManager.findSongIndexById(mediaId)
+            if (index >= 0 && index != queueManager.currentIndex) {
+                queueManager.setCurrentIndex(index)
+            }
+        }
+        val currentSong = mediaId?.let { queueManager.getSongByMediaId(it) } ?: queueManager.currentSong
+        val isPlaying = player?.isPlaying ?: false
+        val positionMs = player?.currentPosition ?: 0L
+        val durationMs = player?.duration?.takeIf { it > 0 } ?: (currentSong?.durationMs ?: 0L)
+        val repeatMode = when (player?.repeatMode) {
+            Player.REPEAT_MODE_ALL -> RepeatMode.REPEAT_ALL
+            Player.REPEAT_MODE_ONE -> RepeatMode.REPEAT_ONE
+            else -> RepeatMode.OFF
+        }
+        val upcoming = queueManager.getUpcomingTracks(3, repeatMode)
+        com.arclune.ui.widget.ArcluneWidgetUpdater.updateAllWidgets(
+            this,
+            currentSong,
+            isPlaying,
+            positionMs,
+            durationMs,
+            upcoming
+        )
+    }
 
     /**
      * Primary audio session listener via Player.Listener.
@@ -64,12 +116,15 @@ class ArclunePlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             Log.d(TAG, "onPlaybackStateChanged → $playbackState")
             checkAndUpdateSessionId("onPlaybackStateChanged($playbackState)")
+            updateWidgets()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             Log.d(TAG, "onIsPlayingChanged → $isPlaying")
             checkAndUpdateSessionId("onIsPlayingChanged($isPlaying)")
             visualizerController.setPlaying(isPlaying)
+            updateWidgets()
+            scheduleWidgetPcmFollowUp(isPlaying)
             if (isPlaying) {
                 startSessionIdMonitor()
             } else {
@@ -81,6 +136,10 @@ class ArclunePlaybackService : MediaSessionService() {
             Log.d(TAG, "onMediaItemTransition → reason=$reason")
             checkAndUpdateSessionId("onMediaItemTransition")
             visualizerController.onTrackChanged()
+            updateWidgets()
+            if (player?.isPlaying == true) {
+                scheduleWidgetPcmFollowUp(true)
+            }
 
             // Non-overlapping gapless playback: maintain full volume steadily across transitions
             val activePlayer = player
@@ -98,18 +157,13 @@ class ArclunePlaybackService : MediaSessionService() {
             // never display pre-seek audio as though it belongs to the new position.
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 visualizerController.onSeek()
+                updateWidgets()
+                if (player?.isPlaying == true) {
+                    scheduleWidgetPcmFollowUp(true)
+                }
             }
         }
 
-        override fun onPlayerError(error: PlaybackException) {
-            logPlaybackFailure("audioSessionListener", error)
-        }
-    }
-
-    /**
-     * Dedicated error listener logging playback failures with HTTP code and error details to ARCLUNE_PLAYBACK.
-     */
-    private val playbackErrorListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
             logPlaybackFailure("Player.Listener", error)
         }
@@ -130,13 +184,6 @@ class ArclunePlaybackService : MediaSessionService() {
                 stopSessionIdMonitor()
             }
         }
-
-        override fun onPlayerError(
-            eventTime: AnalyticsListener.EventTime,
-            error: PlaybackException
-        ) {
-            logPlaybackFailure("AnalyticsListener", error)
-        }
     }
 
     private fun logPlaybackFailure(source: String, error: PlaybackException) {
@@ -148,6 +195,15 @@ class ArclunePlaybackService : MediaSessionService() {
                 break
             }
             cause = cause.cause
+        }
+        if (httpResponseCode == 403 || httpResponseCode == 410 || httpResponseCode == 416) {
+            val activeUri = player?.currentMediaItem?.localConfiguration?.uri
+            val videoId = ytmStreamResolver.parseVideoId(activeUri)
+            if (videoId != null) {
+                Log.w(TAG, "Invalidating expired/forbidden YTM stream for videoId=$videoId (HTTP $httpResponseCode)")
+                ytmStreamResolver.invalidate(videoId)
+                runCatching { playbackCache?.removeResource("ytm:$videoId") }
+            }
         }
         Log.e(
             "ARCLUNE_PLAYBACK",
@@ -165,13 +221,62 @@ class ArclunePlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        // Media sources require standard Desktop Chrome User-Agent to prevent HTTP 403 Forbidden.
-        // ccMixter's content server blocks hotlinked requests without a Referer.
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-            .setDefaultRequestProperties(mapOf("Referer" to "https://ccmixter.org/"))
-        val mediaSourceFactory =
-            DefaultMediaSourceFactory(DefaultDataSource.Factory(this, httpFactory))
+        // BeatWave/Media3 DataSource pipeline: OkHttpDataSource -> SimpleCache (100 MB) -> ResolvingDataSource
+        // with 10 MB chunked subranges for YouTube Music streams and isolated cache separation from downloads.
+        val mediaOkHttpClient = okhttp3.OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(10, 5, java.util.concurrent.TimeUnit.MINUTES))
+            .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build().also { mediaOkHttpClient = it }
+        val okHttpFactory = OkHttpDataSource.Factory(mediaOkHttpClient)
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0")
+        val dbProvider = StandaloneDatabaseProvider(this).also { cacheDatabaseProvider = it }
+        val streamCacheDir = java.io.File(cacheDir, "playback_stream_cache")
+        val streamCache = SimpleCache(
+            streamCacheDir,
+            LeastRecentlyUsedCacheEvictor(PLAYBACK_STREAM_CACHE_BYTES),
+            dbProvider
+        ).also { playbackCache = it }
+        val upstreamDefaultFactory = DefaultDataSource.Factory(this, okHttpFactory)
+        val cacheFactory = CacheDataSource.Factory()
+            .setCache(streamCache)
+            .setUpstreamDataSourceFactory(upstreamDefaultFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val resolvingFactory = ResolvingDataSource.Factory(cacheFactory) { dataSpec ->
+            val scheme = dataSpec.uri.scheme?.lowercase()
+            if (scheme == "file" || scheme == "content") {
+                return@Factory dataSpec
+            }
+            val ytmVideoId = ytmStreamResolver.parseVideoId(dataSpec.uri)
+            if (ytmVideoId != null) {
+                val resolved = ytmStreamResolver.resolveBlocking(ytmVideoId)
+                    ?: throw java.io.IOException("Unable to resolve YouTube Music audio stream for $ytmVideoId")
+                val headers = dataSpec.httpRequestHeaders.toMutableMap()
+                headers["User-Agent"] = resolved.userAgent
+                headers.remove("Referer")
+                headers.remove("Cookie")
+                return@Factory dataSpec.buildUpon()
+                    .setUri(android.net.Uri.parse(resolved.url))
+                    .setKey("ytm:$ytmVideoId")
+                    .setHttpRequestHeaders(headers)
+                    .build()
+                    .subrange(dataSpec.uriPositionOffset, YTM_CHUNK_LENGTH)
+            }
+            val host = dataSpec.uri.host?.lowercase().orEmpty()
+            if (host == "ccmixter.org" || host.endsWith(".ccmixter.org")) {
+                val headers = dataSpec.httpRequestHeaders.toMutableMap()
+                headers.putIfAbsent("Referer", "https://ccmixter.org/")
+                dataSpec.buildUpon().setHttpRequestHeaders(headers).build()
+            } else {
+                dataSpec
+            }
+        }
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+        val mediaSourceFactory = DefaultMediaSourceFactory(resolvingFactory, extractorsFactory)
 
         // Configure AudioSink with TeeAudioProcessor for direct decoded PCM analysis
         val audioSinkBuilder = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(this)
@@ -202,7 +307,6 @@ class ArclunePlaybackService : MediaSessionService() {
         exoPlayer.setWakeMode(C.WAKE_MODE_LOCAL)
 
         exoPlayer.addListener(audioSessionListener)
-        exoPlayer.addListener(playbackErrorListener)
         exoPlayer.addAnalyticsListener(analyticsListener)
 
         val initialSessionId = exoPlayer.audioSessionId
@@ -213,10 +317,26 @@ class ArclunePlaybackService : MediaSessionService() {
 
         player = exoPlayer
 
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val channel = android.app.NotificationChannel(
+                com.arclune.core.common.Constants.PLAYBACK_NOTIFICATION_CHANNEL_ID,
+                "Playback",
+                android.app.NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Arclune playback controls"
+                setShowBadge(false)
+            }
+            val notificationManager = getSystemService(android.app.NotificationManager::class.java)
+            notificationManager?.createNotificationChannel(channel)
+        }
+
         val sessionActivityPendingIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                action = com.arclune.ui.player.PlayerExpansionHub.ACTION_EXPAND_PLAYER
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -227,10 +347,78 @@ class ArclunePlaybackService : MediaSessionService() {
 
         serviceScope.launch {
             try {
-                settingsRepository.crossfadeDurationMs.collect { duration ->
-                    configuredCrossfadeMs = duration
+                queueManager.queueFlow.collect {
+                    updateWidgets()
                 }
             } catch (_: Exception) {}
+        }
+
+        serviceScope.launch {
+            try {
+                settingsRepository.isVisualizerEnabled
+                    .distinctUntilChanged()
+                    .collect { enabled ->
+                        val changed = isVisualizerEnabledPref != enabled
+                        isVisualizerEnabledPref = enabled
+                        if (changed) {
+                            updateWidgets()
+                            if (enabled && player?.isPlaying == true) {
+                                scheduleWidgetPcmFollowUp(true)
+                            }
+                        }
+                    }
+            } catch (_: Exception) {}
+        }
+
+        serviceScope.launch {
+            try {
+                settingsRepository.themeMode
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect {
+                        updateWidgets()
+                    }
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Captures the first genuine post-transition PCM visualizer snapshot for home-screen widgets
+     * (since initial play/transition callbacks fire before ExoPlayer processes an audible buffer)
+     * and performs coarse interactive-only updates so RemoteViews stay current without polling overhead.
+     */
+    private fun scheduleWidgetPcmFollowUp(isPlayingNow: Boolean) {
+        widgetRefreshJob?.cancel()
+        if (!isPlayingNow) {
+            widgetRefreshJob = null
+            return
+        }
+        widgetRefreshJob = serviceScope.launch {
+            if (!com.arclune.ui.widget.ArcluneWidgetUpdater.hasActiveWidgets(this@ArclunePlaybackService)) {
+                return@launch
+            }
+            if (isVisualizerEnabledPref) {
+                val firstSignal = withTimeoutOrNull(900L) {
+                    visualizerController.visualizerState.firstOrNull { state ->
+                        state.isActive &&
+                            com.arclune.ui.visualizer.SpectrumRibbonDesign.hasMeaningfulSignal(state.bands)
+                    }
+                }
+                if (firstSignal != null && player?.isPlaying == true) {
+                    delay(60L)
+                    updateWidgets()
+                }
+            }
+            val powerManager = getSystemService(android.os.PowerManager::class.java)
+            while (isActive && player?.isPlaying == true) {
+                delay(4_000L)
+                if (!com.arclune.ui.widget.ArcluneWidgetUpdater.hasActiveWidgets(this@ArclunePlaybackService)) {
+                    break
+                }
+                if (powerManager?.isInteractive != false) {
+                    updateWidgets()
+                }
+            }
         }
     }
 
@@ -287,14 +475,11 @@ class ArclunePlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
+        widgetRefreshJob?.cancel()
+        widgetRefreshJob = null
         visualizerController.release()
         stopSessionIdMonitor()
         serviceScope.cancel()
-        try {
-            player?.removeListener(playbackErrorListener)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to remove playback error listener", e)
-        }
         try {
             player?.removeListener(audioSessionListener)
         } catch (e: Exception) {
@@ -324,8 +509,26 @@ class ArclunePlaybackService : MediaSessionService() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to release media session", e)
         }
+        try {
+            playbackCache?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to release playback stream cache", e)
+        } finally {
+            playbackCache = null
+            cacheDatabaseProvider = null
+        }
+        mediaOkHttpClient?.let { client ->
+            runCatching { client.connectionPool.evictAll() }
+            runCatching { client.dispatcher.executorService.shutdown() }
+        }
+        mediaOkHttpClient = null
         audioSessionBroadcaster.onSessionId(0)
         super.onDestroy()
+    }
+
+    private companion object {
+        const val PLAYBACK_STREAM_CACHE_BYTES = 100L * 1024L * 1024L
+        const val YTM_CHUNK_LENGTH = 10L * 1024L * 1024L
     }
 
     private class MediaSessionCallback : MediaSession.Callback {

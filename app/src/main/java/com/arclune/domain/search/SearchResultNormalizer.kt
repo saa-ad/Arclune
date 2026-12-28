@@ -31,13 +31,13 @@ class SearchResultNormalizer @Inject constructor(
 
     fun normalize(item: DiscoveryItem): NormalizedSearchResult {
         val normTitle = SearchQueryNormalizer.normalizeString(item.title)
-        val titleTokens = if (normTitle.isNotBlank()) normTitle.split(" ").filter { it.isNotBlank() } else emptyList()
+        val titleTokens = SearchQueryNormalizer.tokenize(normTitle)
 
         val normArtist = SearchQueryNormalizer.normalizeString(item.artist)
-        val artistTokens = if (normArtist.isNotBlank()) normArtist.split(" ").filter { it.isNotBlank() } else emptyList()
+        val artistTokens = SearchQueryNormalizer.tokenize(normArtist)
 
         val normAlbum = SearchQueryNormalizer.normalizeString(item.album)
-        val albumTokens = if (normAlbum.isNotBlank()) normAlbum.split(" ").filter { it.isNotBlank() } else emptyList()
+        val albumTokens = SearchQueryNormalizer.tokenize(normAlbum)
 
         return NormalizedSearchResult(
             originalItem = item,

@@ -2,6 +2,7 @@ package com.arclune.ui.downloads
 
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.Download
+import com.arclune.domain.model.DownloadUnavailableException
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongDownloadMenuState
 import com.arclune.domain.model.songDownloadMenuState
@@ -20,6 +21,12 @@ import javax.inject.Inject
  * retries failed/cancelled rows — a second tap can never start a duplicate
  * download. Streamed playback is untouched.
  */
+data class SongDownloadResult(
+    val started: Boolean,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null
+)
+
 class SongDownloadHelper @Inject constructor(
     private val observeDownloadsUseCase: ObserveDownloadsUseCase,
     private val enqueueDownloadUseCase: EnqueueDownloadUseCase
@@ -36,13 +43,42 @@ class SongDownloadHelper @Inject constructor(
      * has no provider identity or the item is not downloadable; the existing
      * pipeline resolves capability from the provider. Never throws.
      */
-    suspend fun download(song: Song): Boolean {
-        val item: DiscoveryItem = song.toDownloadDiscoveryItem() ?: return false
+    suspend fun download(song: Song): Boolean = downloadWithResult(song).started
+
+    suspend fun downloadWithResult(song: Song): SongDownloadResult {
+        val item: DiscoveryItem = song.toDownloadDiscoveryItem()
+            ?: return SongDownloadResult(false, "This track cannot be downloaded.")
+        return downloadDiscoveryItemWithResult(item)
+    }
+
+    /**
+     * Starts (or retries) a download directly from a rich [DiscoveryItem],
+     * preserving all canonical provider identity and catalogue metadata in [DiscoveryItem.extra].
+     */
+    suspend fun downloadDiscoveryItem(item: DiscoveryItem): Boolean =
+        downloadDiscoveryItemWithResult(item).started
+
+    suspend fun downloadDiscoveryItemWithResult(item: DiscoveryItem): SongDownloadResult {
         return try {
             enqueueDownloadUseCase(item)
-            true
+            SongDownloadResult(started = true)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: DownloadUnavailableException) {
+            SongDownloadResult(
+                started = false,
+                errorMessage = e.userMessage
+            )
+        } catch (_: IllegalArgumentException) {
+            SongDownloadResult(
+                started = false,
+                errorMessage = "This track is not currently available for offline download."
+            )
         } catch (_: Exception) {
-            false
+            SongDownloadResult(
+                started = false,
+                errorMessage = "Unable to start download. Please try again."
+            )
         }
     }
 }

@@ -27,6 +27,25 @@ export const ARCLUNE_THEME = {
       peak: '#FF758F'
     }
   },
+  // Semantic cross-theme tokens resolving authoritative CSS custom properties
+  semantic: {
+    brandPrimary: 'var(--color-brand-primary)',
+    brandAccent: 'var(--color-brand-accent)',
+    brandContainer: 'var(--color-brand-container)',
+    brandPeak: 'var(--color-brand-peak)',
+    brandGlow: 'var(--color-brand-glow)',
+    surfaceBase: 'var(--color-surface-base)',
+    surfaceSecondary: 'var(--color-surface-secondary)',
+    surfaceElevated: 'var(--color-surface-elevated)',
+    surfaceCard: 'var(--color-surface-card)',
+    surfaceGlass: 'var(--color-surface-glass)',
+    borderHairline: 'var(--color-border-hairline)',
+    borderStructural: 'var(--color-border-structural)',
+    borderGlass: 'var(--color-border-glass)',
+    contentPrimary: 'var(--color-content-primary)',
+    contentSecondary: 'var(--color-content-secondary)',
+    contentMuted: 'var(--color-content-muted)'
+  },
   motion: {
     fast: 120,
     medium: 200,
@@ -40,3 +59,14 @@ export const ARCLUNE_THEME = {
     playerBarHeight: 84
   }
 } as const;
+
+/**
+ * Safely resolves a CSS custom property from the DOM, falling back to a default value.
+ */
+export function getCssThemeVariable(varName: string, fallback: string): string {
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    if (val) return val;
+  }
+  return fallback;
+}

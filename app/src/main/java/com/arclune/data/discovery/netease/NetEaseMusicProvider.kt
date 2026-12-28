@@ -3,13 +3,20 @@ package com.arclune.data.discovery.netease
 import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
 import com.arclune.core.common.Result
+import com.arclune.domain.catalog.CatalogCursor
+import com.arclune.domain.catalog.CatalogPage
+import com.arclune.domain.catalog.CatalogResult
+import com.arclune.domain.catalog.PagedTrackSearchCapable
 import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.provider.DownloadInfo
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
+import com.arclune.domain.provider.StreamResolutionResult
+import com.arclune.domain.provider.TypedStreamResolutionCapable
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -38,30 +45,58 @@ class NetEaseMusicProvider @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
-) : MusicProvider {
+) : MusicProvider, PagedTrackSearchCapable, TypedStreamResolutionCapable {
 
     override val providerId: String = "netease"
     override val providerName: String = "NetEase Cloud Music"
 
-    private val trackCache = ConcurrentHashMap<String, ProviderTrack>()
+    private data class CachedNetEaseTrack(
+        val track: ProviderTrack,
+        val expiresAtMs: Long
+    )
+
+    private val trackCache = ConcurrentHashMap<String, CachedNetEaseTrack>()
+
+    fun invalidateTrack(songId: String?) {
+        val clean = songId?.trim()?.takeIf { it.isNotBlank() } ?: return
+        trackCache.remove(clean)
+    }
 
     internal var searchBaseUrl: String = SEARCH_API_URL
     internal var songDetailBaseUrl: String = SONG_DETAIL_API_URL
     internal var eapiBaseUrl: String = EAPI_PLAYER_URL
 
-    override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> {
-        val trimmedQuery = query.trim()
-        if (trimmedQuery.isEmpty()) {
-            return Result.Success(emptyList())
+    override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> =
+        when (val page = searchTracksPage(query, limit, null)) {
+            is CatalogResult.Success -> Result.Success(page.data.items)
+            is CatalogResult.Error -> Result.Error(
+                page.cause ?: IllegalStateException(page.message),
+                page.message
+            )
+            is CatalogResult.NotFound, is CatalogResult.Unsupported -> Result.Success(emptyList())
         }
+
+    override suspend fun searchTracksPage(
+        query: String,
+        limit: Int,
+        cursor: CatalogCursor?
+    ): CatalogResult<CatalogPage<ProviderTrack>> {
+        if (cursor == CatalogCursor.End) return CatalogResult.Success(CatalogPage(emptyList()))
+        if (cursor != null && cursor !is CatalogCursor.Offset) {
+            return CatalogResult.Unsupported(providerId, "searchTracksPage")
+        }
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return CatalogResult.Success(CatalogPage(emptyList()))
+
+        val boundedLimit = limit.coerceIn(1, 50)
+        val boundedOffset = (cursor as? CatalogCursor.Offset)?.offset?.coerceAtLeast(0) ?: 0
 
         return withContext(ioDispatcher) {
             try {
-                val boundedLimit = limit.coerceIn(1, 50)
                 val formBody = FormBody.Builder()
                     .add("s", trimmedQuery)
                     .add("type", "1")
-                    .add("offset", "0")
+                    .add("offset", boundedOffset.toString())
                     .add("limit", boundedLimit.toString())
                     .build()
 
@@ -76,23 +111,26 @@ class NetEaseMusicProvider @Inject constructor(
                 val response = okHttpClient.newCall(request).execute()
                 response.use { resp ->
                     if (!resp.isSuccessful) {
-                        return@withContext Result.Error(
-                            IllegalStateException("Upstream NetEase search returned HTTP ${resp.code}")
+                        return@withContext CatalogResult.Error(
+                            providerId,
+                            "Upstream NetEase search returned HTTP ${resp.code}"
                         )
                     }
 
                     val bodyString = resp.body?.string() ?: ""
                     if (bodyString.isBlank()) {
-                        return@withContext Result.Success(emptyList())
+                        return@withContext CatalogResult.Success(CatalogPage(emptyList()))
                     }
 
                     val jsonRoot = gson.fromJson(bodyString, JsonObject::class.java)
                     val resultObj = jsonRoot?.getAsJsonObject("result")
+                    val songCount = resultObj?.get("songCount")?.takeIf { !it.isJsonNull }?.asInt
                     val songsArray = resultObj?.getAsJsonArray("songs")
-                        ?: return@withContext Result.Success(emptyList())
+                        ?: return@withContext CatalogResult.Success(CatalogPage(emptyList()))
 
+                    val rawCount = songsArray.size()
                     val tracks = mutableListOf<ProviderTrack>()
-                    for (i in 0 until songsArray.size()) {
+                    for (i in 0 until rawCount) {
                         val itemElement = songsArray.get(i)
                         if (itemElement.isJsonObject) {
                             mapSearchSongToTrack(itemElement.asJsonObject)?.let { track ->
@@ -101,10 +139,24 @@ class NetEaseMusicProvider @Inject constructor(
                         }
                     }
 
-                    Result.Success(tracks)
+                    val hasMore = rawCount > 0 && if (songCount != null && songCount > 0) {
+                        (boundedOffset + rawCount) < songCount
+                    } else {
+                        rawCount >= boundedLimit
+                    }
+                    CatalogResult.Success(
+                        CatalogPage(
+                            items = tracks,
+                            nextCursor = if (hasMore) CatalogCursor.Offset(boundedOffset + rawCount) else null,
+                            totalCount = songCount?.takeIf { it > 0 },
+                            hasMore = hasMore
+                        )
+                    )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Result.Error(e)
+                CatalogResult.Error(providerId, e.message ?: "NetEase search failed", e)
             }
         }
     }
@@ -115,7 +167,13 @@ class NetEaseMusicProvider @Inject constructor(
             return Result.Success(null)
         }
 
-        trackCache[trimmedId]?.let { return Result.Success(it) }
+        val now = System.currentTimeMillis()
+        trackCache[trimmedId]?.let { cached ->
+            if (now < cached.expiresAtMs) {
+                return Result.Success(cached.track)
+            }
+            trackCache.remove(trimmedId)
+        }
 
         return withContext(ioDispatcher) {
             try {
@@ -130,6 +188,8 @@ class NetEaseMusicProvider @Inject constructor(
                 var title = "Unknown Title"
                 var artist = "Unknown Artist"
                 var album: String? = null
+                var providerAlbumId: String? = null
+                var providerArtistId: String? = null
                 var artworkUrl: String? = null
                 var durationMs = 0L
                 var fee = 0
@@ -150,7 +210,12 @@ class NetEaseMusicProvider @Inject constructor(
                                     val names = mutableListOf<String>()
                                     for (a in artists) {
                                         if (a.isJsonObject) {
-                                            a.asJsonObject.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+                                            val artistObj = a.asJsonObject
+                                            if (providerArtistId == null) {
+                                                providerArtistId = artistObj.optString("id")?.trim()
+                                                    ?.takeIf { it.isNotBlank() && it != "0" }
+                                            }
+                                            artistObj.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
                                         }
                                     }
                                     if (names.isNotEmpty()) {
@@ -160,6 +225,8 @@ class NetEaseMusicProvider @Inject constructor(
 
                                 val albumObj = s.getAsJsonObject("album")
                                 album = albumObj?.optString("name")?.takeIf { it.isNotBlank() }
+                                providerAlbumId = albumObj?.optString("id")?.trim()
+                                    ?.takeIf { it.isNotBlank() && it != "0" }
                                 val rawPic = albumObj?.optString("picUrl")
                                 artworkUrl = NetEaseCryptoUtil.upgradeArtworkUrl(rawPic)
                                 durationMs = s.optLong("duration", 0L)
@@ -185,6 +252,14 @@ class NetEaseMusicProvider @Inject constructor(
 
                 val extra = buildMap {
                     put("fee", fee.toString())
+                    providerAlbumId?.let {
+                        put("albumId", it)
+                        put("album_id", it)
+                    }
+                    providerArtistId?.let {
+                        put("artistId", it)
+                        put("artist_id", it)
+                    }
                     streamUrl?.let {
                         if (!isFreeTrial) {
                             put("streamUri", it)
@@ -208,11 +283,25 @@ class NetEaseMusicProvider @Inject constructor(
                     previewUrl = streamUrl,
                     extra = extra,
                     streamUri = if (!isFreeTrial) streamUrl else null,
-                    capabilities = capabilities
+                    capabilities = capabilities,
+                    providerAlbumId = providerAlbumId,
+                    providerArtistId = providerArtistId
                 )
 
-                trackCache[trimmedId] = track
+                if (trackCache.size >= MAX_TRACK_CACHE_SIZE) {
+                    val nowMs = System.currentTimeMillis()
+                    trackCache.entries.removeIf { it.value.expiresAtMs <= nowMs }
+                    if (trackCache.size >= MAX_TRACK_CACHE_SIZE) {
+                        trackCache.clear()
+                    }
+                }
+                trackCache[trimmedId] = CachedNetEaseTrack(
+                    track = track,
+                    expiresAtMs = System.currentTimeMillis() + TRACK_CACHE_TTL_MS
+                )
                 Result.Success(track)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.Error(e)
             }
@@ -220,9 +309,22 @@ class NetEaseMusicProvider @Inject constructor(
     }
 
     override suspend fun getPlaybackCapability(track: ProviderTrack): PlaybackCapability {
+        return when (val outcome = resolvePlaybackCapability(track)) {
+            is StreamResolutionResult.Success -> outcome.capability
+            is StreamResolutionResult.PreviewOnly -> outcome.capability
+            StreamResolutionResult.Unavailable,
+            is StreamResolutionResult.RetryableError -> PlaybackCapability.NotPlayable
+        }
+    }
+
+    override suspend fun resolvePlaybackCapability(track: ProviderTrack): StreamResolutionResult {
         if (track.extra["isFreeTrial"] == "true") {
             val preview = track.previewUrl ?: track.extra["previewUrl"] ?: track.extra["streamUri"]
-            return if (!preview.isNullOrBlank()) PlaybackCapability.PreviewOnly(preview) else PlaybackCapability.NotPlayable
+            return if (!preview.isNullOrBlank()) {
+                StreamResolutionResult.PreviewOnly(PlaybackCapability.PreviewOnly(preview))
+            } else {
+                StreamResolutionResult.Unavailable
+            }
         }
 
         val stream = track.streamUri
@@ -231,18 +333,28 @@ class NetEaseMusicProvider @Inject constructor(
             ?: track.extra["audioUrl"]
 
         if (!stream.isNullOrBlank()) {
-            return PlaybackCapability.FullPlayback(stream)
+            return StreamResolutionResult.Success(PlaybackCapability.FullPlayback(stream))
         }
 
-        // Lazy resolution via EAPI if not yet resolved
-        val streamResult = resolveStream(track.providerTrackId)
-        return when {
-            streamResult == null -> {
-                val preview = track.previewUrl ?: track.extra["previewUrl"]
-                if (!preview.isNullOrBlank()) PlaybackCapability.PreviewOnly(preview) else PlaybackCapability.NotPlayable
+        return when (val streamOutcome = resolveStreamOutcome(track.providerTrackId)) {
+            is NetEaseStreamOutcome.Resolved -> {
+                if (streamOutcome.result.isFreeTrial) {
+                    StreamResolutionResult.PreviewOnly(PlaybackCapability.PreviewOnly(streamOutcome.result.url))
+                } else {
+                    StreamResolutionResult.Success(PlaybackCapability.FullPlayback(streamOutcome.result.url))
+                }
             }
-            streamResult.isFreeTrial -> PlaybackCapability.PreviewOnly(streamResult.url)
-            else -> PlaybackCapability.FullPlayback(streamResult.url)
+            NetEaseStreamOutcome.Unavailable -> {
+                val preview = track.previewUrl ?: track.extra["previewUrl"]
+                if (!preview.isNullOrBlank()) {
+                    StreamResolutionResult.PreviewOnly(PlaybackCapability.PreviewOnly(preview))
+                } else {
+                    StreamResolutionResult.Unavailable
+                }
+            }
+            is NetEaseStreamOutcome.RetryableError -> {
+                StreamResolutionResult.RetryableError(streamOutcome.reason, streamOutcome.httpCode)
+            }
         }
     }
 
@@ -307,7 +419,16 @@ class NetEaseMusicProvider @Inject constructor(
      * Calls NetEase EAPI player endpoint to resolve direct CDN stream info.
      * Returns null if song is unavailable, VIP restricted without free distribution, or 404.
      */
-    internal suspend fun resolveStream(songId: String): NetEaseStreamResult? {
+    internal sealed interface NetEaseStreamOutcome {
+        data class Resolved(val result: NetEaseStreamResult) : NetEaseStreamOutcome
+        data object Unavailable : NetEaseStreamOutcome
+        data class RetryableError(val reason: String? = null, val httpCode: Int? = null) : NetEaseStreamOutcome
+    }
+
+    internal suspend fun resolveStream(songId: String): NetEaseStreamResult? =
+        (resolveStreamOutcome(songId) as? NetEaseStreamOutcome.Resolved)?.result
+
+    internal suspend fun resolveStreamOutcome(songId: String): NetEaseStreamOutcome {
         return withContext(ioDispatcher) {
             try {
                 val path = "/api/song/enhance/player/url/v1"
@@ -328,31 +449,43 @@ class NetEaseMusicProvider @Inject constructor(
 
                 val response = okHttpClient.newCall(request).execute()
                 response.use { resp ->
-                    if (!resp.isSuccessful) return@withContext null
-                    val respBytes = resp.body?.bytes() ?: return@withContext null
+                    if (!resp.isSuccessful) {
+                        return@withContext if (resp.code == 403 || resp.code == 429 || resp.code >= 500) {
+                            NetEaseStreamOutcome.RetryableError("NetEase HTTP ${resp.code}", resp.code)
+                        } else {
+                            NetEaseStreamOutcome.Unavailable
+                        }
+                    }
+                    val respBytes = resp.body?.bytes()
+                        ?: return@withContext NetEaseStreamOutcome.Unavailable
                     val decryptedJson = NetEaseCryptoUtil.decryptEapiResponse(respBytes)
-                    if (decryptedJson.isBlank()) return@withContext null
+                    if (decryptedJson.isBlank()) return@withContext NetEaseStreamOutcome.Unavailable
 
                     val root = gson.fromJson(decryptedJson, JsonObject::class.java)
-                    val dataArray = root?.getAsJsonArray("data") ?: return@withContext null
-                    if (dataArray.size() == 0 || !dataArray.get(0).isJsonObject) return@withContext null
+                    val dataArray = root?.getAsJsonArray("data")
+                        ?: return@withContext NetEaseStreamOutcome.Unavailable
+                    if (dataArray.size() == 0 || !dataArray.get(0).isJsonObject) {
+                        return@withContext NetEaseStreamOutcome.Unavailable
+                    }
 
                     val item = dataArray.get(0).asJsonObject
                     val code = item.optInt("code", 0)
-                    if (code != 200) return@withContext null
+                    if (code != 200) return@withContext NetEaseStreamOutcome.Unavailable
 
                     val freeTrial = item.get("freeTrialInfo")
                     if (freeTrial != null && !freeTrial.isJsonNull) {
-                        return@withContext null
+                        return@withContext NetEaseStreamOutcome.Unavailable
                     }
 
                     val url = item.optString("url")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                        ?: return@withContext null
+                        ?: return@withContext NetEaseStreamOutcome.Unavailable
 
-                    NetEaseStreamResult(url = url, isFreeTrial = false)
+                    NetEaseStreamOutcome.Resolved(NetEaseStreamResult(url = url, isFreeTrial = false))
                 }
-            } catch (_: Exception) {
-                null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                NetEaseStreamOutcome.RetryableError(e.message)
             }
         }
     }
@@ -371,13 +504,19 @@ class NetEaseMusicProvider @Inject constructor(
         val name = json.optString("name")?.trim()?.ifBlank { "Unknown Title" } ?: "Unknown Title"
 
         var artist = "Unknown Artist"
+        var providerArtistId: String? = null
         val artistsArray = json.getAsJsonArray("artists")
         if (artistsArray != null && artistsArray.size() > 0) {
             val names = mutableListOf<String>()
             for (i in 0 until artistsArray.size()) {
                 val a = artistsArray.get(i)
                 if (a.isJsonObject) {
-                    a.asJsonObject.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+                    val artistObj = a.asJsonObject
+                    if (providerArtistId == null) {
+                        providerArtistId = artistObj.optString("id")?.trim()
+                            ?.takeIf { it.isNotBlank() && it != "0" }
+                    }
+                    artistObj.optString("name")?.takeIf { it.isNotBlank() }?.let { names.add(it) }
                 }
             }
             if (names.isNotEmpty()) {
@@ -387,6 +526,8 @@ class NetEaseMusicProvider @Inject constructor(
 
         val albumObj = json.getAsJsonObject("album")
         val album = albumObj?.optString("name")?.takeIf { it.isNotBlank() }
+        val providerAlbumId = albumObj?.optString("id")?.trim()
+            ?.takeIf { it.isNotBlank() && it != "0" }
         val rawArtwork = albumObj?.optString("picUrl")
             ?: albumObj?.getAsJsonObject("artist")?.optString("img1v1Url")
         val artworkUrl = NetEaseCryptoUtil.upgradeArtworkUrl(rawArtwork)
@@ -402,7 +543,14 @@ class NetEaseMusicProvider @Inject constructor(
 
         val extra = buildMap {
             put("fee", fee.toString())
-            albumObj?.optString("id")?.let { put("albumId", it) }
+            providerAlbumId?.let {
+                put("albumId", it)
+                put("album_id", it)
+            }
+            providerArtistId?.let {
+                put("artistId", it)
+                put("artist_id", it)
+            }
         }
 
         return ProviderTrack(
@@ -416,7 +564,9 @@ class NetEaseMusicProvider @Inject constructor(
             previewUrl = null,
             extra = extra,
             streamUri = null,
-            capabilities = capabilities
+            capabilities = capabilities,
+            providerAlbumId = providerAlbumId,
+            providerArtistId = providerArtistId
         )
     }
 
@@ -424,6 +574,8 @@ class NetEaseMusicProvider @Inject constructor(
         private const val SEARCH_API_URL = "https://music.163.com/api/search/get"
         private const val SONG_DETAIL_API_URL = "https://music.163.com/api/song/detail"
         private const val EAPI_PLAYER_URL = "https://interface3.music.163.com/eapi/song/enhance/player/url/v1"
+        private const val TRACK_CACHE_TTL_MS = 10 * 60 * 1000L
+        private const val MAX_TRACK_CACHE_SIZE = 128
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 

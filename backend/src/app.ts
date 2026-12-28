@@ -92,5 +92,82 @@ export function createApp(registry?: ProviderRegistry): express.Application {
     }
   });
 
+  // Track ID validator for JioSaavn lyrics
+  function validateTrackId(rawId: any): { valid: boolean; id: string; error?: string } {
+    if (!rawId || typeof rawId !== 'string' || !rawId.trim()) {
+      return { valid: false, id: '', error: "Track ID is required" };
+    }
+    const trimmed = rawId.trim();
+    if (trimmed.length > 64) {
+      return { valid: false, id: trimmed, error: "Track ID exceeds maximum length of 64 characters" };
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(trimmed)) {
+      return { valid: false, id: trimmed, error: "Track ID contains invalid characters" };
+    }
+    return { valid: true, id: trimmed };
+  }
+
+  // 5. GET /lyrics/jiosaavn/:trackId and /lyrics/jiosaavn (and /lyrics?id=...)
+  app.get(['/lyrics/jiosaavn/:trackId', '/lyrics/jiosaavn', '/lyrics'], async (req: Request, res: Response) => {
+    // Check if an explicit non-jiosaavn provider was requested via query parameter
+    const queryProvider = typeof req.query.provider === 'string' ? req.query.provider.trim().toLowerCase() : '';
+    if (queryProvider && queryProvider !== 'jiosaavn') {
+      res.status(400).json({
+        error: `Provider '${req.query.provider}' does not support lyrics lookup. Only 'jiosaavn' is supported.`
+      });
+      return;
+    }
+
+    const rawTrackId = req.params.trackId || req.query.id;
+    const validation = validateTrackId(Array.isArray(rawTrackId) ? rawTrackId[0] : rawTrackId);
+
+    if (!validation.valid) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    const provider = providerRegistry.get('jiosaavn');
+    if (!provider || typeof (provider as any).getLyrics !== 'function') {
+      res.status(500).json({ error: "JioSaavn provider is unavailable or lyrics lookup not supported" });
+      return;
+    }
+
+    try {
+      const lyrics = await (provider as any).getLyrics(validation.id);
+      if (!lyrics) {
+        res.status(404).json({ error: `Lyrics not found for track '${validation.id}'` });
+        return;
+      }
+      res.json({
+        provider: 'jiosaavn',
+        lyrics
+      });
+    } catch (err: any) {
+      if (
+        err.name === 'TimeoutError' ||
+        err.name === 'AbortError' ||
+        err.message?.includes('timeout') ||
+        err.message?.includes('aborted')
+      ) {
+        res.status(504).json({ error: "Upstream JioSaavn request timed out" });
+        return;
+      }
+      res.status(502).json({ error: `Upstream JioSaavn service error: ${err.message}` });
+    }
+  });
+
+  // 6. Explicit rejection for other providers on /lyrics/:providerId/:trackId?
+  app.get('/lyrics/:providerId/:trackId?', (req: Request, res: Response) => {
+    const rawProviderId = req.params.providerId;
+    const providerId = Array.isArray(rawProviderId) ? rawProviderId[0] : (rawProviderId || '');
+    if (providerId.toLowerCase() === 'jiosaavn') {
+      res.status(400).json({ error: "Track ID is required" });
+      return;
+    }
+    res.status(400).json({
+      error: `Provider '${providerId}' does not support lyrics lookup. Only 'jiosaavn' is supported.`
+    });
+  });
+
   return app;
 }

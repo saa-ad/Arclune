@@ -70,10 +70,13 @@ class DownloadWorkerTest {
         return db.downloadDao().insert(entity)
     }
 
+    private fun validMp3Bytes(payload: String = "hello world"): ByteArray =
+        byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 0) + payload.toByteArray()
+
     @Test
     fun successfulDownload_writesFileAndMarksCompleted() = runTest {
-        val content = "hello world".toByteArray()
-        server.enqueue(MockResponse().setBody(String(content)).setResponseCode(200).addHeader("Content-Length", content.size.toString()))
+        val content = validMp3Bytes("hello world")
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(content)).setResponseCode(200).addHeader("Content-Length", content.size.toString()))
 
         val url = server.url("/file.mp3").toString()
         val id = createDownload(url)
@@ -94,16 +97,16 @@ class DownloadWorkerTest {
         assertThat(entity?.isDownloaded).isTrue()
         val file = File(entity?.destinationPath!!)
         assertThat(file.exists()).isTrue()
-        assertThat(file.readText()).isEqualTo("hello world")
+        assertThat(file.readBytes()).isEqualTo(content)
         assertThat(entity.localAudioUri).isEqualTo("file://${file.absolutePath}")
     }
 
     @Test
     fun successfulDownload_withArtworkUrl_downloadsCoverAndSetsLocalArtworkUri() = runTest {
-        val audioBytes = "audio data".toByteArray()
+        val audioBytes = validMp3Bytes("audio data")
         val coverBytes = "fake image bytes".toByteArray()
 
-        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(audioBytes)).setResponseCode(200))
         server.enqueue(MockResponse().setBody(String(coverBytes)).setResponseCode(200))
 
         val audioUrl = server.url("/audio.mp3").toString()
@@ -146,7 +149,7 @@ class DownloadWorkerTest {
         assertThat(updated?.durationMs).isEqualTo(120_000L)
         assertThat(updated?.localAudioUri).isEqualTo("file://$dest")
 
-        val expectedCover = File(context.filesDir, "covers/art_test_id.jpg")
+        val expectedCover = File(context.filesDir, "covers/${DownloadIntegrity.namespacedCoverFileName("jiosaavn", "art_test_id")}")
         assertThat(expectedCover.exists()).isTrue()
         assertThat(expectedCover.readBytes()).isEqualTo(coverBytes)
         assertThat(updated?.localArtworkUri).isEqualTo("file://${expectedCover.absolutePath}")
@@ -154,8 +157,9 @@ class DownloadWorkerTest {
 
     @Test
     fun progress_updatesDbThrottled() = runTest {
-        val content = ByteArray(1024 * 10) { 'a'.code.toByte() } // 10KB
-        server.enqueue(MockResponse().setBody(String(content)).setResponseCode(200).addHeader("Content-Length", content.size.toString()))
+        val content = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 0) +
+            ByteArray(1024 * 10) { 'a'.code.toByte() } // 10KB MP3 with ID3 header
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(content)).setResponseCode(200).addHeader("Content-Length", content.size.toString()))
         val url = server.url("/file2.mp3").toString()
         val id = createDownload(url)
 
@@ -235,6 +239,7 @@ class DownloadWorkerTest {
         val id = createDownload(url)
 
         val worker = TestListenableWorkerBuilder<DownloadWorker>(context).setInputData(workDataOf(DownloadWorker.KEY_DOWNLOAD_ID to id))
+            .setRunAttemptCount(DownloadWorker.MAX_WORKER_RETRIES)
             .setWorkerFactory(object : androidx.work.WorkerFactory() {
                 override fun createWorker(appContext: Context, workerClassName: String, workerParameters: androidx.work.WorkerParameters): ListenableWorker? {
                     return DownloadWorker(appContext, workerParameters, db.downloadDao(), OkHttpClient())
@@ -252,8 +257,8 @@ class DownloadWorkerTest {
 
     @Test
     fun failedFinalRename_doesNotMarkDownloadCompleted() = runTest {
-        val content = "rename failure".toByteArray()
-        server.enqueue(MockResponse().setBody(String(content)).setResponseCode(200))
+        val content = validMp3Bytes("rename failure")
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(content)).setResponseCode(200))
 
         val url = server.url("/rename-failure.mp3").toString()
         val destination = File(context.filesDir, "downloads/rename-failure.mp3")
@@ -296,8 +301,8 @@ class DownloadWorkerTest {
 
     @Test
     fun artworkFailure_doesNotPreventSuccessfulAudioDownload() = runTest {
-        val audioBytes = "pure audio data".toByteArray()
-        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        val audioBytes = validMp3Bytes("pure audio data")
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(audioBytes)).setResponseCode(200))
         server.enqueue(MockResponse().setResponseCode(500)) // Artwork fails with HTTP 500
 
         val audioUrl = server.url("/audio_only.mp3").toString()
@@ -345,9 +350,9 @@ class DownloadWorkerTest {
 
     @Test
     fun repeatedExecution_isIdempotent_doesNotDuplicateRecords() = runTest {
-        val audioBytes = "idempotent audio".toByteArray()
-        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
-        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        val audioBytes = validMp3Bytes("idempotent audio")
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(audioBytes)).setResponseCode(200))
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(audioBytes)).setResponseCode(200))
 
         val audioUrl = server.url("/idempotent.mp3").toString()
         val dest = File(context.filesDir, "downloads/idempotent.mp3").absolutePath

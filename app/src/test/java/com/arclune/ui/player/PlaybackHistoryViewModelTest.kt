@@ -128,7 +128,14 @@ class PlaybackHistoryViewModelTest {
     }
 
     @After
-    fun tearDown() { Dispatchers.resetMain() }
+    fun tearDown() {
+        androidx.lifecycle.ViewModelStore().apply {
+            put("setup", viewModel)
+            viewModelStore.clear()
+            clear()
+        }
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun history_recordedOnSongStartPlaying() = runTest(testDispatcher) {
@@ -195,6 +202,9 @@ class PlaybackHistoryViewModelTest {
      * so streamed tests use a fresh controller + repo to assert exactly what
      * one playback observer records.
      */
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
+    private var vmCounter = 0
+
     private fun streamedViewModel(
         controller: FakeController,
         repo: FakeHistoryRepo,
@@ -209,7 +219,7 @@ class PlaybackHistoryViewModelTest {
         ObserveIsFavoriteUseCase(repo),
         fakeSettingsRepository(),
         fakeSongDownloadHelper()
-    )
+    ).also { viewModelStore.put("streamed_${vmCounter++}", it) }
 
     private fun streamSong() = Song(
         MediaId("full:jamendo:j1"), "Jam Track", "Artist", "Album", 180000L,

@@ -53,6 +53,7 @@ class Phase2NavigationShellTest {
     @Test
     fun nestedAndSecondaryRoutes_arePreserved() {
         assertThat(Screen.Player.route).isEqualTo("player")
+        assertThat(Screen.Search.route).isEqualTo("search")
         assertThat(Screen.Settings.route).isEqualTo("settings")
         assertThat(Screen.About.route).isEqualTo("about")
         assertThat(Screen.Favorites.route).isEqualTo("favorites")
@@ -60,6 +61,8 @@ class Phase2NavigationShellTest {
         assertThat(Screen.Downloads.route).isEqualTo("downloads")
         assertThat(Screen.PlaylistDetail.route).isEqualTo("playlist_detail/{playlistId}")
         assertThat(Screen.PlaylistDetail.routeFor(42L)).isEqualTo("playlist_detail/42")
+        assertThat(Screen.AlbumDetail.route).isEqualTo("album_detail/{albumId}")
+        assertThat(Screen.ArtistDetail.route).isEqualTo("artist_detail/{artistId}")
     }
 
     // ── P2-002 & P2-003: Floating Pill & Active-Only Labels ─────────────────
@@ -77,7 +80,7 @@ class Phase2NavigationShellTest {
         ).inOrder()
 
         val labels = crimsonBottomNavItems.map { it.label }
-        assertThat(labels).containsExactly("Home", "Discover", "Library", "Activity").inOrder()
+        assertThat(labels).containsExactly("Home", "Search", "Library", "Activity").inOrder()
 
         // Every item has a non-null icon and accessible label
         crimsonBottomNavItems.forEach { item ->
@@ -106,6 +109,8 @@ class Phase2NavigationShellTest {
             "favorites",
             "playlists",
             "playlist_detail/1",
+            "album_detail/album_1234",
+            "artist_detail/artist_5678",
             "downloads"
         )
         secondaryRoutes.forEach { route ->
@@ -131,6 +136,8 @@ class Phase2NavigationShellTest {
         assertThat(shouldShowMiniPlayer(true, "favorites")).isTrue()
         assertThat(shouldShowMiniPlayer(true, "playlists")).isTrue()
         assertThat(shouldShowMiniPlayer(true, "downloads")).isTrue()
+        assertThat(shouldShowMiniPlayer(true, Screen.AlbumDetail.route)).isTrue()
+        assertThat(shouldShowMiniPlayer(true, Screen.ArtistDetail.route)).isTrue()
 
         // Full player screen NEVER shows mini-player
         assertThat(shouldShowMiniPlayer(true, "player")).isFalse()

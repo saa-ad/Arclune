@@ -38,7 +38,8 @@ export function getPlaybackController(): PlaybackController {
     globalPlaybackController = new PlaybackController(
       [],
       0,
-      (track) => providerService.resolveTrackStream(track)
+      (track) => providerService.resolveTrackStream(track),
+      (track, signal) => providerService.refreshJioSaavnTrackStream(track, signal)
     );
   }
   return globalPlaybackController;
@@ -59,7 +60,8 @@ export const PlaybackProvider: React.FC<PlaybackProviderProps> = ({ children, in
       return new PlaybackController(
         initialTracks,
         0,
-        (track) => providerService.resolveTrackStream(track)
+        (track) => providerService.resolveTrackStream(track),
+        (track, signal) => providerService.refreshJioSaavnTrackStream(track, signal)
       );
     }
     return getPlaybackController();

@@ -15,6 +15,10 @@ class PlaySongUseCase @Inject constructor(
      * would crash the process on a routine tap. With controller reconnect in
      * place the failure is transient: the next tap rebuilds and plays.
      */
+    fun beginExternalResolution(song: Song) {
+        playbackController.beginExternalResolution(song)
+    }
+
     suspend operator fun invoke(song: Song, queue: List<Song> = emptyList()) {
         invoke(song, queue, null)
     }
@@ -24,6 +28,17 @@ class PlaySongUseCase @Inject constructor(
             invokeOrThrow(song, queue, playlistId)
         } catch (e: Exception) {
             Log.w("PlaySongUseCase", "Play request failed for ${song.id.value}", e)
+        }
+    }
+
+    suspend fun playShuffled(queue: List<Song>, startIndex: Int? = null) {
+        if (queue.isEmpty()) return
+        try {
+            val resolvedStart = (startIndex ?: queue.indices.random()).coerceIn(0, queue.lastIndex)
+            playbackController.playQueue(queue, resolvedStart)
+            playbackController.setShuffleModeEnabled(true)
+        } catch (e: Exception) {
+            Log.w("PlaySongUseCase", "Shuffled play request failed", e)
         }
     }
 
@@ -67,9 +82,10 @@ class PlaySongUseCase @Inject constructor(
                 }
             }
             if (playlistId != null) {
-                playbackController.setPlaylistAttribution(playlistId)
+                playbackController.playQueue(queue, startIndex, playlistId)
+            } else {
+                playbackController.playQueue(queue, startIndex)
             }
-            playbackController.playQueue(queue, startIndex)
         } else {
             playbackController.play(song)
         }

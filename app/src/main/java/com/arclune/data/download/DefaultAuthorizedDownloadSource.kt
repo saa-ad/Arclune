@@ -9,15 +9,21 @@ import javax.inject.Singleton
 class DefaultAuthorizedDownloadSource @Inject constructor(
     private val demoSource: DemoAuthorizedDownloadSource,
     private val providerSource: ProviderDownloadSource
-) : AuthorizedDownloadSource {
-    override suspend fun getCapability(item: DiscoveryItem): DownloadCapability {
+) : DetailedAuthorizedDownloadSource {
+    override suspend fun getCapability(item: DiscoveryItem): DownloadCapability =
+        resolveCapabilityWithDetails(item).capability
+
+    override suspend fun resolveCapabilityWithDetails(
+        item: DiscoveryItem,
+        onStatusUpdate: ((String) -> Unit)?
+    ): DownloadCapabilityResolution {
         // Check demo first (authorized test content)
         val demoCapability = demoSource.getCapability(item)
         if (demoCapability is DownloadCapability.Downloadable) {
-            return demoCapability
+            return DownloadCapabilityResolution(capability = demoCapability)
         }
 
-        // Check provider sources (Jamendo, etc.) for authorized downloads
-        return providerSource.getCapability(item)
+        // Check provider sources (with authorized multi-provider fallback when unavailable)
+        return providerSource.resolveCapabilityWithDetails(item, onStatusUpdate)
     }
 }

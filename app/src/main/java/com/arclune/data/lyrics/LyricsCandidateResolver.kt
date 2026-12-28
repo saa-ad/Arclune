@@ -53,27 +53,38 @@ class LyricsCandidateResolver(
     ): List<LyricsCandidate> {
         if (remoteProviders.isEmpty()) return emptyList()
         return coroutineScope {
+            val foundSyncedWinner = java.util.concurrent.atomic.AtomicBoolean(false)
             val jobs = remoteProviders.map { provider ->
                 async {
                     onProviderProgress?.invoke(provider.id)
                     var candidates = emptyList<LyricsCandidate>()
-                    // Bounded retry: 1 initial attempt + 1 retry for transient timeouts
+                    // Bounded retry: 1 initial attempt + 1 retry for transient failures unless
+                    // another provider has already returned a synchronized lyric candidate.
                     for (attempt in 0..1) {
+                        if (attempt == 1 && foundSyncedWinner.get()) break
                         try {
                             val res = withTimeoutOrNull(perProviderTimeoutMs) {
                                 provider.search(metadata)
                             }
                             if (res != null) {
                                 candidates = res
+                                if (res.any {
+                                        (it.format == LyricsCandidateFormat.SYNCED_WORD ||
+                                            it.format == LyricsCandidateFormat.SYNCED_LINE) &&
+                                            it.rawLyrics.isNotBlank()
+                                    }
+                                ) {
+                                    foundSyncedWinner.set(true)
+                                }
                                 break
                             }
-                            if (attempt == 0) {
+                            if (attempt == 0 && !foundSyncedWinner.get()) {
                                 kotlinx.coroutines.delay(300L)
                             }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            if (attempt == 0) {
+                            if (attempt == 0 && !foundSyncedWinner.get()) {
                                 kotlinx.coroutines.delay(300L)
                             }
                         }

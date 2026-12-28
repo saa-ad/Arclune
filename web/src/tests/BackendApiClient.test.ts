@@ -146,4 +146,115 @@ describe('BackendApiClient', () => {
       expect(health).toBeNull();
     });
   });
+
+  describe('getLyrics', () => {
+    it('returns null when backend returns HTTP 404', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: false,
+        status: 404
+      } as unknown as Response);
+
+      const lyrics = await client.getLyrics('jiosaavn', 'missing123');
+      expect(lyrics).toBeNull();
+    });
+
+    it('propagates HTTP 500, 502, 504 server failures as errors', async () => {
+      for (const status of [500, 502, 504]) {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+          ok: false,
+          status
+        } as unknown as Response);
+
+        await expect(client.getLyrics('jiosaavn', 'errorTrack')).rejects.toThrow(
+          `Backend lyrics request failed with HTTP ${status}`
+        );
+      }
+    });
+
+    it('propagates network failures as errors', async () => {
+      vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('fetch failed'));
+
+      await expect(client.getLyrics('jiosaavn', 'netError')).rejects.toThrow('fetch failed');
+    });
+
+    it('propagates malformed JSON as an error rather than missing lyrics', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON at position 0');
+        }
+      } as unknown as Response);
+
+      await expect(client.getLyrics('jiosaavn', 'badJson')).rejects.toThrow(
+        'Malformed JSON received from backend lyrics endpoint'
+      );
+    });
+
+    it('treats unexpected response payloads as errors rather than missing lyrics', async () => {
+      // Missing lyrics field
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ provider: 'jiosaavn' })
+      } as unknown as Response);
+      await expect(client.getLyrics('jiosaavn', 'noLyricsField')).rejects.toThrow(
+        'Unexpected response payload received from backend lyrics endpoint'
+      );
+
+      // Non-object payload
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ['unexpected', 'array']
+      } as unknown as Response);
+      await expect(client.getLyrics('jiosaavn', 'arrayPayload')).rejects.toThrow(
+        'Unexpected response payload received from backend lyrics endpoint'
+      );
+
+      // Empty lyrics string
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ provider: 'jiosaavn', lyrics: '   ' })
+      } as unknown as Response);
+      await expect(client.getLyrics('jiosaavn', 'blankLyrics')).rejects.toThrow(
+        'Unexpected response payload received from backend lyrics endpoint'
+      );
+    });
+
+    it('preserves AbortError without swallowing', async () => {
+      const abortErr = new Error('The user aborted a request.');
+      abortErr.name = 'AbortError';
+
+      vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(abortErr);
+
+      await expect(client.getLyrics('jiosaavn', 'abortedTrack')).rejects.toMatchObject({
+        name: 'AbortError'
+      });
+    });
+
+    it('returns trimmed lyrics on valid response', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          provider: 'jiosaavn',
+          lyrics: '  Verse 1\nVerse 2  '
+        })
+      } as unknown as Response);
+
+      const lyrics = await client.getLyrics('jiosaavn', 'valid123');
+      expect(lyrics).toBe('Verse 1\nVerse 2');
+    });
+
+    it('rejects unsupported providers without making network calls', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      const lyrics = await client.getLyrics('jamendo', '123');
+      expect(lyrics).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects empty track IDs without making network calls', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      const lyrics = await client.getLyrics('jiosaavn', '   ');
+      expect(lyrics).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
 });

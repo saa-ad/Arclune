@@ -62,7 +62,8 @@ class CcMixterMusicProvider @Inject constructor(
         return DownloadCapability.Downloadable(
             sourceUrl = audioUrl,
             fileName = fileName,
-            totalBytes = track.extra[EXTRA_FILE_SIZE]?.toLongOrNull()
+            totalBytes = track.extra[EXTRA_FILE_SIZE]?.toLongOrNull(),
+            requestHeaders = DOWNLOAD_REQUEST_HEADERS
         )
     }
 
@@ -88,7 +89,8 @@ class CcMixterMusicProvider @Inject constructor(
                     "m4a", "m4b" -> "audio/mp4"
                     "wav" -> "audio/wav"
                     else -> "application/octet-stream"
-                }
+                },
+                requestHeaders = capability.requestHeaders
             )
         )
     }
@@ -181,5 +183,6 @@ class CcMixterMusicProvider @Inject constructor(
         const val EXTRA_FILE_PAGE = "filePageUrl"
 
         private val PLAYABLE_EXTS = setOf("mp3", "ogg", "oga", "flac", "m4a", "m4b", "aac", "wav")
+        private val DOWNLOAD_REQUEST_HEADERS = mapOf("Referer" to "https://ccmixter.org/")
     }
 }

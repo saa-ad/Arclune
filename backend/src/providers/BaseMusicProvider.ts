@@ -23,4 +23,9 @@ export interface BaseMusicProvider {
    * Resolves or refreshes the direct playable stream URL for a given trackId.
    */
   resolveStream(trackId: string): Promise<string | null>;
+
+  /**
+   * Resolves plain lyrics for a given trackId if supported by this provider.
+   */
+  getLyrics?(trackId: string): Promise<string | null>;
 }

@@ -47,6 +47,11 @@ private val LocalArcluneAdaptiveLayout = staticCompositionLocalOf {
 private val LocalArcluneTypography = staticCompositionLocalOf { DefaultArcluneTypography }
 private val LocalArcluneMotion = staticCompositionLocalOf { ArcluneMotion() }
 private val LocalReducedMotion = staticCompositionLocalOf { false }
+private val LocalArcluneShadows = staticCompositionLocalOf { ArcluneShadowTokens() }
+private val LocalArcluneComponentTokens = staticCompositionLocalOf { ArcluneComponentTokens() }
+private val LocalArcluneSeekBarTokens = staticCompositionLocalOf {
+    ArcluneSeekBarTokens.forTheme(ArcluneThemeVariant.CRIMSON, isDark = true, ArcluneColorScheme.CrimsonDark)
+}
 
 object ArcluneTheme {
     val config: ArcluneThemeConfig
@@ -99,6 +104,26 @@ object ArcluneTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalReducedMotion.current
+
+    val shadows: ArcluneShadowTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneShadows.current
+
+    val componentTokens: ArcluneComponentTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneComponentTokens.current
+
+    val seekBar: ArcluneSeekBarTokens
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalArcluneSeekBarTokens.current
+
+    val semantic: ArcluneColorScheme
+        @Composable
+        @ReadOnlyComposable
+        get() = colors
 }
 
 @Composable
@@ -110,9 +135,15 @@ fun ArcluneTheme(
     dimensions: ArcluneDimensions = ArcluneDimensions(),
     typography: ArcluneTypography = DefaultArcluneTypography,
     motion: ArcluneMotion = ArcluneMotion(),
+    shadows: ArcluneShadowTokens? = null,
+    componentTokens: ArcluneComponentTokens? = null,
+    seekBarTokens: ArcluneSeekBarTokens? = null,
     content: @Composable () -> Unit
 ) {
     val colorScheme = ArcluneColorScheme.getScheme(variant, darkTheme)
+    val effectiveShadows = ArcluneShadowTokens.forVariant(variant, shadows)
+    val effectiveSeekBarTokens = seekBarTokens ?: ArcluneSeekBarTokens.forTheme(variant, darkTheme, colorScheme)
+    val effectiveComponentTokens = componentTokens ?: ArcluneComponentTokens.forTheme(variant)
     val materialScheme = if (darkTheme) {
         darkColorScheme(
             primary = colorScheme.accent,
@@ -219,7 +250,10 @@ fun ArcluneTheme(
         LocalArcluneAdaptiveLayout provides adaptiveLayout,
         LocalArcluneTypography provides typography,
         LocalArcluneMotion provides motion,
-        LocalReducedMotion provides effectiveReducedMotion
+        LocalReducedMotion provides effectiveReducedMotion,
+        LocalArcluneShadows provides effectiveShadows,
+        LocalArcluneComponentTokens provides effectiveComponentTokens,
+        LocalArcluneSeekBarTokens provides effectiveSeekBarTokens
     ) {
         MaterialTheme(
             colorScheme = materialScheme,

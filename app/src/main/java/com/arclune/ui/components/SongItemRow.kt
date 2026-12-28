@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.IconButton
@@ -65,7 +66,10 @@ fun SongItemRow(
     isSelected: Boolean = false,
     isDownloaded: Boolean = false,
     isMissing: Boolean = false,
-    variant: SongRowVariant = SongRowVariant.STANDARD
+    variant: SongRowVariant = SongRowVariant.STANDARD,
+    onMoreClick: (() -> Unit)? = null,
+    recommendationBadge: String? = null,
+    recommendationReason: String? = null
 ) {
     val isSketch = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
     val rowShape = if (isSketch) ArcluneTheme.shapes.organicSmall else ArcluneTheme.shapes.small
@@ -170,22 +174,57 @@ fun SongItemRow(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                // Source badge for discover items
-                if (song.source == SongSource.PREVIEW) {
+                // Source badge for discover items or recommendation confidence
+                if (song.source == SongSource.PREVIEW || recommendationBadge != null || !recommendationReason.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    Surface(
-                        shape = ArcluneTheme.shapes.pill,
-                        color = ArcluneTheme.colors.accent.copy(alpha = 0.12f),
-                        border = androidx.compose.foundation.BorderStroke(0.5.dp, ArcluneTheme.colors.accent.copy(alpha = 0.4f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "PREVIEW",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                            color = ArcluneTheme.colors.accent,
-                            letterSpacing = 0.8.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
+                        if (song.source == SongSource.PREVIEW) {
+                            Surface(
+                                shape = ArcluneTheme.shapes.pill,
+                                color = ArcluneTheme.colors.accent.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(0.5.dp, ArcluneTheme.colors.accent.copy(alpha = 0.4f))
+                            ) {
+                                Text(
+                                    text = "PREVIEW",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                    color = ArcluneTheme.colors.accent,
+                                    letterSpacing = 0.8.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (recommendationBadge != null) {
+                            val isHigh = recommendationBadge == "HIGH"
+                            val badgeColor = if (isHigh) ArcluneTheme.colors.accent else ArcluneTheme.colors.textSecondary
+                            Surface(
+                                shape = ArcluneTheme.shapes.pill,
+                                color = badgeColor.copy(alpha = if (isHigh) 0.12f else 0.08f),
+                                border = androidx.compose.foundation.BorderStroke(0.5.dp, badgeColor.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = recommendationBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                    color = badgeColor,
+                                    letterSpacing = 0.8.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (!recommendationReason.isNullOrBlank()) {
+                            Text(
+                                text = recommendationReason.removePrefix("(").removeSuffix(")"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ArcluneTheme.colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
                     }
                 }
             }
@@ -229,6 +268,21 @@ fun SongItemRow(
                         .semantics { contentDescription = "Add ${song.title} to playlist" }
                 ) {
                     Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = ArcluneTheme.colors.accent)
+                }
+            }
+
+            if (onMoreClick != null) {
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = "More options for ${song.title}" }
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = null,
+                        tint = ArcluneTheme.colors.textMuted
+                    )
                 }
             }
         }

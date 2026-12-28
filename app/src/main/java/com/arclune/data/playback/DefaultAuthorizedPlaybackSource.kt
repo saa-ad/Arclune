@@ -2,6 +2,7 @@ package com.arclune.data.playback
 
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.PlaybackCapability
+import com.arclune.domain.provider.ProviderFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,7 +30,7 @@ class DefaultAuthorizedPlaybackSource @Inject constructor(
         }
 
         // Only fall back to iTunes (preview only) for iTunes items
-        if (item.provider.equals("itunes", ignoreCase = true)) {
+        if (ProviderFormatter.canonicalProviderId(item.provider) == "itunes") {
             return itunesSource.getCapability(item)
         }
 

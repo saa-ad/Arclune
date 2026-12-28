@@ -32,3 +32,9 @@ web/.env
 # Temporary playtest screenshots & UI dumps
 waydroid_*.png
 window_dump.xml
+
+# Phase-based debug APK distribution (track only final APKs, ignore temp files)
+!debugAPK/
+!debugAPK/*.apk
+debugAPK/*.tmp
+debugAPK/*.log

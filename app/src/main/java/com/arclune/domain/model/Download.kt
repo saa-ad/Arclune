@@ -1,5 +1,7 @@
 package com.arclune.domain.model
 
+import com.arclune.domain.provider.ProviderFormatter
+
 /**
  * App-owned download domain model. Distinct from local Song.
  * Persists provider metadata and download state.
@@ -24,9 +26,21 @@ data class Download(
     val downloadedBytes: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val providerAlbumId: String? = null,
+    val providerArtistId: String? = null,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val year: Int = 0,
+    val genres: List<String> = emptyList(),
+    val language: String? = null,
+    val sourceProvider: String? = null,
+    val sourceTrackId: String? = null
 ) {
     val providerTrackId: String get() = providerItemId
+    val isFallbackSource: Boolean
+        get() = !sourceProvider.isNullOrBlank() &&
+            !ProviderFormatter.isSameProvider(sourceProvider, provider)
 }
 
 enum class DownloadStatus {
@@ -52,6 +66,21 @@ sealed interface DownloadCapability {
         val lyricsLrcContent: String? = null,
         val lyricsJsonContent: String? = null,
         val lyricsLrcPath: String? = null,
-        val lyricsJsonPath: String? = null
+        val lyricsJsonPath: String? = null,
+        val requestHeaders: Map<String, String> = emptyMap(),
+        val sourceProvider: String? = null,
+        val sourceTrackId: String? = null,
+        val matchConfidence: Double? = null,
+        val isFallback: Boolean = false
     ) : DownloadCapability
 }
+
+/**
+ * Typed exception thrown when neither the requested provider nor any eligible
+ * alternate provider can supply an authorized downloadable source.
+ * Subclasses [IllegalArgumentException] to preserve existing caller contracts.
+ */
+class DownloadUnavailableException(
+    val userMessage: String,
+    cause: Throwable? = null
+) : IllegalArgumentException(userMessage, cause)

@@ -112,8 +112,14 @@ class ShuffleCycleManager(
                 currentCycle = shuffled
                 cycleIndex = 0
             } else {
-                // Preserve current song as cycle[0], shuffle all remaining eligible tracks
-                val remaining = originalQueue.filter { it.id.value != curSong.id.value }.toMutableList()
+                // Preserve current song as cycle[0], shuffle all remaining eligible tracks by index
+                val remaining = originalQueue.toMutableList()
+                if (cycleIndex in remaining.indices) {
+                    remaining.removeAt(cycleIndex)
+                } else {
+                    val foundIdx = remaining.indexOfFirst { it.id.value == curSong.id.value }
+                    if (foundIdx >= 0) remaining.removeAt(foundIdx)
+                }
                 fisherYatesShuffle(remaining)
                 currentCycle = (listOf(curSong) + remaining).toMutableList()
                 cycleIndex = 0
@@ -329,6 +335,23 @@ class ShuffleCycleManager(
             currentCycle.clear()
             cycleIndex = -1
             lastPlayedSongId = null
+        }
+    }
+
+    /**
+     * Updates resolved URI/metadata for songs in-place without reordering,
+     * re-shuffling, or resetting [cycleIndex].
+     */
+    fun updateResolvedSongsInPlace(resolvedSongs: List<Song>) {
+        synchronized(lock) {
+            if (resolvedSongs.isEmpty()) return
+            val byId = resolvedSongs.associateBy { it.id.value }
+            for (i in originalQueue.indices) {
+                byId[originalQueue[i].id.value]?.let { originalQueue[i] = it }
+            }
+            for (i in currentCycle.indices) {
+                byId[currentCycle[i].id.value]?.let { currentCycle[i] = it }
+            }
         }
     }
 

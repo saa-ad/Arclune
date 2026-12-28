@@ -8,13 +8,24 @@ import {
   ProgressListener,
   QueueListener
 } from './PlaybackTypes';
+import {
+  sanitizeTrackForStorage,
+  sanitizeTracksForStorage
+} from '../storage/TrackStorageSanitizer';
+import { PersistentTrack } from '../storage/StorageTypes';
+import { StreamCache } from './StreamCache';
+import {
+  evaluateProviderFreshness,
+  isResolverIdentityValid,
+  mergeResolvedTrackStream
+} from './ProviderFreshnessPolicy';
 
 const SESSION_STORAGE_KEY = 'arclune_playback_session';
 
 interface PersistedPlaybackSession {
-  currentTrack: Track;
-  queue: Track[];
-  history: Track[];
+  currentTrack: PersistentTrack;
+  queue: PersistentTrack[];
+  history: PersistentTrack[];
   currentPositionMs: number;
 }
 
@@ -25,7 +36,18 @@ export class PlaybackController {
   private lastKnownPositionMs: number = 0;
   private previousVolume: number = 0.8;
   private currentRequestId: number = 0;
+  private streamOperationCounter: number = 0;
+  private activePreloadOpId: number = 0;
+  private activePreloadTrackId: string | null = null;
   private trackResolver?: (track: Track) => Promise<Track | null>;
+  private recoveryResolver?: (track: Track, signal?: AbortSignal) => Promise<Track | null>;
+  private userWantsPlayback: boolean = false;
+  private retriedTracks: Set<string> = new Set();
+  private activeRecoveryOpId: number = 0;
+  private activeRecoveryAbortController: AbortController | null = null;
+  private activeRecoveryPromise: Promise<boolean> | null = null;
+  private activeRecoveryTrackId: string | null = null;
+  private activeRecoveryRequestId: number | null = null;
 
   private stateListeners: Set<PlaybackStateListener> = new Set();
   private progressListeners: Set<ProgressListener> = new Set();
@@ -34,15 +56,35 @@ export class PlaybackController {
   private lastRecordedPlayId: string | null = null;
   private crossfadeDurationMs: number = 0;
   private hasPreloadedNext: boolean = false;
-  private preResolvedTracks: Map<string, Track> = new Map();
+  private streamCache: StreamCache = new StreamCache();
   private lastPersistedPositionMs: number = 0;
+
+  // Backward-compatibility accessor
+  public get preResolvedTracks(): Map<string, Track> {
+    const map = new Map<string, Track>();
+    if (this.state?.currentTrack) {
+      const cached = this.streamCache.get(this.state.currentTrack.id);
+      if (cached) map.set(this.state.currentTrack.id, cached);
+    }
+    for (const t of this.queueManager?.getQueue() || []) {
+      const cached = this.streamCache.get(t.id);
+      if (cached) map.set(t.id, cached);
+    }
+    return map;
+  }
+
+  public getStreamCache(): StreamCache {
+    return this.streamCache;
+  }
 
   constructor(
     initialTracks: Track[] = [],
     startIndex: number = 0,
-    trackResolver?: (track: Track) => Promise<Track | null>
+    trackResolver?: (track: Track) => Promise<Track | null>,
+    recoveryResolver?: (track: Track, signal?: AbortSignal) => Promise<Track | null>
   ) {
     this.trackResolver = trackResolver;
+    this.recoveryResolver = recoveryResolver;
     this.queueManager = new QueueManager(initialTracks, startIndex);
     let initialTrack = this.queueManager.getCurrentTrack();
     let initialPositionMs = 0;
@@ -50,13 +92,14 @@ export class PlaybackController {
     // Respect restored state on reload if no explicit initialTracks provided
     if (!initialTrack && initialTracks.length === 0 && typeof window !== 'undefined' && window.sessionStorage) {
       try {
-        const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+        const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
         if (raw) {
           const session: PersistedPlaybackSession = JSON.parse(raw);
           if (session.currentTrack && session.currentTrack.id) {
-            initialTrack = session.currentTrack;
+            initialTrack = sanitizeTrackForStorage(session.currentTrack);
             initialPositionMs = session.currentPositionMs || 0;
-            const fullQueue = [initialTrack, ...(session.queue || [])];
+            const sanitizedQueue = sanitizeTracksForStorage(session.queue || []);
+            const fullQueue = [initialTrack, ...sanitizedQueue];
             this.queueManager = new QueueManager(fullQueue, 0);
           }
         }
@@ -200,14 +243,14 @@ export class PlaybackController {
     try {
       if (this.state.currentTrack) {
         const session: PersistedPlaybackSession = {
-          currentTrack: this.state.currentTrack,
-          queue: this.queueManager.getQueue(),
-          history: this.queueManager.getHistory(),
+          currentTrack: sanitizeTrackForStorage(this.state.currentTrack),
+          queue: sanitizeTracksForStorage(this.queueManager.getQueue()),
+          history: sanitizeTracksForStorage(this.queueManager.getHistory()),
           currentPositionMs: this.state.currentPositionMs
         };
-        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+        window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
       } else {
-        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
       }
     } catch (_e) {
       // Non-fatal quota/security exception
@@ -221,18 +264,44 @@ export class PlaybackController {
     const upcoming = this.queueManager.getQueue();
     if (upcoming.length === 0) return;
     const nextTrack = upcoming[0];
-    const cached = this.preResolvedTracks.get(nextTrack.id);
-    const streamUrl = cached?.streamUri || nextTrack.streamUri || nextTrack.previewUrl;
+    const cached = this.streamCache.get(nextTrack.id);
+    const freshness = evaluateProviderFreshness(nextTrack);
+
+    let streamUrl: string | undefined;
+    if (cached && cached.streamUri) {
+      streamUrl = cached.streamUri;
+    } else if (freshness.category === 'stable_direct' && nextTrack.streamUri) {
+      streamUrl = nextTrack.streamUri;
+    } else if (freshness.category === 'preview_only') {
+      streamUrl = nextTrack.previewUrl;
+    }
 
     if (streamUrl) {
+      this.hasPreloadedNext = true;
       this.audioEngine.preloadTrack(streamUrl);
     } else if (this.trackResolver) {
+      const targetNextId = nextTrack.id;
+      const targetPreloadOpId = ++this.streamOperationCounter;
+      this.activePreloadOpId = targetPreloadOpId;
+      this.activePreloadTrackId = targetNextId;
+
       this.trackResolver(nextTrack).then(resolved => {
-        if (resolved && (resolved.streamUri || resolved.previewUrl)) {
-          const merged = { ...nextTrack, ...resolved };
-          this.preResolvedTracks.set(nextTrack.id, merged);
+        // Prevent stale background preload resolutions from overwriting a newer standby preload
+        // after queue changes, track switches, or newer preload requests.
+        if (this.activePreloadOpId !== targetPreloadOpId) return;
+        const currentUpcoming = this.queueManager.getQueue();
+        if (currentUpcoming.length === 0 || currentUpcoming[0]?.id !== targetNextId) return;
+
+        if (resolved && isResolverIdentityValid(nextTrack, resolved)) {
+          const merged = mergeResolvedTrackStream(nextTrack, resolved);
+
+          if (merged.streamUri && merged.playbackType !== 'preview') {
+            this.streamCache.set(merged, targetPreloadOpId);
+          }
+
           const resolvedUrl = merged.streamUri || merged.previewUrl;
-          if (resolvedUrl) {
+          if (resolvedUrl && this.activePreloadOpId === targetPreloadOpId) {
+            this.hasPreloadedNext = true;
             this.audioEngine.preloadTrack(resolvedUrl);
           }
         }
@@ -320,13 +389,16 @@ export class PlaybackController {
     }
 
     if (nextTrack) {
+      this.userWantsPlayback = true;
       this.notifyQueue();
 
       // Phase 10F Genuine Dual-Deck Gapless Handoff:
-      const preResolved = this.preResolvedTracks.get(nextTrack.id) || nextTrack;
+      const preResolved = this.streamCache.get(nextTrack.id) || nextTrack;
       const streamUrl = preResolved.streamUri || preResolved.previewUrl;
 
       if (streamUrl && this.audioEngine.hasPreloadedTrack(streamUrl)) {
+        this.abortActiveRecovery();
+        this.currentRequestId++;
         const handedOff = await this.audioEngine.handoffToPreloaded();
         if (handedOff) {
           this.state.currentTrack = preResolved;
@@ -348,8 +420,13 @@ export class PlaybackController {
         }
       }
 
-      await this.loadAndPlay(nextTrack);
+      await this.loadAndPlay(nextTrack, 0);
     } else {
+      this.abortActiveRecovery();
+      this.currentRequestId++;
+      this.userWantsPlayback = false;
+      this.audioEngine.pause();
+      this.audioEngine.seek(0);
       this.state.isPlaying = false;
       this.state.status = 'idle';
       this.state.currentPositionMs = 0;
@@ -359,54 +436,210 @@ export class PlaybackController {
     }
   };
 
-  private retriedTracks: Set<string> = new Set();
-  private isRecoveringStream: boolean = false;
+  private abortActiveRecovery(): void {
+    if (this.activeRecoveryAbortController) {
+      this.activeRecoveryAbortController.abort();
+      this.activeRecoveryAbortController = null;
+    }
+  }
+
+  private isRecoveryEligible(track: Track | null, errorMessage: string): boolean {
+    if (!track) return false;
+
+    // Filter out client-side / user-directed errors that are not CDN/network failures
+    const lower = (errorMessage || '').toLowerCase();
+    if (
+      lower.includes('autoplay') ||
+      lower.includes('notallowederror') ||
+      lower.includes('aborted by the user') ||
+      lower.includes('decoding corruption')
+    ) {
+      return false;
+    }
+
+    // Must have a dedicated recovery resolver configured
+    if (!this.recoveryResolver) {
+      return false;
+    }
+
+    // Require explicit JioSaavn identity
+    const provider = (track.provider || '').toLowerCase();
+    const isJioSaavn = provider === 'jiosaavn' || track.id.startsWith('jiosaavn:');
+    if (!isJioSaavn) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private async attemptStreamRecovery(
+    errorReason: string,
+    positionMs: number
+  ): Promise<boolean> {
+    const currentTrack = this.state.currentTrack;
+    if (!this.isRecoveryEligible(currentTrack, errorReason)) {
+      return false;
+    }
+    const track = currentTrack!;
+
+    // If recovery is already in flight for this exact track and request generation, join existing operation
+    if (
+      this.activeRecoveryPromise &&
+      this.activeRecoveryTrackId === track.id &&
+      this.activeRecoveryRequestId === this.currentRequestId
+    ) {
+      console.warn(`[PlaybackController] Recovery already in flight for "${track.title}"; joining existing recovery operation`);
+      return this.activeRecoveryPromise;
+    }
+
+    // Single recovery attempt per playback action
+    if (this.retriedTracks.has(track.id)) {
+      return false;
+    }
+
+    if (!this.recoveryResolver) {
+      return false;
+    }
+
+    this.retriedTracks.add(track.id);
+
+    // Abort any previous recovery operation
+    this.abortActiveRecovery();
+
+    const opId = ++this.activeRecoveryOpId;
+    const abortController = new AbortController();
+    this.activeRecoveryAbortController = abortController;
+    const requestId = this.currentRequestId;
+    this.activeRecoveryTrackId = track.id;
+    this.activeRecoveryRequestId = requestId;
+
+    const resumePos = positionMs;
+    console.warn(`[PlaybackController] Attempting stream recovery for "${track.title}" at ${resumePos}ms (op=${opId}, req=${requestId})`);
+
+    this.state.isLoading = true;
+    this.state.isBuffering = true;
+    this.state.error = null;
+    this.notifyState();
+
+    const recoveryPromise = (async (): Promise<boolean> => {
+      let refreshed: Track | null = null;
+      try {
+        refreshed = await this.recoveryResolver!(track, abortController.signal);
+      } catch (recoveryErr: any) {
+        if (recoveryErr.name === 'AbortError' || abortController.signal.aborted) {
+          return false;
+        }
+        console.warn('[PlaybackController] Stream recovery failed:', recoveryErr.message);
+      }
+
+      // Verify generation and operation identity before proceeding
+      if (
+        this.activeRecoveryOpId !== opId ||
+        this.currentRequestId !== requestId ||
+        abortController.signal.aborted
+      ) {
+        return false;
+      }
+
+      if (!refreshed?.streamUri || typeof refreshed.streamUri !== 'string') {
+        console.warn(`[PlaybackController] No valid refreshed stream URL returned for "${track.title}"`);
+        return false;
+      }
+
+      // Preserve original track identity and metadata
+      const updatedTrack: Track = {
+        ...track,
+        ...refreshed,
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        provider: track.provider || 'jiosaavn',
+        streamUri: refreshed.streamUri,
+        playbackType: 'full'
+      };
+
+      this.state.currentTrack = updatedTrack;
+      this.queueManager.updateCurrentTrack(updatedTrack);
+      this.streamCache.set(updatedTrack, ++this.streamOperationCounter);
+      this.notifyQueue();
+      this.notifyState();
+      this.persistSession();
+
+      // Respect user playback intent (if user paused during recovery, load paused)
+      const playAfterLoad = this.userWantsPlayback && this.currentRequestId === requestId;
+
+      try {
+        await this.audioEngine.loadAtPosition(refreshed.streamUri, resumePos, playAfterLoad);
+      } catch (loadErr: any) {
+        if (
+          this.activeRecoveryOpId !== opId ||
+          this.currentRequestId !== requestId ||
+          abortController.signal.aborted
+        ) {
+          return false;
+        }
+        console.warn('[PlaybackController] Failed to load refreshed stream at position:', loadErr.message);
+        return false;
+      }
+
+      if (
+        this.activeRecoveryOpId !== opId ||
+        this.currentRequestId !== requestId ||
+        abortController.signal.aborted
+      ) {
+        return false;
+      }
+
+      this.state.isLoading = false;
+      this.state.isBuffering = false;
+      this.state.error = null;
+      if (playAfterLoad) {
+        this.state.isPlaying = true;
+        this.state.status = 'playing';
+      } else {
+        this.state.isPlaying = false;
+        this.state.status = 'paused';
+      }
+      this.notifyState();
+      return true;
+    })().finally(() => {
+      // Clean up ONLY if this operation is still the active one
+      if (this.activeRecoveryOpId === opId) {
+        this.activeRecoveryAbortController = null;
+        this.activeRecoveryPromise = null;
+        this.activeRecoveryTrackId = null;
+        this.activeRecoveryRequestId = null;
+      }
+    });
+
+    this.activeRecoveryPromise = recoveryPromise;
+    return recoveryPromise;
+  }
 
   private handleError = async (errorMessage: string): Promise<void> => {
     console.error('[PlaybackController] Audio Engine Error:', errorMessage);
 
     const currentTrack = this.state.currentTrack;
-    if (
-      currentTrack &&
-      this.trackResolver &&
-      !this.retriedTracks.has(currentTrack.id) &&
-      !this.isRecoveringStream
-    ) {
-      this.retriedTracks.add(currentTrack.id);
-      this.isRecoveringStream = true;
-      const resumePos = this.state.currentPositionMs;
-      console.warn(`[PlaybackController] Attempting stream recovery for "${currentTrack.title}" at ${resumePos}ms`);
+    const currentPos = this.state.currentPositionMs;
+    const requestId = this.currentRequestId;
 
-      this.state.isLoading = true;
-      this.state.isBuffering = true;
-      this.state.error = null;
-      this.notifyState();
-
-      try {
-        const refreshed = await this.trackResolver(currentTrack);
-        if (refreshed?.streamUri && refreshed.streamUri !== currentTrack.streamUri) {
-          const updatedTrack = { ...currentTrack, ...refreshed };
-          this.state.currentTrack = updatedTrack;
-          await this.audioEngine.load(refreshed.streamUri, true);
-          if (resumePos > 1000) {
-            this.audioEngine.seek(resumePos);
-          }
-          this.isRecoveringStream = false;
-          return;
-        }
-      } catch (recoveryErr: any) {
-        console.warn('[PlaybackController] Stream recovery failed:', recoveryErr.message);
-      } finally {
-        this.isRecoveringStream = false;
-      }
+    // Invalidate the failed track from cache so next play attempt resolves fresh
+    if (currentTrack?.id) {
+      this.streamCache.delete(currentTrack.id, ++this.streamOperationCounter);
     }
 
-    this.state.error = errorMessage;
-    this.state.status = 'error';
-    this.state.isPlaying = false;
-    this.state.isLoading = false;
-    this.state.isBuffering = false;
-    this.notifyState();
+    const recovered = await this.attemptStreamRecovery(errorMessage, currentPos);
+    if (!recovered) {
+      if (this.currentRequestId === requestId && this.state.currentTrack?.id === currentTrack?.id) {
+        this.state.error = errorMessage;
+        this.state.status = 'error';
+        this.state.isPlaying = false;
+        this.state.isLoading = false;
+        this.state.isBuffering = false;
+        this.notifyState();
+      }
+    }
   };
 
   // ── Public Controls ───────────────────────────────────────────────────
@@ -415,59 +648,101 @@ export class PlaybackController {
     this.trackResolver = resolver;
   }
 
+  public setRecoveryResolver(resolver?: (track: Track, signal?: AbortSignal) => Promise<Track | null>): void {
+    this.recoveryResolver = resolver;
+  }
+
   /**
    * Plays a specific track immediately. If contextTracks is provided,
    * configures the upcoming queue based on context.
+   * New track selection always begins at position 0.
    */
   public async playTrack(track: Track, contextTracks?: Track[]): Promise<void> {
+    this.userWantsPlayback = true;
     this.state.error = null;
     this.queueManager.playTrack(track, contextTracks);
     this.notifyQueue();
-    await this.loadAndPlay(track);
+    await this.loadAndPlay(track, 0);
   }
 
-  private async loadAndPlay(track: Track): Promise<void> {
+  private async loadAndPlay(track: Track, initialPositionMs: number = 0): Promise<void> {
+    this.abortActiveRecovery();
     this.retriedTracks.delete(track.id);
     this.lastRecordedPlayId = null;
     this.hasPreloadedNext = false;
 
-    // Use pre-resolved track metadata/stream if available
-    let activeTrack = this.preResolvedTracks.get(track.id) || track;
-    let streamUrl = activeTrack.streamUri || activeTrack.previewUrl;
+    // 1. Check fresh stream cache
+    const cached = this.streamCache.get(track.id);
+    let activeTrack = cached || track;
+    const freshness = evaluateProviderFreshness(activeTrack);
+
+    // If dynamic provider and not in fresh streamCache, do not trust an incoming catalog streamUri
+    let streamUrl: string | undefined;
+    if (cached && cached.streamUri) {
+      streamUrl = cached.streamUri;
+    } else if (freshness.category === 'refresh_required') {
+      // Dynamic stream: incoming catalog streamUri is ephemeral/unverified; must resolve fresh
+      streamUrl = undefined;
+    } else if (freshness.category === 'stable_direct') {
+      streamUrl = activeTrack.streamUri;
+    } else if (freshness.category === 'preview_only') {
+      streamUrl = activeTrack.previewUrl || activeTrack.streamUri;
+    }
+
+    // Fallback: If no resolver is available at all (e.g. offline/mock tests), allow incoming streamUri
+    if (!streamUrl && !this.trackResolver && activeTrack.streamUri) {
+      streamUrl = activeTrack.streamUri;
+    }
+
     const requestId = ++this.currentRequestId;
+    const streamOpId = ++this.streamOperationCounter;
 
     this.state.currentTrack = activeTrack;
     this.state.playbackType = activeTrack.playbackType || (activeTrack.previewUrl ? 'preview' : 'full');
     this.state.durationMs = activeTrack.durationMs;
-    this.state.currentPositionMs = 0;
+    this.state.currentPositionMs = initialPositionMs;
     this.state.isLoading = true;
     this.state.status = 'loading';
     this.state.error = null;
     this.notifyState();
-    this.notifyProgress(0, activeTrack.durationMs);
+    this.notifyProgress(initialPositionMs, activeTrack.durationMs);
     this.persistSession();
 
     // Trigger pre-resolution & buffering for the next upcoming track N+1
     this.preloadUpcomingTrack();
 
-    // Dynamic resolution if streamUrl is missing
+    // Dynamic resolution if streamUrl is missing or unverified
     if (!streamUrl && this.trackResolver) {
       try {
         const resolved = await this.trackResolver(activeTrack);
         if (this.currentRequestId !== requestId) return;
-        if (resolved?.streamUri || resolved?.previewUrl) {
-          activeTrack = { ...activeTrack, ...resolved };
-          streamUrl = activeTrack.streamUri || activeTrack.previewUrl;
-          this.state.currentTrack = activeTrack;
-          this.state.playbackType = activeTrack.playbackType || 'full';
-          this.state.durationMs = activeTrack.durationMs;
-          this.preResolvedTracks.set(activeTrack.id, activeTrack);
-          this.notifyState();
-          this.persistSession();
+        if (resolved) {
+          if (isResolverIdentityValid(activeTrack, resolved)) {
+            activeTrack = mergeResolvedTrackStream(activeTrack, resolved);
+            streamUrl = activeTrack.streamUri || activeTrack.previewUrl;
+            if (activeTrack.streamUri && activeTrack.playbackType !== 'preview') {
+              this.streamCache.set(activeTrack, streamOpId);
+            }
+            this.state.currentTrack = activeTrack;
+            this.state.playbackType = activeTrack.playbackType || 'full';
+            this.state.durationMs = activeTrack.durationMs;
+            this.notifyState();
+            this.persistSession();
+          } else {
+            console.warn(`[PlaybackController] Rejected mismatched stream resolver result for track "${track.title}"`);
+          }
         }
       } catch (err: any) {
         console.warn('[PlaybackController] Dynamic track stream resolution failed:', err.message);
       }
+    }
+
+    // Fallback to previewUrl if full stream resolution unavailable
+    if (!streamUrl && activeTrack.previewUrl) {
+      streamUrl = activeTrack.previewUrl;
+      activeTrack.playbackType = 'preview';
+      this.state.playbackType = 'preview';
+      this.notifyState();
     }
 
     if (!streamUrl) {
@@ -481,38 +756,39 @@ export class PlaybackController {
     }
 
     try {
-      // Genuine gapless, non-overlapping transition: maintain steady volume
       this.audioEngine.setVolume(this.state.isMuted ? 0 : this.state.volume);
-      await this.audioEngine.load(streamUrl, true);
+
+      const shouldAutoPlay = this.userWantsPlayback;
+      if (initialPositionMs > 0) {
+        await this.audioEngine.loadAtPosition(streamUrl, initialPositionMs, shouldAutoPlay);
+      } else {
+        await this.audioEngine.load(streamUrl, shouldAutoPlay);
+      }
+
       if (this.currentRequestId !== requestId) {
         // Discard stale load if user changed track while audio was loading
         return;
       }
+
+      if (!shouldAutoPlay) {
+        this.state.isPlaying = false;
+        this.state.status = 'paused';
+        this.state.isLoading = false;
+        this.notifyState();
+      }
     } catch (err: any) {
       if (this.currentRequestId !== requestId) return;
-      console.warn('[PlaybackController] Failed to load stream, attempting single refresh:', err.message);
+      console.warn('[PlaybackController] Failed to load stream, attempting stream recovery:', err.message);
 
-      // Attempt single refresh resolution if track has a resolver
-      if (this.trackResolver) {
-        try {
-          const refreshed = await this.trackResolver(activeTrack);
-          if (this.currentRequestId !== requestId) return;
-          if (refreshed?.streamUri && refreshed.streamUri !== streamUrl) {
-            activeTrack = { ...activeTrack, ...refreshed };
-            this.state.currentTrack = activeTrack;
-            this.preResolvedTracks.set(activeTrack.id, activeTrack);
-            this.persistSession();
-            await this.audioEngine.load(refreshed.streamUri, true);
-            return;
-          }
-        } catch (_refreshErr) {}
+      const recovered = await this.attemptStreamRecovery(err.message, initialPositionMs);
+      if (!recovered) {
+        if (this.currentRequestId !== requestId) return;
+        this.state.error = `Playback failed for "${activeTrack.title}"`;
+        this.state.status = 'error';
+        this.state.isLoading = false;
+        this.state.isPlaying = false;
+        this.notifyState();
       }
-
-      this.state.error = `Playback failed for "${activeTrack.title}"`;
-      this.state.status = 'error';
-      this.state.isLoading = false;
-      this.state.isPlaying = false;
-      this.notifyState();
     }
   }
 
@@ -520,17 +796,23 @@ export class PlaybackController {
    * Resumes or starts playback.
    */
   public async play(): Promise<void> {
+    this.userWantsPlayback = true;
     if (!this.state.currentTrack) {
       const next = this.queueManager.getNextTrack();
       if (next) {
         this.notifyQueue();
-        await this.loadAndPlay(next);
+        await this.loadAndPlay(next, 0);
       }
       return;
     }
 
     if (this.state.error || this.state.status === 'idle') {
-      await this.loadAndPlay(this.state.currentTrack);
+      if (this.state.currentTrack) {
+        this.retriedTracks.delete(this.state.currentTrack.id);
+      }
+      // Preserve restored position when resuming from idle
+      const resumePos = this.state.currentPositionMs || 0;
+      await this.loadAndPlay(this.state.currentTrack, resumePos);
       return;
     }
 
@@ -543,6 +825,7 @@ export class PlaybackController {
    * Pauses playback.
    */
   public pause(): void {
+    this.userWantsPlayback = false;
     this.audioEngine.pause();
   }
 
@@ -564,8 +847,12 @@ export class PlaybackController {
     const next = this.queueManager.getNextTrack();
     this.notifyQueue();
     if (next) {
-      await this.loadAndPlay(next);
+      this.userWantsPlayback = true;
+      await this.loadAndPlay(next, 0);
     } else {
+      this.abortActiveRecovery();
+      this.currentRequestId++;
+      this.userWantsPlayback = false;
       this.audioEngine.pause();
       this.audioEngine.seek(0);
       this.state.isPlaying = false;
@@ -588,7 +875,8 @@ export class PlaybackController {
     const prev = this.queueManager.getPreviousTrack();
     this.notifyQueue();
     if (prev) {
-      await this.loadAndPlay(prev);
+      this.userWantsPlayback = true;
+      await this.loadAndPlay(prev, 0);
     } else {
       this.seek(0);
     }
@@ -698,7 +986,14 @@ export class PlaybackController {
    * Removes track at index from upcoming queue.
    */
   public removeFromQueue(index: number): void {
-    this.queueManager.removeFromQueue(index);
+    const removed = this.queueManager.removeFromQueue(index);
+    if (removed?.id) {
+      this.streamCache.delete(removed.id, ++this.streamOperationCounter);
+      if (this.activePreloadTrackId === removed.id) {
+        this.activePreloadOpId = ++this.streamOperationCounter;
+        this.audioEngine.clearPreload();
+      }
+    }
     this.notifyQueue();
     this.hasPreloadedNext = false;
     this.preloadUpcomingTrack();
@@ -711,6 +1006,8 @@ export class PlaybackController {
   public reorderQueue(fromIndex: number, toIndex: number): void {
     this.queueManager.reorderQueue(fromIndex, toIndex);
     this.notifyQueue();
+    this.activePreloadOpId = ++this.streamOperationCounter;
+    this.audioEngine.clearPreload();
     this.hasPreloadedNext = false;
     this.preloadUpcomingTrack();
     this.persistSession();
@@ -720,8 +1017,22 @@ export class PlaybackController {
    * Clears upcoming queue.
    */
   public clearQueue(): void {
+    const currentTrack = this.state.currentTrack;
+    const currentCached = currentTrack?.id ? this.streamCache.get(currentTrack.id) : null;
+
+    this.activePreloadOpId = ++this.streamOperationCounter;
+    this.audioEngine.clearPreload();
+    this.hasPreloadedNext = false;
+
     this.queueManager.clearQueue();
-    this.preResolvedTracks.clear();
+    const clearOpId = ++this.streamOperationCounter;
+    this.streamCache.clear(clearOpId);
+
+    // Preserve active playing track in cache
+    if (currentTrack && currentCached?.streamUri) {
+      this.streamCache.set(currentCached, ++this.streamOperationCounter);
+    }
+
     this.notifyQueue();
     this.persistSession();
   }
@@ -751,6 +1062,19 @@ export class PlaybackController {
    * Cleans up audio engine, visibility listeners, and observer subscriptions.
    */
   public destroy(): void {
+    this.userWantsPlayback = false;
+    this.currentRequestId++;
+    this.abortActiveRecovery();
+    this.activePreloadOpId = ++this.streamOperationCounter;
+    this.streamCache.clear(++this.streamOperationCounter);
+    this.activeRecoveryOpId++;
+    this.activeRecoveryPromise = null;
+    this.activeRecoveryTrackId = null;
+    this.activeRecoveryRequestId = null;
+    this.state.isPlaying = false;
+    if (this.state.status === 'playing') {
+      this.state.status = 'idle';
+    }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     }

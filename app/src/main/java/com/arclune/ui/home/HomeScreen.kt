@@ -1,118 +1,96 @@
 package com.arclune.ui.home
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import com.arclune.ui.components.HomeScreenSkeleton
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arclune.core.model.MediaId
 import com.arclune.domain.model.Album
+import com.arclune.domain.model.Artist
 import com.arclune.domain.model.Song
-import com.arclune.ui.branding.ArcluneBrandVariant
-import com.arclune.ui.branding.ArcluneSymbol
-import com.arclune.ui.branding.ArcluneWordmark
 import com.arclune.ui.components.AddToPlaylistDialog
-import com.arclune.ui.components.ArcluneArtwork
 import com.arclune.ui.components.ArcluneEmptyState
-import com.arclune.ui.components.ArtworkVariant
-import com.arclune.ui.components.CrimsonCard
-import com.arclune.ui.components.CrimsonIconButton
-import com.arclune.ui.components.PlaylistItemRow
-import com.arclune.ui.components.PlaylistRowVariant
+import com.arclune.ui.components.HomeScreenSkeleton
 import com.arclune.ui.components.SongContextMenuDialog
 import com.arclune.ui.components.SongDataDialog
 import com.arclune.ui.components.SongItemRow
 import com.arclune.ui.theme.ArcluneTheme
-import com.arclune.ui.theme.AtmosphericMeshBackground
-import com.arclune.ui.theme.VignetteOverlay
 
 /**
- * Phase 3 — Authoritative Editorial Home Screen (P3-001).
+ * Arclune V3 — Cinematic + Editorial Hybrid Home Screen.
  *
- * Implements a cohesive Apple Music / iOS-inspired editorial hierarchy
- * utilizing the unified Premium Crimson design system:
- * - Wordmark brand header with quick Search and Settings actions.
- * - Hero "Continue Listening" card featuring rich artwork and playback controls.
- * - Horizontal editorial carousels:
- *   - Recently Played (116dp artwork cards)
- *   - Made for You / Recommendations (derived from active listening metadata)
- *   - Favorites (with dedicated "See All" entry)
- *   - Albums (with title, artist, and track counts)
- *   - Artists (circular avatars with song counts)
- *   - Playlists (dynamic artwork collages)
- * - Recently Added track list with reusable [SongItemRow] components.
- * - Responsive empty, loading, and permission states.
+ * Composition order:
+ * A. Scroll-integrated Editorial Opening (branding, Search/Settings, time greeting)
+ * B. Jump Back In (2-col resume grid for >= 4 tracks, horizontal strip for 1..3, hidden if empty)
+ * C. Featured Spotlight (Most-interacted playlist -> Curated playlist -> Latest album)
+ * D. Your Playlists (user-created playlists strictly ahead of curated playlists)
+ * E. Albums (canonical navigation to AlbumDetail)
+ * F. Artists (real artwork portraits with monogram fallback, navigation to ArtistDetail)
+ * G. Picked for You (PlaylistRecommendationEngine over favorites/history, excluding recents)
+ * H. Recently Added (dateAdded-ordered track rows with More menu & favorites)
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
     currentPlayingSongId: String?,
     isPlaying: Boolean,
+    currentPlayingArtworkUri: Uri? = null,
     onNavigateToSearch: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToLibrary: () -> Unit = {},
     onNavigateToFavorites: () -> Unit = {},
     onNavigateToPlaylists: () -> Unit = {},
     onPlaylistClick: (Long) -> Unit = {},
+    onAlbumClick: (String) -> Unit = { onNavigateToLibrary() },
+    onArtistClick: (String) -> Unit = { onNavigateToLibrary() },
     onHomeReady: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val favoriteSongIds by viewModel.favoriteSongIds.collectAsStateWithLifecycle()
-    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-    val mostInteracted by viewModel.mostInteractedPlaylists.collectAsStateWithLifecycle()
+    val allPlaylists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistCovers by viewModel.playlistCovers.collectAsStateWithLifecycle()
+
     var contextMenuSong by remember { mutableStateOf<Song?>(null) }
     var songForPlaylistPicker by remember { mutableStateOf<Song?>(null) }
     var dataDialogSong by remember { mutableStateOf<Song?>(null) }
@@ -125,425 +103,601 @@ fun HomeScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.loadHomeData()
+        viewModel.syncPermissionAndObserveIfNeeded()
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = Color.Transparent,
-        topBar = {
-            HomeHeader(
-                onNavigateToSearch = onNavigateToSearch,
-                onNavigateToSettings = onNavigateToSettings
-            )
+    val metrics = rememberHomeLayoutMetrics()
+    val greeting = remember { resolveTimeGreeting() }
+    val ambientArtworkUri = currentPlayingArtworkUri ?: uiState.featuredSpotlight?.artworkUri
+    val listState = rememberLazyListState()
+    val isScrolled by remember(listState) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 72
         }
-    ) { innerPadding ->
-        val adaptiveLayout = ArcluneTheme.adaptiveLayout
-        val contentModifier = Modifier
-            .fillMaxWidth()
-            .let { if (adaptiveLayout.contentMaxWidth != Dp.Unspecified) it.widthIn(max = adaptiveLayout.contentMaxWidth) else it }
+    }
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+    val statusBarScrimAlpha by animateFloatAsState(
+        targetValue = if (isScrolled) 0.88f else 0f,
+        animationSpec = if (isReducedMotion) tween(0) else tween(200),
+        label = "homeStatusBarScrim"
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        HomeAtmosphere(
+            ambientArtworkUri = ambientArtworkUri,
+            backdropHeight = metrics.backdropHeight,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
 
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            HomeAtmosphere(modifier = Modifier.fillMaxSize())
-
-            if (uiState.isLoading) {
-                HomeScreenSkeleton(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 16.dp)
-                )
-            } else if (!uiState.hasPermission) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    ArcluneEmptyState(
-                        icon = Icons.Outlined.LibraryMusic,
-                        title = "Offline Music Library",
-                        description = "Grant audio storage permissions in the Library tab to scan and play your device tracks.",
-                        actionLabel = "Open Library",
-                        onAction = onNavigateToLibrary
-                    )
+            val centeredModifier = Modifier
+                .fillMaxWidth()
+                .let {
+                    if (metrics.effectiveMaxWidth != Dp.Unspecified) {
+                        it.widthIn(max = metrics.effectiveMaxWidth)
+                    } else {
+                        it
+                    }
                 }
-            } else if (uiState.totalSongs == 0) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    ArcluneEmptyState(
-                        icon = Icons.Outlined.MusicNote,
-                        title = "No local music found",
-                        description = "Add audio files to your device storage to view and play them in Arclune.",
-                        actionLabel = "Open Library",
-                        onAction = onNavigateToLibrary
-                    )
+                .fillMaxSize()
+
+            when {
+                uiState.isLoading -> {
+                    Column(
+                        modifier = centeredModifier.verticalScroll(rememberScrollState())
+                    ) {
+                        HomeEditorialOpening(
+                            greeting = greeting,
+                            horizontalPadding = metrics.horizontalPadding,
+                            onNavigateToSearch = onNavigateToSearch,
+                            onNavigateToSettings = onNavigateToSettings
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HomeScreenSkeleton(modifier = Modifier.fillMaxWidth())
+                    }
                 }
-            } else {
-                LazyColumn(
-                    modifier = contentModifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
-                ) {
-                    // 1. Hero: Continue Listening
-                    val continueSong = uiState.recentlyPlayed.firstOrNull() ?: uiState.recentlyAddedSongs.firstOrNull()
-                    if (continueSong != null) {
-                        item(key = "hero_continue_listening") {
-                            Column {
-                                HomeSectionTitle(title = "Continue Listening")
-                                CrimsonCard(
-                                    onClick = { viewModel.playSong(continueSong) },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        ArcluneArtwork(
-                                            artworkUri = continueSong.artworkUri,
-                                            contentDescription = continueSong.title,
-                                            modifier = Modifier.size(56.dp),
-                                            shape = RoundedCornerShape(12.dp),
-                                            variant = ArtworkVariant.STANDARD
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = continueSong.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = ArcluneTheme.colors.textPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = continueSong.artist,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = ArcluneTheme.colors.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        val isCurrentPlaying = isPlaying && currentPlayingSongId == continueSong.id.value
-                                        CrimsonIconButton(
-                                            onClick = { viewModel.playSong(continueSong) },
-                                            icon = if (isCurrentPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = if (isCurrentPlaying) "Pause" else "Play",
-                                            size = 44.dp,
-                                            iconSize = 22.dp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
 
-                    // 2. Recently Played Horizontal Carousel
-                    if (uiState.recentlyPlayed.isNotEmpty()) {
-                        val displayedRecent = uiState.recentlyPlayed.distinctBy { it.id.value }.take(10)
-                        item(key = "recently_played_shelf") {
-                            Column {
-                                HomeSectionTitle(title = "Recently Played")
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    items(
-                                        items = displayedRecent,
-                                        key = { "recent_${it.id.value}" }
-                                    ) { song ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(116.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { viewModel.playSong(song) }
-                                        ) {
-                                            ArcluneArtwork(
-                                                artworkUri = song.artworkUri,
-                                                contentDescription = song.title,
-                                                modifier = Modifier.size(116.dp),
-                                                shape = RoundedCornerShape(14.dp),
-                                                variant = ArtworkVariant.CAROUSEL
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = song.title,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                                color = ArcluneTheme.colors.textPrimary,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = song.artist,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = ArcluneTheme.colors.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. Made for You / Recommendations
-                    if (uiState.recommendations.isNotEmpty()) {
-                        item(key = "made_for_you_shelf") {
-                            Column {
-                                HomeSectionTitle(
-                                    title = "Made for You",
-                                    subtitle = "Based on your favorite music"
-                                )
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    items(
-                                        items = uiState.recommendations,
-                                        key = { "rec_${it.id.value}" }
-                                    ) { song ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(116.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { viewModel.playSong(song) }
-                                        ) {
-                                            ArcluneArtwork(
-                                                artworkUri = song.artworkUri,
-                                                contentDescription = song.title,
-                                                modifier = Modifier.size(116.dp),
-                                                shape = RoundedCornerShape(14.dp),
-                                                variant = ArtworkVariant.CAROUSEL
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = song.title,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                                color = ArcluneTheme.colors.textPrimary,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = song.artist,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = ArcluneTheme.colors.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. Favorites Shelf
-                    if (uiState.favoriteSongs.isNotEmpty()) {
-                        item(key = "favorites_shelf") {
-                            Column {
-                                HomeSectionTitle(
-                                    title = "Favorites",
-                                    onSeeAll = onNavigateToFavorites
-                                )
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    items(
-                                        items = uiState.favoriteSongs,
-                                        key = { "fav_${it.id.value}" }
-                                    ) { song ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(116.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { viewModel.playSong(song) }
-                                        ) {
-                                            ArcluneArtwork(
-                                                artworkUri = song.artworkUri,
-                                                contentDescription = song.title,
-                                                modifier = Modifier.size(116.dp),
-                                                shape = RoundedCornerShape(14.dp),
-                                                variant = ArtworkVariant.CAROUSEL
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = song.title,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                                color = ArcluneTheme.colors.textPrimary,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = song.artist,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = ArcluneTheme.colors.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 5. Albums Shelf
-                    if (uiState.albums.isNotEmpty()) {
-                        item(key = "albums_shelf") {
-                            Column {
-                                HomeSectionTitle(
-                                    title = "Albums",
-                                    onSeeAll = onNavigateToLibrary
-                                )
-                                AlbumsRow(
-                                    albums = uiState.albums,
-                                    onAlbumClick = onNavigateToLibrary
-                                )
-                            }
-                        }
-                    }
-
-                    // 6. Artists Shelf
-                    if (uiState.artists.isNotEmpty()) {
-                        item(key = "artists_shelf") {
-                            Column {
-                                HomeSectionTitle(
-                                    title = "Artists",
-                                    onSeeAll = onNavigateToLibrary
-                                )
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    items(
-                                        items = uiState.artists,
-                                        key = { it.id.value }
-                                    ) { artist ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(84.dp)
-                                                .clickable(onClick = onNavigateToLibrary),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(76.dp)
-                                                    .clip(CircleShape)
-                                                    .background(ArcluneTheme.colors.elevatedSurface)
-                                                    .border(1.dp, ArcluneTheme.colors.frostedBorder, CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Person,
-                                                    contentDescription = artist.name,
-                                                    tint = ArcluneTheme.colors.accent,
-                                                    modifier = Modifier.size(34.dp)
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = artist.name,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                                                color = ArcluneTheme.colors.textPrimary,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center
-                                            )
-                                            Text(
-                                                text = "${artist.songCount} songs",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                color = ArcluneTheme.colors.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 7. Playlists Shelf
-                    val displayedPlaylists = mostInteracted.map { it.playlist }.ifEmpty { playlists.take(4) }
-                    if (displayedPlaylists.isNotEmpty()) {
-                        item(key = "playlists_shelf") {
-                            Column {
-                                HomeSectionTitle(
-                                    title = "Playlists",
-                                    onSeeAll = onNavigateToPlaylists
-                                )
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    contentPadding = PaddingValues(vertical = 4.dp)
-                                ) {
-                                    items(
-                                        items = displayedPlaylists,
-                                        key = { it.id }
-                                    ) { playlist ->
-                                        PlaylistItemRow(
-                                            playlist = playlist,
-                                            onClick = { onPlaylistClick(playlist.id) },
-                                            variant = PlaylistRowVariant.CAROUSEL,
-                                            collageArtworks = playlistCovers[playlist.id].orEmpty()
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 8. Recently Added List
-                    if (uiState.recentlyAddedSongs.isNotEmpty()) {
-                        item(key = "recently_added_header") {
-                            HomeSectionTitle(title = "Recently Added")
-                        }
-                        items(
-                            items = uiState.recentlyAddedSongs,
-                            key = { "added_${it.id.value}" }
-                        ) { song ->
-                            val isCurrent = currentPlayingSongId == song.id.value
-                            SongItemRow(
-                                song = song,
-                                onClick = { viewModel.playSong(song) },
-                                onLongClick = { contextMenuSong = song },
-                                showFavorite = true,
-                                isFavorite = song.id in favoriteSongIds,
-                                onFavoriteToggle = { viewModel.toggleFavorite(song.id) },
-                                isPlaying = isPlaying && isCurrent,
-                                isSelected = isCurrent
+                else -> {
+                    val isHomeRefreshing = uiState.remoteCatalogState is RemoteHomeCatalogState.Loading
+                    com.arclune.ui.components.ArclunePullToRefreshBox(
+                        isRefreshing = isHomeRefreshing,
+                        onRefresh = {
+                            viewModel.loadHomeData(force = true)
+                            viewModel.retryRemoteCatalog()
+                        },
+                        modifier = centeredModifier
+                    ) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                        // A. Scroll-integrated Editorial Opening
+                        item(key = "editorial_opening") {
+                            HomeEditorialOpening(
+                                greeting = greeting,
+                                horizontalPadding = metrics.horizontalPadding,
+                                onNavigateToSearch = onNavigateToSearch,
+                                onNavigateToSettings = onNavigateToSettings
                             )
                         }
+
+                        // B. Jump Back In (Recent Playback History)
+                        if (uiState.recentlyPlayed.isNotEmpty()) {
+                            item(key = "jump_back_in_section") {
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Jump Back In",
+                                        horizontalPadding = metrics.horizontalPadding
+                                    )
+                                    if (uiState.recentlyPlayed.size >= 4) {
+                                        val gridItems = uiState.recentlyPlayed.take(metrics.jumpBackInColumns * 2)
+                                        val rows = gridItems.chunked(metrics.jumpBackInColumns)
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = metrics.horizontalPadding),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            rows.forEach { rowSongs ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    rowSongs.forEach { song ->
+                                                        val isCurrent = currentPlayingSongId == song.id.value
+                                                        JumpBackInTile(
+                                                            song = song,
+                                                            isCurrentSong = isCurrent,
+                                                            isPlaying = isPlaying && isCurrent,
+                                                            onClick = { viewModel.playSong(song, uiState.recentlyPlayed) },
+                                                            onLongClick = { contextMenuSong = song },
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                    repeat(metrics.jumpBackInColumns - rowSongs.size) {
+                                                        Spacer(modifier = Modifier.weight(1f))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        val railState = rememberLazyListState()
+                                        LazyRow(
+                                            state = railState,
+                                            flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            items(
+                                                items = uiState.recentlyPlayed,
+                                                key = { "recent_${it.id.value}" }
+                                            ) { song ->
+                                                val isCurrent = currentPlayingSongId == song.id.value
+                                                EditorialTrackCard(
+                                                    song = song,
+                                                    cardSize = metrics.trackCardSize,
+                                                    isCurrentSong = isCurrent,
+                                                    isPlaying = isPlaying && isCurrent,
+                                                    onClick = { viewModel.playSong(song, uiState.recentlyPlayed) },
+                                                    onLongClick = { contextMenuSong = song }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // C. Featured Spotlight (Editorial Hero)
+                        uiState.featuredSpotlight?.let { spotlight ->
+                            item(key = "featured_spotlight") {
+                                val isActiveSpotlight = isPlaying &&
+                                    currentPlayingSongId != null &&
+                                    currentPlayingSongId in spotlight.trackIds
+                                FeaturedSpotlightHero(
+                                    spotlight = spotlight,
+                                    useSplitLayout = metrics.useSplitSpotlight,
+                                    compactLandscape = metrics.compactLandscape,
+                                    isActiveCollectionPlaying = isActiveSpotlight,
+                                    onPlayClick = viewModel::playFeaturedSpotlight,
+                                    onOpenClick = {
+                                        when (spotlight) {
+                                            is FeaturedSpotlight.PlaylistSpotlight ->
+                                                onPlaylistClick(spotlight.playlist.id)
+                                            is FeaturedSpotlight.AlbumSpotlight ->
+                                                onAlbumClick(spotlight.remoteRouteId ?: spotlight.album.id.value)
+                                        }
+                                    },
+                                    modifier = Modifier.padding(horizontal = metrics.horizontalPadding)
+                                )
+                            }
+                        }
+
+                        // D. Your Playlists (user playlists strictly before curated playlists)
+                        if (uiState.displayedPlaylists.isNotEmpty()) {
+                            item(key = "your_playlists_shelf") {
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Your Playlists",
+                                        horizontalPadding = metrics.horizontalPadding,
+                                        actionText = "See All",
+                                        onAction = onNavigateToPlaylists
+                                    )
+                                    val railState = rememberLazyListState()
+                                    LazyRow(
+                                        state = railState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(
+                                            items = uiState.displayedPlaylists,
+                                            key = { "playlist_${it.id}" }
+                                        ) { playlist ->
+                                            HomePlaylistCard(
+                                                playlist = playlist,
+                                                collageArtworks = playlistCovers[playlist.id].orEmpty(),
+                                                cardSize = metrics.shelfCardSize,
+                                                onClick = { onPlaylistClick(playlist.id) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // E. Albums (canonical navigation to AlbumDetail)
+                        if (uiState.albums.isNotEmpty()) {
+                            item(key = "albums_shelf") {
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Albums",
+                                        horizontalPadding = metrics.horizontalPadding,
+                                        actionText = "See All",
+                                        onAction = onNavigateToLibrary
+                                    )
+                                    val railState = rememberLazyListState()
+                                    LazyRow(
+                                        state = railState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(
+                                            items = uiState.albums,
+                                            key = { "album_${it.id.value}" }
+                                        ) { album ->
+                                            HomeAlbumCard(
+                                                album = album,
+                                                cardSize = metrics.shelfCardSize,
+                                                onClick = { onAlbumClick(album.id.value) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // F. Artists (real artwork + monogram fallback -> ArtistDetail)
+                        if (uiState.artists.isNotEmpty()) {
+                            item(key = "artists_shelf") {
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Artists",
+                                        horizontalPadding = metrics.horizontalPadding,
+                                        actionText = "See All",
+                                        onAction = onNavigateToLibrary
+                                    )
+                                    val railState = rememberLazyListState()
+                                    LazyRow(
+                                        state = railState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        items(
+                                            items = uiState.artists,
+                                            key = { "artist_${it.id.value}" }
+                                        ) { artist ->
+                                            HomeArtistCard(
+                                                artist = artist,
+                                                artworkUri = uiState.artistArtworks[artist.id.value],
+                                                avatarSize = metrics.artistAvatarSize,
+                                                onClick = { onArtistClick(artist.id.value) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // G. Picked for You (derived via PlaylistRecommendationEngine from favorites + history)
+                        if (uiState.recommendations.isNotEmpty()) {
+                            item(key = "picked_for_you_shelf") {
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Picked for You",
+                                        subtitle = if (uiState.isColdStartRecommendations) {
+                                            "From your library"
+                                        } else {
+                                            "From your library & recent listening"
+                                        },
+                                        horizontalPadding = metrics.horizontalPadding
+                                    )
+                                    val railState = rememberLazyListState()
+                                    LazyRow(
+                                        state = railState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(
+                                            items = uiState.recommendations,
+                                            key = { "picked_${it.id.value}" }
+                                        ) { song ->
+                                            val isCurrent = currentPlayingSongId == song.id.value
+                                            EditorialTrackCard(
+                                                song = song,
+                                                cardSize = metrics.trackCardSize,
+                                                isCurrentSong = isCurrent,
+                                                isPlaying = isPlaying && isCurrent,
+                                                onClick = { viewModel.playSong(song, uiState.recommendations) },
+                                                onLongClick = { contextMenuSong = song }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // H. Recently Added (dateAdded descending, up to 5 tracks, visible More menu)
+                        if (uiState.recentlyAddedSongs.isNotEmpty()) {
+                            item(key = "recently_added_header") {
+                                HomeSectionHeader(
+                                    title = "Recently Added",
+                                    horizontalPadding = metrics.horizontalPadding,
+                                    actionText = "See All",
+                                    onAction = onNavigateToLibrary
+                                )
+                            }
+                            items(
+                                items = uiState.recentlyAddedSongs,
+                                key = { "added_${it.id.value}" }
+                            ) { song ->
+                                val isCurrent = currentPlayingSongId == song.id.value
+                                val rowHorizontalInset = (metrics.horizontalPadding - ArcluneTheme.spacing.medium)
+                                    .coerceAtLeast(0.dp)
+                                SongItemRow(
+                                    song = song,
+                                    onClick = { viewModel.playSong(song, uiState.recentlyAddedSongs) },
+                                    onLongClick = { contextMenuSong = song },
+                                    onMoreClick = { contextMenuSong = song },
+                                    showFavorite = !song.isPreviewOnly,
+                                    isFavorite = song.matchesFavoriteIds(favoriteSongIds),
+                                    onFavoriteToggle = { viewModel.toggleFavorite(song) },
+                                    isPlaying = isPlaying && isCurrent,
+                                    isSelected = isCurrent,
+                                    isDownloaded = song.isDownloaded,
+                                    modifier = Modifier.padding(horizontal = rowHorizontalInset)
+                                )
+                            }
+                        }
+
+                        // Inline local library prompt (non-blocking when audio permission missing or local library empty)
+                        if (!uiState.hasPermission) {
+                            item(key = "local_permission_notice") {
+                                HomeLocalLibraryNoticeCard(
+                                    icon = Icons.Outlined.LibraryMusic,
+                                    title = "Offline Music Library",
+                                    description = "Grant audio storage permission in Library to scan and play your device tracks.",
+                                    actionLabel = "Open Library",
+                                    onAction = onNavigateToLibrary,
+                                    modifier = Modifier.padding(horizontal = metrics.horizontalPadding)
+                                )
+                            }
+                        } else if (uiState.totalSongs == 0) {
+                            item(key = "local_empty_notice") {
+                                HomeLocalLibraryNoticeCard(
+                                    icon = Icons.Outlined.MusicNote,
+                                    title = "No local music found",
+                                    description = "Add audio files on your device to play offline tracks alongside catalogue discovery.",
+                                    actionLabel = "Open Library",
+                                    onAction = onNavigateToLibrary,
+                                    modifier = Modifier.padding(horizontal = metrics.horizontalPadding)
+                                )
+                            }
+                        }
+
+                        // I. Dedicated Remote Catalogue Discovery Shelves
+                        if (uiState.remoteAlbums.isNotEmpty()) {
+                            item(key = "discover_albums_shelf") {
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Discover Albums",
+                                        horizontalPadding = metrics.horizontalPadding
+                                    )
+                                    val railState = rememberLazyListState()
+                                    LazyRow(
+                                        state = railState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(
+                                            items = uiState.remoteAlbums,
+                                            key = { "remote_alb_${it.album.providerId}_${it.album.providerAlbumId}" }
+                                        ) { item ->
+                                            val displayAlbum = Album(
+                                                id = MediaId(item.routeId ?: "${item.album.providerId}:${item.album.providerAlbumId}"),
+                                                title = item.album.title,
+                                                artist = item.album.artist,
+                                                songCount = item.album.trackCount,
+                                                artworkUri = item.album.artworkUrl?.takeIf { it.isNotBlank() }?.let {
+                                                    try { Uri.parse(it) } catch (_: Throwable) { null }
+                                                },
+                                                year = item.album.year
+                                            )
+                                            HomeAlbumCard(
+                                                album = displayAlbum,
+                                                cardSize = metrics.shelfCardSize,
+                                                enabled = item.routeId != null,
+                                                subtitleOverride = "${item.album.artist} • ${item.providerLabel}",
+                                                onClick = { item.routeId?.let(onAlbumClick) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (uiState.remoteArtists.isNotEmpty()) {
+                            item(key = "discover_artists_shelf") {
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Discover Artists",
+                                        horizontalPadding = metrics.horizontalPadding
+                                    )
+                                    val railState = rememberLazyListState()
+                                    LazyRow(
+                                        state = railState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        items(
+                                            items = uiState.remoteArtists,
+                                            key = { "remote_art_${it.artist.providerId}_${it.artist.providerArtistId}" }
+                                        ) { item ->
+                                            val displayArtist = Artist(
+                                                id = MediaId(item.routeId ?: "${item.artist.providerId}:${item.artist.providerArtistId}"),
+                                                name = item.artist.name,
+                                                songCount = item.artist.topTracks.size,
+                                                albumCount = item.artist.albums.size
+                                            )
+                                            val artworkUri = item.artist.artworkUrl?.takeIf { it.isNotBlank() }?.let {
+                                                try { Uri.parse(it) } catch (_: Throwable) { null }
+                                            }
+                                            HomeArtistCard(
+                                                artist = displayArtist,
+                                                artworkUri = artworkUri,
+                                                avatarSize = metrics.artistAvatarSize,
+                                                enabled = item.routeId != null,
+                                                subtitleOverride = item.providerLabel,
+                                                onClick = { item.routeId?.let(onArtistClick) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (uiState.remoteTracks.isNotEmpty()) {
+                            item(key = "fresh_tracks_shelf") {
+                                val remoteQueue = uiState.remoteTracks.map { it.song }
+                                Column {
+                                    HomeSectionHeader(
+                                        title = "Fresh Tracks",
+                                        horizontalPadding = metrics.horizontalPadding
+                                    )
+                                    val railState = rememberLazyListState()
+                                    LazyRow(
+                                        state = railState,
+                                        flingBehavior = rememberSnapFlingBehavior(lazyListState = railState),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        items(
+                                            items = uiState.remoteTracks,
+                                            key = { "remote_trk_${it.track.providerId}_${it.track.providerTrackId}" }
+                                        ) { item ->
+                                            val song = item.song
+                                            val isCurrent = currentPlayingSongId == song.id.value
+                                            val trackSubtitle = if (item.isPreviewOnly) {
+                                                "${song.artist} • Preview"
+                                            } else {
+                                                "${song.artist} • ${item.providerLabel}"
+                                            }
+                                            EditorialTrackCard(
+                                                song = song,
+                                                cardSize = metrics.trackCardSize,
+                                                isCurrentSong = isCurrent,
+                                                isPlaying = isPlaying && isCurrent,
+                                                subtitleText = trackSubtitle,
+                                                onClick = { viewModel.playSong(song, remoteQueue) },
+                                                onLongClick = { contextMenuSong = song }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        when (val remoteState = uiState.remoteCatalogState) {
+                            is RemoteHomeCatalogState.Loading -> {
+                                if (uiState.remoteAlbums.isEmpty() && uiState.remoteArtists.isEmpty() && uiState.remoteTracks.isEmpty()) {
+                                    item(key = "remote_catalog_loading") {
+                                        HomeRemoteStatusBanner(
+                                            message = "Loading catalogue discovery…",
+                                            modifier = Modifier.padding(horizontal = metrics.horizontalPadding)
+                                        )
+                                    }
+                                }
+                            }
+                            is RemoteHomeCatalogState.PartialFailure -> {
+                                item(key = "remote_catalog_partial") {
+                                    HomeRemoteStatusBanner(
+                                        message = "Some music providers could not be reached.",
+                                        actionLabel = "Retry",
+                                        onAction = viewModel::retryRemoteCatalog,
+                                        modifier = Modifier.padding(horizontal = metrics.horizontalPadding)
+                                    )
+                                }
+                            }
+                            is RemoteHomeCatalogState.AllFailed -> {
+                                item(key = "remote_catalog_failed") {
+                                    HomeRemoteStatusBanner(
+                                        message = remoteState.message,
+                                        actionLabel = "Retry",
+                                        onAction = viewModel::retryRemoteCatalog,
+                                        modifier = Modifier.padding(horizontal = metrics.horizontalPadding)
+                                    )
+                                }
+                            }
+                            is RemoteHomeCatalogState.Idle,
+                            is RemoteHomeCatalogState.Loaded -> Unit
+                        }
+                    }
                     }
                 }
             }
         }
+
+        // Scroll-triggered status bar contrast scrim + subtle soft bottom fade
+        if (statusBarScrimAlpha > 0.01f) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsTopHeight(WindowInsets.statusBars)
+                        .background(ArcluneTheme.colors.primaryBg.copy(alpha = statusBarScrimAlpha))
+                )
+                com.arclune.ui.components.TopEdgeFadeScrim(
+                    height = 18.dp,
+                    topAlpha = statusBarScrimAlpha
+                )
+            }
+        }
     }
 
-    // Context menu dialog
+    // Song context menu dialog
     contextMenuSong?.let { song ->
-        val downloadState = viewModel.downloadMenuState(song)
+        val songDownloads by viewModel.songDownloads.collectAsStateWithLifecycle()
+        val observedFavorite by remember(song.id.value) {
+            viewModel.observeIsFavorite(song.id)
+        }.collectAsStateWithLifecycle(initialValue = false)
+        val isFavorite = observedFavorite || song.matchesFavoriteIds(favoriteSongIds)
+        val downloadState = remember(song, songDownloads) {
+            viewModel.downloadMenuState(song)
+        }
+        val remoteSongs = uiState.remoteTracks.map { it.song }
         SongContextMenuDialog(
             song = song,
-            isFavorite = song.id in favoriteSongIds,
+            isFavorite = isFavorite,
             downloadMenuState = downloadState,
             onDismiss = { contextMenuSong = null },
-            onPlay = { viewModel.playSong(song) },
-            onToggleFavorite = { viewModel.toggleFavorite(song.id) },
-            onAddToPlaylist = { songForPlaylistPicker = song },
+            onPlay = {
+                val queue = when {
+                    uiState.recentlyPlayed.any { it.id == song.id } -> uiState.recentlyPlayed
+                    uiState.recommendations.any { it.id == song.id } -> uiState.recommendations
+                    uiState.recentlyAddedSongs.any { it.id == song.id } -> uiState.recentlyAddedSongs
+                    remoteSongs.any { it.id == song.id } -> remoteSongs
+                    else -> listOf(song)
+                }
+                viewModel.playSong(song, queue)
+            },
+            onToggleFavorite = if (song.isPreviewOnly) null else {
+                { viewModel.toggleFavorite(song) }
+            },
+            onAddToPlaylist = if (song.isPreviewOnly) null else {
+                { songForPlaylistPicker = song }
+            },
             onDownloadClick = { viewModel.downloadSong(song) },
             onViewData = { dataDialogSong = song }
         )
@@ -552,203 +706,28 @@ fun HomeScreen(
     // Playlist picker dialog
     songForPlaylistPicker?.let { song ->
         AddToPlaylistDialog(
-            playlists = playlists,
+            playlists = allPlaylists,
             onPickFavorites = {
-                viewModel.toggleFavorite(song.id)
+                viewModel.toggleFavorite(song)
                 songForPlaylistPicker = null
             },
             onPickPlaylist = { playlistId ->
-                viewModel.addSongToPlaylist(playlistId, song.id)
+                viewModel.addSongToPlaylist(playlistId, song)
                 songForPlaylistPicker = null
             },
             onCreatePlaylist = { name ->
-                viewModel.createPlaylistAndAddSong(name, song.id)
+                viewModel.createPlaylistAndAddSong(name, song)
                 songForPlaylistPicker = null
             },
             onDismiss = { songForPlaylistPicker = null }
         )
     }
 
-    // Song data / metadata dialog
+    // Song metadata dialog
     dataDialogSong?.let { song ->
         SongDataDialog(
             song = song,
             onDismiss = { dataDialogSong = null }
         )
-    }
-}
-
-/**
- * Editorial top header: Arclune brand symbol & wordmark, Search & Settings actions.
- */
-@Composable
-private fun HomeHeader(
-    onNavigateToSearch: () -> Unit,
-    onNavigateToSettings: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
-        ) {
-            ArcluneSymbol(
-                size = 28.dp,
-                variant = ArcluneBrandVariant.CRIMSON
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            ArcluneWordmark(
-                fontSize = 20.sp,
-                letterSpacing = 3.sp,
-                color = ArcluneTheme.colors.textPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        CrimsonIconButton(
-            onClick = onNavigateToSearch,
-            icon = Icons.Outlined.Search,
-            contentDescription = "Search",
-            size = 40.dp,
-            iconSize = 20.dp
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        CrimsonIconButton(
-            onClick = onNavigateToSettings,
-            icon = Icons.Outlined.Settings,
-            contentDescription = "Settings",
-            size = 40.dp,
-            iconSize = 20.dp
-        )
-    }
-}
-
-/**
- * Crimson atmospheric mesh background behind Home content.
- */
-@Composable
-private fun HomeAtmosphere(modifier: Modifier = Modifier) {
-    Box(modifier = modifier) {
-        AtmosphericMeshBackground(
-            modifier = Modifier.fillMaxSize(),
-            colors = listOf(
-                ArcluneTheme.colors.primaryBg.copy(alpha = 0.85f),
-                ArcluneTheme.colors.deep.copy(alpha = 0.35f),
-                Color.Transparent
-            ),
-            centerOffset = androidx.compose.ui.geometry.Offset(0.15f, 0.05f),
-            radiusFraction = 0.95f
-        )
-        VignetteOverlay(
-            modifier = Modifier.fillMaxSize(),
-            startAlpha = 0f,
-            midAlpha = 0.15f,
-            endAlpha = 0.60f
-        )
-    }
-}
-
-/**
- * Editorial section header with optional subtitle and See All button.
- */
-@Composable
-private fun HomeSectionTitle(
-    title: String,
-    subtitle: String? = null,
-    onSeeAll: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f, fill = false)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = ArcluneTheme.colors.textPrimary
-            )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ArcluneTheme.colors.textSecondary
-                )
-            }
-        }
-        if (onSeeAll != null) {
-            Text(
-                text = "See All",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = ArcluneTheme.colors.accent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onSeeAll)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            )
-        }
-    }
-}
-
-/**
- * Horizontal albums carousel with rounded artwork, album title, and artist subtitle.
- */
-@Composable
-private fun AlbumsRow(
-    albums: List<Album>,
-    onAlbumClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(vertical = 4.dp)
-    ) {
-        items(
-            items = albums,
-            key = { it.id.value }
-        ) { album ->
-            Column(
-                modifier = Modifier
-                    .width(120.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onAlbumClick)
-            ) {
-                ArcluneArtwork(
-                    artworkUri = album.artworkUri,
-                    contentDescription = album.title,
-                    modifier = Modifier.size(120.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    variant = ArtworkVariant.CAROUSEL
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = album.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                    color = ArcluneTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = album.artist,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ArcluneTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }

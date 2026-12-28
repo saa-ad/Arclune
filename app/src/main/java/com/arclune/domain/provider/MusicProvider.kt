@@ -5,6 +5,17 @@ import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.PlaybackCapability
 import com.arclune.core.common.Result
 
+sealed interface StreamResolutionResult {
+    data class Success(val capability: PlaybackCapability.FullPlayback) : StreamResolutionResult
+    data class PreviewOnly(val capability: PlaybackCapability.PreviewOnly) : StreamResolutionResult
+    data object Unavailable : StreamResolutionResult
+    data class RetryableError(val reason: String? = null, val httpCode: Int? = null) : StreamResolutionResult
+}
+
+interface TypedStreamResolutionCapable {
+    suspend fun resolvePlaybackCapability(track: ProviderTrack): StreamResolutionResult
+}
+
 /**
  * Provider-neutral abstraction for music discovery and playback.
  * Each implementation represents an authorized music provider (e.g., Jamendo, iTunes).
@@ -107,34 +118,63 @@ data class ProviderTrack(
     /** Provider-specific metadata for capability resolution */
     val extra: Map<String, String> = emptyMap(),
     val streamUri: String? = null,
-    val capabilities: List<String> = emptyList()
+    val capabilities: List<String> = emptyList(),
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val language: String? = null,
+    val providerAlbumId: String? = null,
+    val providerArtistId: String? = null,
+    val isrc: String? = null
 ) {
     /** Stable composite identity across sessions */
     val stableId: String = "$providerId:$providerTrackId"
 
     /** Convert to DiscoveryItem for backward compatibility with existing UI */
-    fun toDiscoveryItem(): DiscoveryItem = DiscoveryItem(
-        provider = providerId,
-        providerItemId = providerTrackId,
-        title = title,
-        artist = artist,
-        album = album,
-        artworkUrl = artworkUrl,
-        durationMs = com.arclune.core.util.TimeUtils.normalizeDurationMs(durationMs),
-        previewUrl = previewUrl ?: if (providerId.equals("itunes", ignoreCase = true)) streamUri else null,
-        licenseUrl = licenseUrl,
-        extra = buildMap {
-            putAll(extra)
-            streamUri?.let {
-                put("streamUri", it)
-                put("streamUrl", it)
-                put("audioUrl", it)
+    fun toDiscoveryItem(): DiscoveryItem {
+        val canonicalPid = ProviderFormatter.canonicalProviderId(providerId)
+            .ifBlank { providerId }
+        val resolvedIsrc = isrc?.trim()?.takeIf { it.isNotBlank() }
+            ?: extra["isrc"]?.trim()?.takeIf { it.isNotBlank() }
+        return DiscoveryItem(
+            provider = canonicalPid,
+            providerItemId = providerTrackId,
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUrl = artworkUrl,
+            durationMs = com.arclune.core.util.TimeUtils.normalizeDurationMs(durationMs),
+            previewUrl = previewUrl ?: if (canonicalPid == "itunes") streamUri else null,
+            licenseUrl = licenseUrl,
+            isrc = resolvedIsrc,
+            extra = buildMap {
+                putAll(extra)
+                resolvedIsrc?.let { putIfAbsent("isrc", it) }
+                streamUri?.let {
+                    put("streamUri", it)
+                    put("streamUrl", it)
+                    put("audioUrl", it)
+                }
+                if (capabilities.isNotEmpty()) {
+                    put("capabilities", capabilities.joinToString(","))
+                }
+                if (trackNumber > 0) {
+                    putIfAbsent("track_number", trackNumber.toString())
+                }
+                if (discNumber > 0) {
+                    putIfAbsent("disc_number", discNumber.toString())
+                }
+                releaseDate?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    putIfAbsent("release_date", it)
+                }
+                language?.takeIf { it.isNotBlank() }?.let { putIfAbsent("language", it) }
+                providerAlbumId?.takeIf { it.isNotBlank() }?.let { putIfAbsent("album_id", it) }
+                providerArtistId?.takeIf { it.isNotBlank() }?.let { putIfAbsent("artist_id", it) }
+                if (genres.isNotEmpty()) {
+                    putIfAbsent("genres", genres.joinToString(","))
+                }
             }
-            if (capabilities.isNotEmpty()) {
-                put("capabilities", capabilities.joinToString(","))
-            }
-        }
-    )
+        )
+    }
 }
 
 /**
@@ -150,5 +190,6 @@ data class DownloadInfo(
     val lyricsLrcContent: String? = null,
     val lyricsJsonContent: String? = null,
     val lyricsLrcPath: String? = null,
-    val lyricsJsonPath: String? = null
+    val lyricsJsonPath: String? = null,
+    val requestHeaders: Map<String, String> = emptyMap()
 )

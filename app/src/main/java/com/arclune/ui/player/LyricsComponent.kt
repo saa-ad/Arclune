@@ -4,13 +4,19 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -53,11 +59,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -65,6 +81,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,6 +93,7 @@ import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.theme.ArcluneThemeVariant
 import com.arclune.ui.theme.SketchPencilUnderline
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -110,7 +128,7 @@ fun LyricsScreen(
  * Completely unboxed: displays lyrics directly on the screen without enclosing cards or borders.
  *
  * Supports progressive karaoke word highlighting, centered auto-scrolling, manual scroll override,
- * and a floating "Sync to Song" action.
+ * artwork-derived dynamic accent colors, and a floating "Sync to Song" action.
  */
 @Composable
 fun LyricsComponent(
@@ -121,6 +139,8 @@ fun LyricsComponent(
     onOffsetChange: ((Long) -> Unit)? = null,
     onRefreshLyrics: (() -> Unit)? = null,
     isMaximized: Boolean = false,
+    accentColor: Color = ArcluneTheme.colors.accent,
+    isPlaying: Boolean = true,
     onLineClick: ((SyncedLine) -> Unit)? = null
 ) {
     Box(
@@ -163,6 +183,8 @@ fun LyricsComponent(
                     offsetMs = effectiveOffset,
                     onOffsetChange = onOffsetChange,
                     isMaximized = isMaximized,
+                    accentColor = accentColor,
+                    isPlaying = isPlaying,
                     onLineClick = onLineClick
                 )
             }
@@ -182,6 +204,7 @@ fun LyricsComponent(
     onOffsetChange: ((Long) -> Unit)? = null,
     onRefreshLyrics: (() -> Unit)? = null,
     isMaximized: Boolean = false,
+    accentColor: Color = ArcluneTheme.colors.accent,
     onLineClick: ((SyncedLine) -> Unit)? = null
 ) = LyricsComponent(
     lyricsState = lyricsState,
@@ -190,6 +213,7 @@ fun LyricsComponent(
     onOffsetChange = onOffsetChange,
     onRefreshLyrics = onRefreshLyrics,
     isMaximized = isMaximized,
+    accentColor = accentColor,
     modifier = modifier,
     onLineClick = onLineClick
 )
@@ -351,16 +375,16 @@ private fun LyricsPlainView(
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(
-                horizontal = if (isMaximized) ArcluneTheme.spacing.large else ArcluneTheme.spacing.medium,
-                vertical = if (isMaximized) 40.dp else 12.dp
+                horizontal = if (isMaximized) 24.dp else ArcluneTheme.spacing.medium,
+                vertical = if (isMaximized) 20.dp else 12.dp
             ),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = if (isMaximized) Alignment.Start else Alignment.CenterHorizontally
     ) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFFE5A93C).copy(alpha = 0.15f))
-                .border(1.dp, Color(0xFFE5A93C).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.10f))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -371,7 +395,7 @@ private fun LyricsPlainView(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp
                 ),
-                color = Color(0xFFE5A93C)
+                color = Color.White.copy(alpha = 0.78f)
             )
         }
         Spacer(modifier = Modifier.height(ArcluneTheme.spacing.medium))
@@ -379,25 +403,96 @@ private fun LyricsPlainView(
         Text(
             text = text,
             style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = if (isMaximized) 17.sp else 15.sp,
-                lineHeight = if (isMaximized) 32.sp else 26.sp,
-                letterSpacing = 0.3.sp
+                fontSize = if (isMaximized) 21.sp else 15.sp,
+                lineHeight = if (isMaximized) 34.sp else 26.sp,
+                fontWeight = if (isMaximized) FontWeight.SemiBold else FontWeight.Normal,
+                letterSpacing = 0.1.sp
             ),
-            color = ArcluneTheme.colors.textPrimary.copy(alpha = 0.9f),
-            textAlign = TextAlign.Center,
+            color = Color.White.copy(alpha = 0.92f),
+            textAlign = if (isMaximized) TextAlign.Start else TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
     }
 }
 
 /**
+ * Ensures artwork-derived accent colors remain crisp and legible against the dark
+ * cinematic lyrics backdrop without altering the underlying hue.
+ */
+internal fun ensureReadableLyricAccent(accentColor: Color): Color {
+    if (accentColor == Color.Unspecified || accentColor.alpha <= 0.1f) {
+        return Color.White
+    }
+    val luminance = 0.299f * accentColor.red + 0.587f * accentColor.green + 0.114f * accentColor.blue
+    if (luminance >= 0.36f) return accentColor
+    val liftFraction = (((0.36f - luminance) / 0.36f) * 0.50f + 0.18f).coerceIn(0f, 0.62f)
+    return lerp(accentColor, Color.White, liftFraction)
+}
+
+/**
+ * Computed visual hierarchy parameters for a synchronized lyric line.
+ */
+internal data class LyricLineVisualStyle(
+    val alpha: Float,
+    val scale: Float,
+    val blurRadius: Dp
+)
+
+/**
+ * Computes progressive cinematic emphasis across active, adjacent, and distant lyric lines.
+ * Preserves near-native scale (`0.90f..1.0f`) so subtle optical blur on inactive lines
+ * never causes downsampled or pixelated glyphs, while keeping the active line razor-sharp.
+ */
+internal fun computeLyricLineVisualStyle(
+    isActive: Boolean,
+    distance: Int,
+    isMaximized: Boolean,
+    isUserBrowsing: Boolean
+): LyricLineVisualStyle {
+    if (!isMaximized) {
+        val alpha = when {
+            isActive -> 1.0f
+            distance == 1 -> 0.40f
+            distance == 2 -> 0.25f
+            else -> 0.14f
+        }
+        return LyricLineVisualStyle(
+            alpha = alpha,
+            scale = if (isActive) 1.04f else 1.0f,
+            blurRadius = 0.dp
+        )
+    }
+
+    if (isActive) {
+        return LyricLineVisualStyle(
+            alpha = 1.0f,
+            scale = 1.0f,
+            blurRadius = 0.dp
+        )
+    }
+
+    if (isUserBrowsing) {
+        return LyricLineVisualStyle(
+            alpha = 0.84f,
+            scale = 0.96f,
+            blurRadius = 0.dp
+        )
+    }
+
+    return when (distance) {
+        1 -> LyricLineVisualStyle(alpha = 0.58f, scale = 0.96f, blurRadius = 0.6.dp)
+        2 -> LyricLineVisualStyle(alpha = 0.38f, scale = 0.93f, blurRadius = 1.0.dp)
+        else -> LyricLineVisualStyle(alpha = 0.22f, scale = 0.90f, blurRadius = 1.4.dp)
+    }
+}
+
+/**
  * Synchronized lyrics with:
- * - Unboxed layout directly integrated into screen.
- * - Progressive karaoke word-level highlighting with vibrant crimson glow.
- * - Deep crimson active line emphasis.
- * - Multiline verse expansion with zero ellipsis truncation.
- * - Centered auto-scrolling with manual scroll override.
- * - Floating "Sync to Song" button when auto-scroll is suspended.
+ * - Cinematic unboxed, left-aligned typography integrated directly into artwork atmosphere.
+ * - Dominant high-contrast white active line with smooth progressive word-level illumination.
+ * - Progressive de-emphasis (reduced opacity, scale, and subtle depth blur) on inactive lines.
+ * - Smooth vertical auto-scrolling anchored to the upper-middle focal zone, with manual scroll override.
+ * - Floating "Sync to Song" and offset fine-tuning controls.
  */
 @Composable
 private fun LyricsSyncedView(
@@ -406,28 +501,38 @@ private fun LyricsSyncedView(
     offsetMs: Long,
     onOffsetChange: ((Long) -> Unit)?,
     isMaximized: Boolean,
+    accentColor: Color = ArcluneTheme.colors.accent,
+    isPlaying: Boolean = true,
     modifier: Modifier = Modifier,
     onLineClick: ((SyncedLine) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
 
-    // Local position state updated at 40ms interval for smooth syllable karaoke animation
+    // Local position state updated at 40ms interval while actively playing for smooth syllable karaoke animation
     var rawPositionMs by remember { mutableLongStateOf(currentPlaybackPositionMs()) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isPlaying, lines) {
+        val current = currentPlaybackPositionMs()
+        if (rawPositionMs != current) {
+            rawPositionMs = current
+        }
+        if (!isPlaying) return@LaunchedEffect
         while (isActive) {
-            rawPositionMs = currentPlaybackPositionMs()
             delay(40L)
+            val fresh = currentPlaybackPositionMs()
+            if (rawPositionMs != fresh) {
+                rawPositionMs = fresh
+            }
         }
     }
 
     val effectivePositionMs = rawPositionMs + offsetMs
 
-    // Active line index resolved via binary search without gap flushes
-    val activeIndex by remember(lines, effectivePositionMs) {
+    // Active line index resolved via binary search; read rawPositionMs inside derivedStateOf
+    // so recomposition only triggers when the active line actually transitions.
+    val activeIndex by remember(lines, offsetMs) {
         derivedStateOf {
-            findActiveLineIndex(lines, effectivePositionMs)
+            findActiveLineIndex(lines, rawPositionMs + offsetMs)
         }
     }
 
@@ -441,48 +546,91 @@ private fun LyricsSyncedView(
         }
     }
 
-    // Reset suspension when lines list changes (e.g. song change)
+    // Reset suspension and start cleanly at the top when lines change and intro precedes line 0
     LaunchedEffect(lines) {
         isAutoScrollSuspended = false
+        if (activeIndex < 0 && lines.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
     }
 
     val syncedReducedMotion = ArcluneTheme.isReducedMotion
+    val lyricScrollSpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 175f
+        )
+    }
 
-    // Centered auto-scrolling when auto-scroll is active
-    LaunchedEffect(activeIndex, isAutoScrollSuspended) {
+    // Fluid, continuous focal auto-scrolling when auto-scroll is active:
+    // Positions the active line smoothly using pixel-accurate spring scroll when already in/near
+    // the viewport, and gracefully falls back to animateScrollToItem when jumping far off-screen.
+    LaunchedEffect(activeIndex, isAutoScrollSuspended, lines) {
         if (isAutoScrollSuspended) return@LaunchedEffect
         if (activeIndex !in lines.indices) return@LaunchedEffect
 
-        val viewportHeight = listState.layoutInfo.viewportSize.height
-        val targetOffset = if (viewportHeight > 0) {
-            if (isMaximized) -(viewportHeight / 3) else -(viewportHeight / 4)
-        } else 0
+        val viewportHeight = listState.layoutInfo.viewportSize.height.takeIf { it > 0 }
+            ?: snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
+        val desiredViewportY = if (isMaximized) (viewportHeight * 0.22f).toInt() else (viewportHeight / 4)
+        val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
 
-        if (syncedReducedMotion) {
-            listState.scrollToItem(
-                index = activeIndex,
-                scrollOffset = targetOffset
-            )
+        if (visibleItem != null) {
+            val deltaPx = (visibleItem.offset - desiredViewportY).toFloat()
+            if (kotlin.math.abs(deltaPx) > 1.5f) {
+                if (syncedReducedMotion) {
+                    listState.scrollBy(deltaPx)
+                } else {
+                    listState.animateScrollBy(
+                        value = deltaPx,
+                        animationSpec = lyricScrollSpring
+                    )
+                }
+            }
         } else {
-            listState.animateScrollToItem(
-                index = activeIndex,
-                scrollOffset = targetOffset
-            )
+            val targetOffset = -(desiredViewportY - listState.layoutInfo.beforeContentPadding).coerceAtLeast(0)
+            if (syncedReducedMotion) {
+                listState.scrollToItem(index = activeIndex, scrollOffset = targetOffset)
+            } else {
+                listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset)
+            }
         }
     }
 
     var isOffsetSliderExpanded by remember { mutableStateOf(false) }
 
+    val edgeFadeModifier = if (isMaximized) {
+        Modifier
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Transparent,
+                            0.07f to Color.Black,
+                            0.86f to Color.Black,
+                            1.00f to Color.Transparent
+                        )
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    } else Modifier
+
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(edgeFadeModifier),
+            horizontalAlignment = if (isMaximized) Alignment.Start else Alignment.CenterHorizontally,
             contentPadding = PaddingValues(
-                top = if (isMaximized) 180.dp else 40.dp,
-                bottom = if (isMaximized) 220.dp else 44.dp,
-                start = if (isMaximized) ArcluneTheme.spacing.medium else ArcluneTheme.spacing.small,
-                end = if (isMaximized) ArcluneTheme.spacing.medium else ArcluneTheme.spacing.small
+                top = if (isMaximized) 20.dp else 40.dp,
+                bottom = if (isMaximized) 148.dp else 44.dp,
+                start = if (isMaximized) 24.dp else ArcluneTheme.spacing.small,
+                end = if (isMaximized) 24.dp else ArcluneTheme.spacing.small
             )
         ) {
             itemsIndexed(
@@ -496,8 +644,15 @@ private fun LyricsSyncedView(
                     isActive = isActive,
                     distance = distance,
                     isMaximized = isMaximized,
-                    effectivePositionMs = if (isActive) effectivePositionMs else Long.MIN_VALUE,
-                    onClick = onLineClick?.let { { it(line) } }
+                    isUserBrowsing = isAutoScrollSuspended,
+                    effectivePositionMs = if (isActive && line.words.isNotEmpty()) effectivePositionMs else Long.MIN_VALUE,
+                    accentColor = accentColor,
+                    onClick = onLineClick?.let { onClick ->
+                        {
+                            isAutoScrollSuspended = false
+                            onClick(line)
+                        }
+                    }
                 )
             }
         }
@@ -505,28 +660,21 @@ private fun LyricsSyncedView(
         // Floating "Sync to Song" button when user manually scrolls
         AnimatedVisibility(
             visible = isAutoScrollSuspended && activeIndex in lines.indices,
-            enter = fadeIn(animationSpec = ArcluneTheme.motion.medium),
-            exit = fadeOut(animationSpec = ArcluneTheme.motion.medium),
+            enter = if (syncedReducedMotion) EnterTransition.None else fadeIn(animationSpec = ArcluneTheme.motion.medium),
+            exit = if (syncedReducedMotion) ExitTransition.None else fadeOut(animationSpec = ArcluneTheme.motion.medium),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (isMaximized) 72.dp else 8.dp)
+                .padding(bottom = if (isMaximized) 62.dp else 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
-                    .background(ArcluneTheme.colors.accent)
+                    .background(Color(0xE618181D))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
                     .clickable {
                         isAutoScrollSuspended = false
-                        coroutineScope.launch {
-                            val viewportHeight = listState.layoutInfo.viewportSize.height
-                            val targetOffset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
-                            listState.animateScrollToItem(
-                                index = activeIndex.coerceIn(0, lines.lastIndex),
-                                scrollOffset = targetOffset
-                            )
-                        }
                     }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -552,7 +700,7 @@ private fun LyricsSyncedView(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp),
+                    .padding(bottom = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 AnimatedVisibility(
@@ -564,10 +712,9 @@ private fun LyricsSyncedView(
                 ) {
                     Row(
                         modifier = Modifier
-                            .background(
-                                color = ArcluneTheme.colors.elevatedSurface.copy(alpha = 0.95f),
-                                shape = RoundedCornerShape(24.dp)
-                            )
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xEB141418))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -578,7 +725,7 @@ private fun LyricsSyncedView(
                             Icon(
                                 imageVector = Icons.Default.RestartAlt,
                                 contentDescription = "Reset offset",
-                                tint = ArcluneTheme.colors.accent,
+                                tint = accentColor,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -588,7 +735,7 @@ private fun LyricsSyncedView(
                         Text(
                             text = "${if (offsetMs > 0) "+" else ""}${offsetMs}ms",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = ArcluneTheme.colors.textPrimary,
+                            color = Color.White,
                             modifier = Modifier.width(64.dp),
                             textAlign = TextAlign.Center
                         )
@@ -598,9 +745,9 @@ private fun LyricsSyncedView(
                             onValueChange = { onOffsetChange(it.toLong()) },
                             valueRange = -5000f..5000f,
                             colors = SliderDefaults.colors(
-                                thumbColor = ArcluneTheme.colors.accent,
-                                activeTrackColor = ArcluneTheme.colors.accent,
-                                inactiveTrackColor = ArcluneTheme.colors.accent.copy(alpha = 0.25f)
+                                thumbColor = Color.White,
+                                activeTrackColor = accentColor,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
                             ),
                             modifier = Modifier.width(160.dp)
                         )
@@ -614,7 +761,7 @@ private fun LyricsSyncedView(
                             Icon(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = "Close sync slider",
-                                tint = ArcluneTheme.colors.accent,
+                                tint = Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -630,10 +777,9 @@ private fun LyricsSyncedView(
                 ) {
                     Row(
                         modifier = Modifier
-                            .background(
-                                color = ArcluneTheme.colors.elevatedSurface.copy(alpha = 0.85f),
-                                shape = RoundedCornerShape(20.dp)
-                            )
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xB8141418))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
                             .clickable { isOffsetSliderExpanded = true }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -641,14 +787,14 @@ private fun LyricsSyncedView(
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Open lyrics sync slider",
-                            tint = if (offsetMs != 0L) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
+                            tint = if (offsetMs != 0L) accentColor else Color.White.copy(alpha = 0.70f),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (offsetMs != 0L) "Sync: ${if (offsetMs > 0) "+" else ""}${offsetMs}ms" else "Lyrics Sync",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = if (offsetMs != 0L) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted
+                            color = if (offsetMs != 0L) accentColor else Color.White.copy(alpha = 0.78f)
                         )
                     }
                 }
@@ -659,9 +805,11 @@ private fun LyricsSyncedView(
 
 /**
  * Single synchronized lyric line row:
- * - Never truncates with ellipses; multiline verses naturally expand in height.
- * - Word-level progressive karaoke synchronization with vibrant crimson glow on active word.
- * - Deep crimson emphasis for active line; soft distance fading for context lines.
+ * - Stable typography metrics prevent item-height jitter during lazy list scrolling.
+ * - Left-aligned cinematic hierarchy in fullscreen mode with TransformOrigin(0f, 0.5f) scaling.
+ * - High-contrast crisp white active line with smooth alpha, scale, and depth blur transitions.
+ * - Word-level progressive karaoke synchronization when word timing is present.
+ * - Clean line-level highlight fallback without boxy backgrounds.
  */
 @Composable
 private fun SyncedLyricLineRow(
@@ -669,43 +817,61 @@ private fun SyncedLyricLineRow(
     isActive: Boolean,
     distance: Int,
     isMaximized: Boolean,
+    isUserBrowsing: Boolean,
     effectivePositionMs: Long,
+    accentColor: Color = ArcluneTheme.colors.accent,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isReducedMotion = ArcluneTheme.isReducedMotion
-
-    val targetAlpha = when {
-        isActive -> 1.0f
-        distance == 1 -> if (isMaximized) 0.65f else 0.55f
-        distance == 2 -> if (isMaximized) 0.45f else 0.35f
-        else -> if (isMaximized) 0.25f else 0.20f
-    }
+    val readableAccent = remember(accentColor) { ensureReadableLyricAccent(accentColor) }
+    val visualStyle = computeLyricLineVisualStyle(
+        isActive = isActive,
+        distance = distance,
+        isMaximized = isMaximized,
+        isUserBrowsing = isUserBrowsing
+    )
 
     val textAlpha by animateFloatAsState(
-        targetValue = targetAlpha,
+        targetValue = visualStyle.alpha,
         animationSpec = if (isReducedMotion) tween(0) else ArcluneTheme.motion.medium,
         label = "lyric_line_alpha"
     )
 
-    val targetFontSize = when {
-        isMaximized && isActive -> 22f
-        isMaximized -> 16f
-        isActive -> 17f
-        else -> 13f
-    }
-
-    val fontSize by animateFloatAsState(
-        targetValue = targetFontSize,
+    val textScale by animateFloatAsState(
+        targetValue = visualStyle.scale,
         animationSpec = if (isReducedMotion) tween(0) else ArcluneTheme.motion.medium,
-        label = "lyric_line_size"
+        label = "lyric_line_scale"
     )
 
+    val blurRadius by animateDpAsState(
+        targetValue = visualStyle.blurRadius,
+        animationSpec = if (isReducedMotion) tween(0) else tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "lyric_line_blur"
+    )
+
+    val targetLineColor = when {
+        isActive -> readableAccent
+        isMaximized -> Color.White
+        else -> ArcluneTheme.colors.textMuted
+    }
     val textColor by animateColorAsState(
-        targetValue = if (isActive) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
+        targetValue = targetLineColor,
         animationSpec = if (isReducedMotion) tween(0) else ArcluneTheme.motion.colorMedium,
         label = "lyric_line_color"
     )
+
+    val baseFontSize = if (isMaximized) 26.sp else 16.sp
+    val baseLineHeight = if (isMaximized) 34.sp else 24.sp
+    val lineTextAlign = if (isMaximized) TextAlign.Start else TextAlign.Center
+    val rowAlignment = if (isMaximized) Alignment.CenterStart else Alignment.Center
+    val columnAlignment = if (isMaximized) Alignment.Start else Alignment.CenterHorizontally
+    val scaleOrigin = if (isMaximized) TransformOrigin(0f, 0.5f) else TransformOrigin.Center
+    val blurModifier = if (blurRadius > 0.05.dp) {
+        Modifier.blur(radius = blurRadius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
@@ -719,14 +885,19 @@ private fun SyncedLyricLineRow(
                     )
                 } else Modifier
             )
-            .padding(vertical = if (isMaximized) 8.dp else 4.dp, horizontal = 8.dp),
-        contentAlignment = Alignment.Center
+            .padding(
+                vertical = if (isMaximized) 7.dp else 4.dp,
+                horizontal = if (isMaximized) 0.dp else 12.dp
+            ),
+        contentAlignment = rowAlignment
     ) {
         if (line.words.isNotEmpty()) {
-            // Progressive Word-Level Karaoke Synchronization
+            // Progressive Word-Level Synchronization:
+            // Active singing word glows bright white, completed words sweep into artwork accent,
+            // and upcoming words remain cleanly legible in soft white.
             val activeWordGlow = Shadow(
-                color = ArcluneTheme.colors.accent.copy(alpha = 0.85f),
-                blurRadius = 14f
+                color = readableAccent.copy(alpha = 0.70f),
+                blurRadius = 10f
             )
 
             val annotatedString = buildAnnotatedString {
@@ -739,29 +910,26 @@ private fun SyncedLyricLineRow(
                         !isActive -> {
                             SpanStyle(
                                 color = textColor.copy(alpha = textAlpha),
-                                fontWeight = FontWeight.Normal
+                                fontWeight = if (isMaximized && distance <= 2) FontWeight.Medium else FontWeight.Normal
                             )
                         }
                         isCurrentlySinging -> {
-                            // Current word: vibrant crimson illumination + glowing shadow
                             SpanStyle(
-                                color = ArcluneTheme.colors.accent,
-                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
                                 shadow = activeWordGlow
                             )
                         }
                         isPast -> {
-                            // Completed sung words: solid crimson bold
                             SpanStyle(
-                                color = ArcluneTheme.colors.accent,
+                                color = readableAccent,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         else -> {
-                            // Upcoming words in active line: semi-muted
                             SpanStyle(
-                                color = ArcluneTheme.colors.textMuted.copy(alpha = 0.55f),
-                                fontWeight = FontWeight.Medium
+                                color = Color.White.copy(alpha = 0.48f),
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -775,14 +943,25 @@ private fun SyncedLyricLineRow(
                 }
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        transformOrigin = scaleOrigin
+                        scaleX = textScale
+                        scaleY = textScale
+                    }
+                    .then(blurModifier),
+                horizontalAlignment = columnAlignment
+            ) {
                 Text(
                     text = annotatedString,
                     style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = fontSize.sp,
-                        lineHeight = (fontSize * 1.55f).sp
+                        fontSize = baseFontSize,
+                        lineHeight = baseLineHeight,
+                        letterSpacing = if (isMaximized) (-0.2).sp else 0.sp
                     ),
-                    textAlign = TextAlign.Center,
+                    textAlign = lineTextAlign,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (isActive && ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH) {
@@ -790,23 +969,40 @@ private fun SyncedLyricLineRow(
                 }
             }
         } else {
-            // Standard line-level highlight fallback (clean multiline expansion)
-            val lineShadow = if (isActive) Shadow(
-                color = ArcluneTheme.colors.accent.copy(alpha = 0.5f),
-                blurRadius = 10f
-            ) else null
+            // Unboxed line-level highlight (artwork-derived accent emphasis when active)
+            val activeShadow = if (isActive) {
+                Shadow(
+                    color = readableAccent.copy(alpha = if (isMaximized) 0.42f else 0.55f),
+                    blurRadius = 10f
+                )
+            } else null
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        transformOrigin = scaleOrigin
+                        scaleX = textScale
+                        scaleY = textScale
+                    }
+                    .then(blurModifier),
+                horizontalAlignment = columnAlignment
+            ) {
                 Text(
                     text = line.text,
                     style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = fontSize.sp,
-                        lineHeight = (fontSize * 1.55f).sp,
-                        shadow = lineShadow
+                        fontWeight = when {
+                            isActive -> FontWeight.Bold
+                            isMaximized && distance <= 2 -> FontWeight.Medium
+                            else -> FontWeight.Normal
+                        },
+                        fontSize = baseFontSize,
+                        lineHeight = baseLineHeight,
+                        letterSpacing = if (isMaximized) (-0.2).sp else 0.sp,
+                        shadow = activeShadow
                     ),
                     color = textColor.copy(alpha = textAlpha),
-                    textAlign = TextAlign.Center,
+                    textAlign = lineTextAlign,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (isActive && ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH) {

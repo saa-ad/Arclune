@@ -4,12 +4,17 @@ import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
 import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
+import com.arclune.domain.model.SongSource
 
 enum class LibraryTab(val title: String) {
     DOWNLOADS("Downloads"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
-    SONGS("Songs")
+    SONGS("Songs");
+
+    companion object {
+        val displayOrder: List<LibraryTab> = listOf(SONGS, DOWNLOADS, ALBUMS, ARTISTS)
+    }
 }
 
 enum class SongSortOption(val displayName: String) {
@@ -34,11 +39,18 @@ sealed interface LibraryContentState {
     data class Error(val message: String) : LibraryContentState
 }
 
+data class LibraryFeedbackMessage(
+    val id: Long,
+    val message: String,
+    val isError: Boolean = false
+)
+
 data class LibraryUiState(
     val selectedTab: LibraryTab = LibraryTab.SONGS,
     val sortOption: SongSortOption = SongSortOption.TITLE,
     val contentState: LibraryContentState = LibraryContentState.Loading,
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    val feedbackMessage: LibraryFeedbackMessage? = null
 ) {
     val songs: List<Song>
         get() = (contentState as? LibraryContentState.Loaded)?.songs.orEmpty()
@@ -51,4 +63,10 @@ data class LibraryUiState(
 
     val playlists: List<Playlist>
         get() = (contentState as? LibraryContentState.Loaded)?.playlists.orEmpty()
+
+    val downloadedCount: Int
+        get() = songs.count {
+            (it.isDownloaded && it.localAudioUri != null) ||
+                it.id.value.startsWith("download_")
+        }
 }

@@ -166,7 +166,6 @@ class MaikhanaRegressionTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = lrcLib,
             jioSaavnLyricsProvider = jio,
-            jamendoLyricsProvider = null,
             youTubeMusicSearchLyricsProvider = null,
             ovhLyricsProvider = null,
             lyricsDao = dao,

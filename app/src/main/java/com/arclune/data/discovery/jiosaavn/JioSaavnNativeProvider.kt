@@ -3,6 +3,10 @@ package com.arclune.data.discovery.jiosaavn
 import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
 import com.arclune.core.common.Result
+import com.arclune.domain.catalog.CatalogCursor
+import com.arclune.domain.catalog.CatalogPage
+import com.arclune.domain.catalog.CatalogResult
+import com.arclune.domain.catalog.PagedTrackSearchCapable
 import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.provider.DownloadInfo
@@ -10,6 +14,7 @@ import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -35,24 +40,43 @@ class JioSaavnNativeProvider @Inject constructor(
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
     private val bundledLyricsResolver: BundledLyricsResolver? = null
-) : MusicProvider {
+) : MusicProvider, PagedTrackSearchCapable {
 
     override val providerId: String = "jiosaavn"
     override val providerName: String = "JioSaavn"
 
     internal var baseUrl: String = BASE_API_URL
 
-    override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> {
-        val trimmedQuery = query.trim()
-        if (trimmedQuery.isEmpty()) {
-            return Result.Success(emptyList())
+    override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> =
+        when (val page = searchTracksPage(query, limit, null)) {
+            is CatalogResult.Success -> Result.Success(page.data.items)
+            is CatalogResult.Error -> Result.Error(
+                page.cause ?: IllegalStateException(page.message),
+                page.message
+            )
+            is CatalogResult.NotFound, is CatalogResult.Unsupported -> Result.Success(emptyList())
         }
+
+    override suspend fun searchTracksPage(
+        query: String,
+        limit: Int,
+        cursor: CatalogCursor?
+    ): CatalogResult<CatalogPage<ProviderTrack>> {
+        if (cursor == CatalogCursor.End) return CatalogResult.Success(CatalogPage(emptyList()))
+        val boundedLimit = limit.coerceIn(1, 50)
+        val pageNumber = when (cursor) {
+            null -> 1
+            is CatalogCursor.Page -> cursor.page.coerceAtLeast(1)
+            is CatalogCursor.Offset -> (cursor.offset.coerceAtLeast(0) / boundedLimit) + 1
+            else -> return CatalogResult.Unsupported(providerId, "searchTracksPage")
+        }
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return CatalogResult.Success(CatalogPage(emptyList()))
 
         return withContext(ioDispatcher) {
             try {
-                val boundedLimit = limit.coerceIn(1, 50)
                 val urlBuilder = baseUrl.toHttpUrlOrNull()?.newBuilder()
-                    ?: return@withContext Result.Error(IllegalStateException("Invalid base API URL"))
+                    ?: return@withContext CatalogResult.Error(providerId, "Invalid base API URL")
 
                 val url = urlBuilder
                     .addQueryParameter("__call", "search.getResults")
@@ -61,7 +85,7 @@ class JioSaavnNativeProvider @Inject constructor(
                     .addQueryParameter("api_version", "4")
                     .addQueryParameter("ctx", "web6dot0")
                     .addQueryParameter("n", boundedLimit.toString())
-                    .addQueryParameter("p", "1")
+                    .addQueryParameter("p", pageNumber.toString())
                     .addQueryParameter("q", trimmedQuery)
                     .build()
 
@@ -74,22 +98,25 @@ class JioSaavnNativeProvider @Inject constructor(
                 val response = okHttpClient.newCall(request).execute()
                 response.use { resp ->
                     if (!resp.isSuccessful) {
-                        return@withContext Result.Error(
-                            IllegalStateException("Upstream JioSaavn search returned HTTP ${resp.code}")
+                        return@withContext CatalogResult.Error(
+                            providerId,
+                            "Upstream JioSaavn search returned HTTP ${resp.code}"
                         )
                     }
 
                     val bodyString = resp.body?.string() ?: ""
                     if (bodyString.isBlank()) {
-                        return@withContext Result.Success(emptyList())
+                        return@withContext CatalogResult.Success(CatalogPage(emptyList()))
                     }
 
                     val jsonRoot = gson.fromJson(bodyString, JsonObject::class.java)
+                    val total = jsonRoot.get("total")?.takeIf { !it.isJsonNull }?.asInt
                     val resultsArray = jsonRoot.getAsJsonArray("results")
-                        ?: return@withContext Result.Success(emptyList())
+                        ?: return@withContext CatalogResult.Success(CatalogPage(emptyList()))
 
+                    val rawCount = resultsArray.size()
                     val tracks = mutableListOf<ProviderTrack>()
-                    for (i in 0 until resultsArray.size()) {
+                    for (i in 0 until rawCount) {
                         val itemElement = resultsArray.get(i)
                         if (itemElement.isJsonObject) {
                             mapToProviderTrack(itemElement.asJsonObject)?.let { track ->
@@ -98,10 +125,25 @@ class JioSaavnNativeProvider @Inject constructor(
                         }
                     }
 
-                    Result.Success(tracks)
+                    val fetchedSoFar = (pageNumber - 1) * boundedLimit + rawCount
+                    val hasMore = rawCount > 0 && if (total != null && total > 0) {
+                        fetchedSoFar < total
+                    } else {
+                        rawCount >= boundedLimit
+                    }
+                    CatalogResult.Success(
+                        CatalogPage(
+                            items = tracks,
+                            nextCursor = if (hasMore) CatalogCursor.Page(pageNumber + 1) else null,
+                            totalCount = total?.takeIf { it > 0 },
+                            hasMore = hasMore
+                        )
+                    )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Result.Error(e)
+                CatalogResult.Error(providerId, e.message ?: "JioSaavn search failed", e)
             }
         }
     }
@@ -312,19 +354,24 @@ class JioSaavnNativeProvider @Inject constructor(
         val moreInfo = json.getAsJsonObject("more_info") ?: JsonObject()
 
         // 1. Decoded title
-        val rawTitle = json.get("title")?.asString ?: ""
+        val rawTitle = json.optCleanString("title") ?: ""
         val title = DesDecoderUtil.decodeHtmlEntities(rawTitle).ifBlank { "Unknown Title" }
 
         // 2. Artist extraction: prefer primary_artists, fallback to music, fallback to subtitle
         var artist = ""
-        val artistMap = moreInfo.getAsJsonObject("artistMap")
-        val primaryArtists = artistMap?.getAsJsonArray("primary_artists")
+        var providerArtistId: String? = null
+        val artistMap = moreInfo.get("artistMap")?.takeIf { it.isJsonObject }?.asJsonObject
+        val primaryArtists = artistMap?.get("primary_artists")?.takeIf { it.isJsonArray }?.asJsonArray
         if (primaryArtists != null && primaryArtists.size() > 0) {
             val names = mutableListOf<String>()
             for (i in 0 until primaryArtists.size()) {
                 val aElem = primaryArtists.get(i)
-                if (aElem.isJsonObject) {
-                    val name = aElem.asJsonObject.get("name")?.asString
+                if (aElem != null && aElem.isJsonObject) {
+                    val artistObj = aElem.asJsonObject
+                    if (providerArtistId == null) {
+                        providerArtistId = artistObj.optCleanString("id")
+                    }
+                    val name = artistObj.optCleanString("name")
                     if (!name.isNullOrBlank()) {
                         names.add(DesDecoderUtil.decodeHtmlEntities(name))
                     }
@@ -334,41 +381,64 @@ class JioSaavnNativeProvider @Inject constructor(
                 artist = names.joinToString(", ")
             }
         }
-        if (artist.isBlank() && moreInfo.has("music") && !moreInfo.get("music").isJsonNull) {
-            artist = DesDecoderUtil.decodeHtmlEntities(moreInfo.get("music").asString)
+        if (providerArtistId == null) {
+            providerArtistId = moreInfo.optCleanString("artist_id") ?: json.optCleanString("artist_id")
         }
-        if (artist.isBlank() && json.has("subtitle") && !json.get("subtitle").isJsonNull) {
-            val subtitle = json.get("subtitle").asString
-            val parts = subtitle.split(" - ")
-            artist = DesDecoderUtil.decodeHtmlEntities(parts[0])
+        if (artist.isBlank()) {
+            moreInfo.optCleanString("music")?.let {
+                artist = DesDecoderUtil.decodeHtmlEntities(it)
+            }
+        }
+        if (artist.isBlank()) {
+            json.optCleanString("subtitle")?.let { subtitle ->
+                val parts = subtitle.split(" - ")
+                artist = DesDecoderUtil.decodeHtmlEntities(parts[0])
+            }
         }
         if (artist.isBlank()) {
             artist = "Unknown Artist"
         }
 
-        // 3. Album
-        val rawAlbum = moreInfo.get("album")?.asString
+        // 3. Album & optional catalogue metadata
+        val rawAlbum = moreInfo.optCleanString("album") ?: json.optCleanString("album")
         val album = rawAlbum?.let { DesDecoderUtil.decodeHtmlEntities(it) }?.takeIf { it.isNotBlank() }
+        val providerAlbumId = moreInfo.optCleanString("album_id") ?: json.optCleanString("album_id")
+        val language = json.optCleanString("language") ?: moreInfo.optCleanString("language")
+        val releaseDate = moreInfo.optCleanString("release_date")
+            ?: json.optCleanString("release_date")
+            ?: moreInfo.optCleanString("year")
+            ?: json.optCleanString("year")
+        val trackNumber = moreInfo.optPositiveInt("track_number")
+            ?: json.optPositiveInt("track_number")
+            ?: moreInfo.optPositiveInt("position")
+            ?: json.optPositiveInt("position")
+            ?: 0
+        val genre = moreInfo.optCleanString("genre") ?: json.optCleanString("genre")
+        val genres = listOfNotNull(genre?.let { DesDecoderUtil.decodeHtmlEntities(it).takeIf { g -> g.isNotBlank() } })
 
         // 4. Duration in ms
-        val durationSeconds = moreInfo.get("duration")?.asString?.toLongOrNull() ?: 0L
+        val durationSeconds = moreInfo.optCleanString("duration")?.toLongOrNull() ?: 0L
         val durationMs = durationSeconds * 1000L
 
         // 5. Upgraded artwork (500x500)
-        val rawImage = json.get("image")?.asString
+        val rawImage = json.optCleanString("image")
         val artworkUrl = DesDecoderUtil.upgradeArtworkUrl(rawImage)
 
         // 6. Direct CDN stream resolution via native DES-ECB decryption & 320kbps upgrade
-        val encryptedMediaUrl = moreInfo.get("encrypted_media_url")?.asString
+        val encryptedMediaUrl = moreInfo.optCleanString("encrypted_media_url")
         val decryptedUrl = DesDecoderUtil.decryptMediaUrl(encryptedMediaUrl)
-        val has320 = moreInfo.get("320kbps")?.asString.equals("true", ignoreCase = true) ||
+        val has320 = moreInfo.optCleanString("320kbps").equals("true", ignoreCase = true) ||
                 (moreInfo.get("320kbps")?.isJsonPrimitive == true &&
                         moreInfo.get("320kbps")?.asJsonPrimitive?.isBoolean == true &&
                         moreInfo.get("320kbps")?.asBoolean == true)
         val streamUri = DesDecoderUtil.selectBitrateUrl(decryptedUrl, has320Kbps = has320, targetBitrate = 320)
 
-        // 7. Strict unified capabilities array
-        val capabilities = listOf("SEARCH", "METADATA", "STREAM", "LYRICS")
+        // 7. Strict unified capabilities array — only claim STREAM when a stream URL decrypted cleanly.
+        val capabilities = if (!streamUri.isNullOrBlank()) {
+            listOf("SEARCH", "METADATA", "STREAM", "LYRICS")
+        } else {
+            listOf("SEARCH", "METADATA", "LYRICS")
+        }
 
         // 8. Extra metadata
         val extra = buildMap {
@@ -377,15 +447,21 @@ class JioSaavnNativeProvider @Inject constructor(
                 put("streamUrl", it)
                 put("audioUrl", it)
             }
-            val hasLyrics = moreInfo.get("has_lyrics")?.asString.equals("true", ignoreCase = true)
+            val hasLyrics = moreInfo.optCleanString("has_lyrics").equals("true", ignoreCase = true)
             put("hasLyrics", hasLyrics.toString())
 
-            moreInfo.get("lyrics_snippet")?.asString?.takeIf { it.isNotBlank() }?.let {
+            moreInfo.optCleanString("lyrics_snippet")?.let {
                 put("lyricsSnippet", DesDecoderUtil.decodeHtmlEntities(it))
             }
-            json.get("perma_url")?.asString?.takeIf { it.isNotBlank() }?.let {
+            json.optCleanString("perma_url")?.let {
                 put("permaUrl", it)
             }
+            providerAlbumId?.let { put("album_id", it) }
+            providerArtistId?.let { put("artist_id", it) }
+            language?.let { put("language", it) }
+            releaseDate?.let { put("release_date", it) }
+            if (trackNumber > 0) put("track_number", trackNumber.toString())
+            genres.firstOrNull()?.let { put("genre", it) }
 
             // Populate bundled / canonical lyrics if available
             val bundled = bundledLyricsResolver?.resolveLyrics(title, artist)
@@ -412,9 +488,15 @@ class JioSaavnNativeProvider @Inject constructor(
             artworkUrl = artworkUrl,
             durationMs = durationMs,
             previewUrl = streamUri,
+            genres = genres,
+            releaseDate = releaseDate,
             extra = extra,
             streamUri = streamUri,
-            capabilities = capabilities
+            capabilities = capabilities,
+            trackNumber = trackNumber,
+            language = language,
+            providerAlbumId = providerAlbumId,
+            providerArtistId = providerArtistId
         )
     }
 
@@ -422,5 +504,17 @@ class JioSaavnNativeProvider @Inject constructor(
         private const val BASE_API_URL = "https://www.jiosaavn.com/api.php"
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+        private fun JsonObject.optCleanString(key: String): String? {
+            val elem = get(key) ?: return null
+            if (elem.isJsonNull || !elem.isJsonPrimitive) return null
+            return elem.asString.trim().takeIf { it.isNotBlank() }
+        }
+
+        private fun JsonObject.optPositiveInt(key: String): Int? {
+            val elem = get(key) ?: return null
+            if (elem.isJsonNull || !elem.isJsonPrimitive) return null
+            return elem.asString.trim().toIntOrNull()?.takeIf { it > 0 }
+        }
     }
 }

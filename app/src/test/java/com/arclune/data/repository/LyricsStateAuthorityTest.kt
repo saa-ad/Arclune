@@ -2,7 +2,6 @@ package com.arclune.data.repository
 
 import com.arclune.data.db.LyricsDao
 import com.arclune.data.db.LyricsEntity
-import com.arclune.data.lyrics.JamendoLyricsProvider
 import com.arclune.data.lyrics.JioSaavnLyricsProvider
 import com.arclune.data.lyrics.LrcLibLyricsProvider
 import com.arclune.data.lyrics.LyricsCandidate
@@ -64,12 +63,10 @@ class LyricsStateAuthorityTest {
     private fun repoWith(
         dao: InMemoryLyricsDao,
         lrcLib: LrcLibLyricsProvider,
-        jioSaavn: JioSaavnLyricsProvider? = null,
-        jamendo: JamendoLyricsProvider? = null
+        jioSaavn: JioSaavnLyricsProvider? = null
     ): LyricsRepositoryImpl = LyricsRepositoryImpl(
         lrcLibLyricsProvider = lrcLib,
         jioSaavnLyricsProvider = jioSaavn,
-        jamendoLyricsProvider = jamendo,
         youTubeMusicSearchLyricsProvider = null,
         ovhLyricsProvider = null,
         lyricsDao = dao,

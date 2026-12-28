@@ -88,6 +88,26 @@ class DownloadMigration67Test {
         // lyrics offsetMs column (added by 7_8) — which is exactly why the
         // missing 6_7 step was a pure no-op rather than a schema gap.
         val lyricsDdl = dropColumn(tables.getValue("lyrics"), "offsetMs")
+        val downloadsDdl = listOf(
+            "providerAlbumId",
+            "providerArtistId",
+            "trackNumber",
+            "discNumber",
+            "year",
+            "genres",
+            "language"
+        ).fold(tables.getValue("downloads")) { sql, column ->
+            dropColumn(sql, column)
+        }
+        val savedTracksDdl = listOf(
+            "trackNumber",
+            "discNumber",
+            "language",
+            "providerAlbumId",
+            "providerArtistId"
+        ).fold(tables.getValue("saved_provider_tracks")) { sql, column ->
+            dropColumn(sql, column)
+        }
 
         // 2. Build a v6 file database with real user rows.
         context.deleteDatabase(dbName)
@@ -96,8 +116,8 @@ class DownloadMigration67Test {
         raw.execSQL(tables.getValue("playlists"))
         raw.execSQL(tables.getValue("playlist_songs"))
         raw.execSQL(tables.getValue("playback_history"))
-        raw.execSQL(tables.getValue("downloads"))
-        raw.execSQL(tables.getValue("saved_provider_tracks"))
+        raw.execSQL(downloadsDdl)
+        raw.execSQL(savedTracksDdl)
         raw.execSQL(lyricsDdl)
         val v6Tables = setOf("favorites", "playlists", "playlist_songs", "playback_history", "downloads", "saved_provider_tracks", "lyrics")
         indices.filter { idx -> v6Tables.any { t -> idx.contains("`$t`") || idx.contains(" $t ") } }
@@ -130,9 +150,18 @@ class DownloadMigration67Test {
         raw.version = 6
         raw.close()
 
-        // 3. Open through the production migration path (6→7 no-op, 7→8 offsetMs, 8→9 activity sessions).
+        // 3. Open through the production migration path (6→7 no-op, 7→8 offsetMs, 8→9 activity sessions, 9→10 saved track metadata, 10→11 download metadata, 11→12 saved albums & followed artists).
         val upgraded = Room.databaseBuilder(context, ArcluneDatabase::class.java, dbName)
-            .addMigrations(ArcluneDatabase.MIGRATION_6_7, ArcluneDatabase.MIGRATION_7_8, ArcluneDatabase.MIGRATION_8_9)
+            .addMigrations(
+                ArcluneDatabase.MIGRATION_6_7,
+                ArcluneDatabase.MIGRATION_7_8,
+                ArcluneDatabase.MIGRATION_8_9,
+                ArcluneDatabase.MIGRATION_9_10,
+                ArcluneDatabase.MIGRATION_10_11,
+                ArcluneDatabase.MIGRATION_11_12,
+                ArcluneDatabase.MIGRATION_12_13,
+                ArcluneDatabase.MIGRATION_13_14
+            )
             .allowMainThreadQueries()
             .build()
 

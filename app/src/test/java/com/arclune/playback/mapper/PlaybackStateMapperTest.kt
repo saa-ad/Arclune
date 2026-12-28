@@ -1,7 +1,10 @@
 package com.arclune.playback.mapper
 
 import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import com.arclune.core.model.MediaId
+import com.arclune.domain.model.PlaybackLifecycleState
 import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
@@ -10,6 +13,7 @@ import com.arclune.domain.model.SongSource
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.mockito.Mockito
+import org.mockito.kotlin.whenever
 
 class PlaybackStateMapperTest {
 
@@ -60,5 +64,38 @@ class PlaybackStateMapperTest {
             durationMs = 200000L
         )
         assertThat(stateOverflow.progress).isEqualTo(1.0f)
+    }
+
+    @Test
+    fun map_distinguishesBufferingReadyAndPlayingStates() {
+        val player = Mockito.mock(Player::class.java)
+        val item = MediaItem.Builder().setMediaId("song_1").build()
+        whenever(player.currentMediaItem).thenReturn(item)
+        whenever(player.currentPosition).thenReturn(10_000L)
+        whenever(player.duration).thenReturn(200_000L)
+        whenever(player.repeatMode).thenReturn(Player.REPEAT_MODE_OFF)
+
+        whenever(player.playbackState).thenReturn(Player.STATE_BUFFERING)
+        whenever(player.isPlaying).thenReturn(false)
+        val buffering = PlaybackStateMapper.map(player, sampleSong)
+        assertThat(buffering.lifecycleState).isEqualTo(PlaybackLifecycleState.BUFFERING)
+        assertThat(buffering.isBuffering).isTrue()
+        assertThat(buffering.isLoading).isTrue()
+        assertThat(buffering.isPlaying).isFalse()
+
+        whenever(player.playbackState).thenReturn(Player.STATE_READY)
+        whenever(player.isPlaying).thenReturn(false)
+        val ready = PlaybackStateMapper.map(player, sampleSong)
+        assertThat(ready.lifecycleState).isEqualTo(PlaybackLifecycleState.READY)
+        assertThat(ready.isBuffering).isFalse()
+        assertThat(ready.isLoading).isFalse()
+        assertThat(ready.isPlaying).isFalse()
+
+        whenever(player.isPlaying).thenReturn(true)
+        val playing = PlaybackStateMapper.map(player, sampleSong)
+        assertThat(playing.lifecycleState).isEqualTo(PlaybackLifecycleState.PLAYING)
+        assertThat(playing.isLoading).isFalse()
+        assertThat(playing.isPlaying).isTrue()
+        assertThat(playing.confirmedMediaId).isEqualTo("song_1")
     }
 }

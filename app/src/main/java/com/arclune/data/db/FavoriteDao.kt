@@ -12,6 +12,9 @@ interface FavoriteDao {
     @Query("SELECT songId FROM favorites ORDER BY addedAt DESC")
     fun observeFavoriteIds(): Flow<List<String>>
 
+    @Query("SELECT * FROM favorites ORDER BY addedAt DESC")
+    fun observeAllOrdered(): Flow<List<FavoriteEntity>>
+
     @Query("SELECT songId FROM favorites")
     suspend fun getAllIds(): List<String>
 

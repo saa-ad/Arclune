@@ -104,36 +104,6 @@ class LyricsProviderIdentityHardeningTest {
         assertThat(requests.get()).isGreaterThan(0)
     }
 
-    @Test
-    fun jamendoSearch_nullProvider_neverQueriesApi() = runTest {
-        val requests = AtomicInteger()
-        val provider = JamendoLyricsProvider(
-            cannedClient("""{"results":[{"id":"9","lyrics":"wrong song"}]}""", requests),
-            gson,
-            testDispatcher
-        )
-
-        val result = provider.search(metadata("42", null))
-
-        assertThat(result).isEmpty()
-        assertThat(requests.get()).isEqualTo(0)
-    }
-
-    @Test
-    fun jamendoSearch_ownProvider_resolvesCandidate() = runTest {
-        val requests = AtomicInteger()
-        val provider = JamendoLyricsProvider(
-            cannedClient("""{"results":[{"id":"42","lyrics":"right song"}]}""", requests),
-            gson,
-            testDispatcher
-        )
-
-        val result = provider.search(metadata("42", "jamendo"))
-
-        assertThat(result).hasSize(1)
-        assertThat(result.first().providerTrackId).isEqualTo("42")
-    }
-
     private class CannedSyncLibProvider : LrcLibLyricsProvider() {
         override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> =
             listOf(
@@ -154,17 +124,11 @@ class LyricsProviderIdentityHardeningTest {
             emptyList()
     }
 
-    private class EmptyJamendoProvider : JamendoLyricsProvider() {
-        override suspend fun search(metadata: LyricsTrackMetadata): List<LyricsCandidate> =
-            emptyList()
-    }
-
     @Test
     fun setOffset_staleKey_neverMutatesDisplayedState() = runTest(testDispatcher) {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = CannedSyncLibProvider(),
             jioSaavnLyricsProvider = EmptyJioProvider(),
-            jamendoLyricsProvider = EmptyJamendoProvider(),
             lyricsDao = null,
             gson = gson,
             ioDispatcher = testDispatcher

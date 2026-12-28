@@ -16,5 +16,16 @@ data class ItunesTrackDto(
     @SerializedName("trackTimeMillis") val trackTimeMillis: Long? = null,
     @SerializedName("previewUrl") val previewUrl: String? = null,
     @SerializedName("wrapperType") val wrapperType: String? = null,
-    @SerializedName("kind") val kind: String? = null
+    @SerializedName("kind") val kind: String? = null,
+    @SerializedName("collectionId") val collectionId: Long? = null,
+    @SerializedName("artistId") val artistId: Long? = null,
+    @SerializedName("trackNumber") val trackNumber: Int? = null,
+    @SerializedName("trackCount") val trackCount: Int? = null,
+    @SerializedName("discNumber") val discNumber: Int? = null,
+    @SerializedName("discCount") val discCount: Int? = null,
+    @SerializedName("primaryGenreName") val primaryGenreName: String? = null,
+    @SerializedName("releaseDate") val releaseDate: String? = null,
+    @SerializedName("collectionType") val collectionType: String? = null,
+    @SerializedName("primaryGenreId") val primaryGenreId: Long? = null,
+    @SerializedName("isrc") val isrc: String? = null
 )

@@ -450,8 +450,8 @@ class PlaylistStreamingPassTest {
         assertThat(favIds).contains("device-1")
         assertThat(favIds).contains(streamedId.value)
 
-        // Q. No database reset: same version, all tables and rows survive.
-        assertThat(db.openHelper.writableDatabase.version).isEqualTo(9)
+        // Q. No database reset: current version intact, all tables and rows survive.
+        assertThat(db.openHelper.writableDatabase.version).isEqualTo(13)
         assertThat(db.playlistDao().observePlaylistsWithCounts().first().map { it.name })
             .containsExactly("Legacy Keep", "Mix")
         assertThat(db.favoriteDao().getAllIds()).containsAtLeast("device-1", streamedId.value)

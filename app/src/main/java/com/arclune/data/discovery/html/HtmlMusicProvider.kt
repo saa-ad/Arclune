@@ -39,8 +39,13 @@ class HtmlMusicProvider @Inject constructor(
     override val providerId: String = config.providerId
     override val providerName: String = config.providerName
 
-    /** In-memory track cache per session to resolve [getTrack] */
-    private val trackCache = ConcurrentHashMap<String, ProviderTrack>()
+    /** Bounded LRU in-memory track cache per session to resolve [getTrack] */
+    private val trackCache: MutableMap<String, ProviderTrack> = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, ProviderTrack>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ProviderTrack>?): Boolean =
+                size > MAX_TRACK_CACHE_ENTRIES
+        }
+    )
 
     override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> = withContext(ioDispatcher) {
         try {
@@ -116,6 +121,8 @@ class HtmlMusicProvider @Inject constructor(
 
                 Result.Success(tracks)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.Error(e)
         }
@@ -189,6 +196,7 @@ class HtmlMusicProvider @Inject constructor(
     }
 
     companion object {
+        private const val MAX_TRACK_CACHE_ENTRIES = 256
         private const val TAG = "HtmlMusicProvider"
         private const val USER_AGENT = "Arclune/1.0 (Android; Offline-First Audio)"
     }

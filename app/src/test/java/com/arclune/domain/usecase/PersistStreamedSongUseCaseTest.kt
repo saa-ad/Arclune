@@ -150,4 +150,120 @@ class PersistStreamedSongUseCaseTest {
         assertThat(track.streamUri).isEqualTo("https://example.com/stream.mp3")
         assertThat(track.extra["streamUri"]).isEqualTo("https://example.com/stream.mp3")
     }
+
+    @Test
+    fun onlineTransientStream_withEmptyUri_persistsMetadataForLazyResolution() = runTest {
+        val recorded = mutableListOf<String>()
+        val repo = stubRepo()
+        val saved = Mockito.mock(SavedProviderTrackDataSource::class.java)
+        whenever(saved.saveTrack(any())).thenReturn(19L)
+        val useCase = PersistStreamedSongUseCase(saved, object : MusicRepository by repo {
+            override suspend fun recordRecentlyPlayed(songId: MediaId) {
+                recorded.add(songId.value)
+            }
+        })
+
+        val onlineLazySong = Song(
+            id = MediaId("online:jiosaavn:js99"),
+            title = "Safar",
+            artist = "Kaavish",
+            album = "Musafir",
+            durationMs = 210_000L,
+            source = SongSource.ARCLUNE_DOWNLOAD,
+            uri = Uri.EMPTY,
+            trackNumber = 3,
+            discNumber = 2,
+            year = 2023,
+            providerId = "jiosaavn",
+            providerTrackId = "js99",
+            genre = "Indie",
+            language = "hindi",
+            providerAlbumId = "alb_1",
+            providerArtistId = "art_1"
+        )
+
+        assertThat(onlineLazySong.isTransientStream).isTrue()
+        assertThat(onlineLazySong.isTransientRemote).isTrue()
+
+        val historyId = useCase(onlineLazySong)
+
+        assertThat(historyId).isEqualTo(MediaId("saved_19"))
+        assertThat(recorded).containsExactly("saved_19")
+        verify(saved).saveTrack(argThat<ProviderTrack> {
+            providerId == "jiosaavn" &&
+                providerTrackId == "js99" &&
+                trackNumber == 3 &&
+                discNumber == 2 &&
+                genres == listOf("Indie") &&
+                language == "hindi" &&
+                providerAlbumId == "alb_1" &&
+                providerArtistId == "art_1" &&
+                releaseDate == "2023"
+        })
+    }
+
+    @Test
+    fun previewSong_isNeverPersistedAsSavedOrHistoryTrack() = runTest {
+        val recorded = mutableListOf<String>()
+        val repo = stubRepo()
+        val saved = Mockito.mock(SavedProviderTrackDataSource::class.java)
+        val useCase = PersistStreamedSongUseCase(saved, object : MusicRepository by repo {
+            override suspend fun recordRecentlyPlayed(songId: MediaId) {
+                recorded.add(songId.value)
+            }
+        })
+
+        val previewBySource = Song(
+            id = MediaId("preview:itunes:12345"),
+            title = "30s Preview",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 30_000L,
+            source = SongSource.PREVIEW,
+            uri = Uri.parse("https://audio-ssl.itunes.apple.com/preview.m4a"),
+            providerId = "itunes",
+            providerTrackId = "12345"
+        )
+        val previewByPrefixEvenWithOtherSource = previewBySource.copy(source = SongSource.ARCLUNE_DOWNLOAD)
+
+        assertThat(previewBySource.isTransientStream).isFalse()
+        assertThat(previewByPrefixEvenWithOtherSource.isTransientStream).isFalse()
+
+        val resultId1 = useCase(previewBySource)
+        val resultId2 = useCase(previewByPrefixEvenWithOtherSource)
+
+        assertThat(resultId1).isEqualTo(previewBySource.id)
+        assertThat(resultId2).isEqualTo(previewByPrefixEvenWithOtherSource.id)
+        verify(saved, never()).saveTrack(any())
+        assertThat(recorded).isEmpty()
+    }
+
+    @Test
+    fun multiGenreRemoteStream_preservesAllGenresAndCanonicalProviderOnSave() = runTest {
+        val repo = stubRepo()
+        val saved = Mockito.mock(SavedProviderTrackDataSource::class.java)
+        whenever(saved.saveTrack(any())).thenReturn(41L)
+
+        val useCase = PersistStreamedSongUseCase(saved, repo)
+        val song = Song(
+            id = MediaId("online:archiveorg:ia_99"),
+            title = "Concerto",
+            artist = "Soloist",
+            album = "Symphony Hall",
+            durationMs = 300_000L,
+            source = SongSource.ARCLUNE_DOWNLOAD,
+            uri = Uri.EMPTY,
+            providerId = "archiveorg",
+            providerTrackId = "ia_99",
+            genre = "Classical",
+            genres = listOf("Classical", "Baroque", "Chamber")
+        )
+
+        useCase(song)
+
+        verify(saved).saveTrack(argThat<ProviderTrack> {
+            providerId == "internet_archive" &&
+                genres == listOf("Classical", "Baroque", "Chamber")
+        })
+    }
 }

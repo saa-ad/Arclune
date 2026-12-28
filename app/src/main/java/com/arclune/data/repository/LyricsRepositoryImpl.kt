@@ -7,7 +7,6 @@ import com.arclune.data.db.LyricsEntity
 import com.arclune.data.lyrics.AmllLyricsProvider
 import com.arclune.data.lyrics.EnhancedLrcParser
 import com.arclune.data.lyrics.EnhancedLrcSerializer
-import com.arclune.data.lyrics.JamendoLyricsProvider
 import com.arclune.data.lyrics.JioSaavnLyricsProvider
 import com.arclune.data.lyrics.JsonLyricsParser
 import com.arclune.data.lyrics.KuGouLyricsProvider
@@ -80,7 +79,6 @@ class LyricsRepositoryImpl internal constructor(
     private val youTubeMusicSearchLyricsProvider: YouTubeMusicSearchLyricsProvider?,
     private val ovhLyricsProvider: OvhLyricsProvider?,
     private val jioSaavnLyricsProvider: JioSaavnLyricsProvider?,
-    private val jamendoLyricsProvider: JamendoLyricsProvider?,
     private val qqMusicLyricsProvider: QqMusicLyricsProvider?,
     private val kuGouLyricsProvider: KuGouLyricsProvider?,
     private val amllLyricsProvider: AmllLyricsProvider? = null,
@@ -101,7 +99,6 @@ class LyricsRepositoryImpl internal constructor(
         qqMusicLyricsProvider: QqMusicLyricsProvider,
         kuGouLyricsProvider: KuGouLyricsProvider,
         jioSaavnLyricsProvider: JioSaavnLyricsProvider,
-        jamendoLyricsProvider: JamendoLyricsProvider,
         amllLyricsProvider: AmllLyricsProvider,
         lyricsDao: LyricsDao,
         gson: Gson,
@@ -117,7 +114,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = youTubeMusicSearchLyricsProvider,
         ovhLyricsProvider = ovhLyricsProvider,
         jioSaavnLyricsProvider = jioSaavnLyricsProvider,
-        jamendoLyricsProvider = jamendoLyricsProvider,
         qqMusicLyricsProvider = qqMusicLyricsProvider,
         kuGouLyricsProvider = kuGouLyricsProvider,
         amllLyricsProvider = amllLyricsProvider,
@@ -141,7 +137,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = null,
         ovhLyricsProvider = null,
         jioSaavnLyricsProvider = null,
-        jamendoLyricsProvider = null,
         qqMusicLyricsProvider = null,
         kuGouLyricsProvider = null,
         lyricsDao = null,
@@ -169,7 +164,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = null,
         ovhLyricsProvider = null,
         jioSaavnLyricsProvider = null,
-        jamendoLyricsProvider = null,
         qqMusicLyricsProvider = null,
         kuGouLyricsProvider = null,
         lyricsDao = null,
@@ -191,7 +185,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = null,
         ovhLyricsProvider = null,
         jioSaavnLyricsProvider = null,
-        jamendoLyricsProvider = null,
         qqMusicLyricsProvider = null,
         kuGouLyricsProvider = null,
         lyricsDao = null,
@@ -203,7 +196,6 @@ class LyricsRepositoryImpl internal constructor(
     constructor(
         lrcLibLyricsProvider: LrcLibLyricsProvider,
         jioSaavnLyricsProvider: JioSaavnLyricsProvider,
-        jamendoLyricsProvider: JamendoLyricsProvider,
         lyricsDao: LyricsDao?,
         gson: Gson = Gson(),
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -217,7 +209,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = null,
         ovhLyricsProvider = null,
         jioSaavnLyricsProvider = jioSaavnLyricsProvider,
-        jamendoLyricsProvider = jamendoLyricsProvider,
         qqMusicLyricsProvider = null,
         kuGouLyricsProvider = null,
         lyricsDao = lyricsDao,
@@ -229,7 +220,6 @@ class LyricsRepositoryImpl internal constructor(
     constructor(
         lrcLibLyricsProvider: LrcLibLyricsProvider?,
         jioSaavnLyricsProvider: JioSaavnLyricsProvider?,
-        jamendoLyricsProvider: JamendoLyricsProvider?,
         youTubeMusicSearchLyricsProvider: YouTubeMusicSearchLyricsProvider?,
         ovhLyricsProvider: OvhLyricsProvider?,
         lyricsDao: LyricsDao?,
@@ -245,7 +235,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = youTubeMusicSearchLyricsProvider,
         ovhLyricsProvider = ovhLyricsProvider,
         jioSaavnLyricsProvider = jioSaavnLyricsProvider,
-        jamendoLyricsProvider = jamendoLyricsProvider,
         qqMusicLyricsProvider = null,
         kuGouLyricsProvider = null,
         lyricsDao = lyricsDao,
@@ -272,7 +261,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = youTubeMusicSearchLyricsProvider,
         ovhLyricsProvider = ovhLyricsProvider,
         jioSaavnLyricsProvider = null,
-        jamendoLyricsProvider = null,
         qqMusicLyricsProvider = null,
         kuGouLyricsProvider = null,
         lyricsDao = lyricsDao,
@@ -290,7 +278,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider: YouTubeMusicSearchLyricsProvider?,
         ovhLyricsProvider: OvhLyricsProvider?,
         jioSaavnLyricsProvider: JioSaavnLyricsProvider?,
-        jamendoLyricsProvider: JamendoLyricsProvider?,
         qqMusicLyricsProvider: QqMusicLyricsProvider?,
         kuGouLyricsProvider: KuGouLyricsProvider?,
         lyricsDao: LyricsDao?,
@@ -306,7 +293,6 @@ class LyricsRepositoryImpl internal constructor(
         youTubeMusicSearchLyricsProvider = youTubeMusicSearchLyricsProvider,
         ovhLyricsProvider = ovhLyricsProvider,
         jioSaavnLyricsProvider = jioSaavnLyricsProvider,
-        jamendoLyricsProvider = jamendoLyricsProvider,
         qqMusicLyricsProvider = qqMusicLyricsProvider,
         kuGouLyricsProvider = kuGouLyricsProvider,
         lyricsDao = lyricsDao,
@@ -423,12 +409,19 @@ class LyricsRepositoryImpl internal constructor(
         publishOptionsIfCurrent(generation, lastResolution)
     }
 
-    // In-memory cache for parsed local song lyrics.
-    // Phase 1.1: ConcurrentHashMap — getLyrics used to run on the Main caller
-    // while resolveLyrics/cacheAndEmit wrote from IO, racing on a plain map.
-    private val lyricsCache = java.util.concurrent.ConcurrentHashMap<String, List<LyricsLine>>()
-    // In-memory per-song playback offset adjustments (same cross-thread shape).
-    private val offsetCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // Bounded LRU in-memory caches for parsed local song lyrics & per-song offsets.
+    private val lyricsCache: MutableMap<String, List<LyricsLine>> = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, List<LyricsLine>>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<LyricsLine>>?): Boolean =
+                size > 64
+        }
+    )
+    private val offsetCache: MutableMap<String, Long> = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, Long>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+                size > 256
+        }
+    )
 
     private val jsonLyricsParser = JsonLyricsParser()
     private val enhancedLrcParser = EnhancedLrcParser()
@@ -688,7 +681,6 @@ class LyricsRepositoryImpl internal constructor(
             // Exact-ID native providers participate with the same contract;
             // their search() self-filters to matching provider ids.
             jioSaavnLyricsProvider?.let { add(it) }
-            jamendoLyricsProvider?.let { add(it) }
         }
         // All providers resolve in parallel and centralized ranking picks the
         // best validated candidate; force-refresh differs by bypassing the
@@ -1003,7 +995,6 @@ class LyricsRepositoryImpl internal constructor(
             youTubeMusicSearchLyricsProvider?.let { add(it) }
             ovhLyricsProvider?.let { add(it) }
             jioSaavnLyricsProvider?.let { add(it) }
-            jamendoLyricsProvider?.let { add(it) }
         }
         val resolver = LyricsCandidateResolver(remoteProviders = remotes)
         return try {

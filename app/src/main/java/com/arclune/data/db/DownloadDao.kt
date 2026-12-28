@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
+import com.arclune.domain.provider.ProviderFormatter
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -13,13 +14,16 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
+    @Query("SELECT * FROM downloads WHERE status = 'COMPLETED' ORDER BY createdAt DESC")
+    fun observeCompleted(): Flow<List<DownloadEntity>>
+
     @Query("SELECT * FROM downloads WHERE id = :id")
     fun observeById(id: Long): Flow<DownloadEntity?>
 
     @Query("SELECT * FROM downloads WHERE id = :id")
     suspend fun getById(id: Long): DownloadEntity?
 
-    @Query("SELECT * FROM downloads WHERE provider = :provider AND providerItemId = :providerItemId LIMIT 1")
+    @Query("SELECT * FROM downloads WHERE LOWER(provider) = LOWER(:provider) AND providerItemId = :providerItemId LIMIT 1")
     suspend fun findByProviderItem(provider: String, providerItemId: String): DownloadEntity?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -74,4 +78,28 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads WHERE status IN (:statuses) ORDER BY createdAt ASC")
     suspend fun getByStatuses(statuses: List<String>): List<DownloadEntity>
+}
+
+/**
+ * Looks up a download by canonical provider ID first, then falls back to known legacy
+ * provider aliases (e.g. "archiveorg", "163") without rewriting existing unique keys.
+ */
+suspend fun DownloadDao.findByCanonicalProviderItem(
+    provider: String,
+    providerItemId: String
+): DownloadEntity? {
+    val canonical = ProviderFormatter.canonicalProviderId(provider)
+        .ifBlank { provider.trim().lowercase() }
+    findByProviderItem(canonical, providerItemId)?.let { return it }
+
+    for (alias in ProviderFormatter.providerIdAliases(provider)) {
+        if (!alias.equals(canonical, ignoreCase = true)) {
+            findByProviderItem(alias, providerItemId)?.let { return it }
+        }
+    }
+    val trimmed = provider.trim()
+    if (trimmed.isNotEmpty() && !trimmed.equals(canonical, ignoreCase = true)) {
+        findByProviderItem(trimmed, providerItemId)?.let { return it }
+    }
+    return null
 }

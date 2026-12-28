@@ -6,7 +6,9 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -90,6 +92,30 @@ data class ArcluneColorScheme(
     val textSecondary: Color get() = secondaryText
     val textMuted: Color get() = mutedText
     val deepTwilight: Color get() = deep
+
+    // Semantic Brand & Interactive (Slice UI.1A Foundation)
+    val brandPrimary: Color get() = accent
+    val brandAccent: Color get() = accentBright
+    val brandContainer: Color get() = deep
+    val brandPeak: Color get() = visualizerPeak
+    val brandGlow: Color get() = glow
+
+    // Semantic Surfaces (Slice UI.1A Foundation)
+    val surfaceBase: Color get() = primaryBg
+    val surfaceSecondary: Color get() = secondaryBg
+    val surfaceElevated: Color get() = elevatedSurface
+    val surfaceCard: Color get() = cardSurface
+    val surfaceGlass: Color get() = frostedGlass
+
+    // Semantic Borders (Slice UI.1A Foundation)
+    val borderHairline: Color get() = border
+    val borderStructural: Color get() = borderStrong
+    val borderGlass: Color get() = frostedBorder
+
+    // Semantic Text & Content (Slice UI.1A Foundation)
+    val contentPrimary: Color get() = primaryText
+    val contentSecondary: Color get() = secondaryText
+    val contentMuted: Color get() = mutedText
     companion object {
         // Frutiger Aero Light (Day Theme - Primary)
         val AeroLight = ArcluneColorScheme(
@@ -346,6 +372,128 @@ data class ArcluneShapes(
     val organicLarge: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
     val tornPaper: androidx.compose.ui.graphics.Shape = TornPaperShape
 )
+
+// Semantic Shape Accessors (Slice UI.1A Foundation)
+val ArcluneShapes.cardShape: androidx.compose.ui.graphics.Shape get() = medium
+val ArcluneShapes.modalShape: androidx.compose.ui.graphics.Shape get() = large
+val ArcluneShapes.sheetShape: androidx.compose.ui.graphics.Shape get() = extraLarge
+val ArcluneShapes.pillShape: androidx.compose.ui.graphics.Shape get() = pill
+
+// Semantic Shadows & Elevation Roles (Slice UI.1A Foundation)
+@Stable
+data class ArcluneShadowTokens(
+    val cardElevation: androidx.compose.ui.unit.Dp = 4.dp,
+    val modalElevation: androidx.compose.ui.unit.Dp = 16.dp,
+    val dialogElevation: androidx.compose.ui.unit.Dp = 24.dp,
+    val glowRadius: androidx.compose.ui.unit.Dp = 24.dp
+) {
+    companion object {
+        val None = ArcluneShadowTokens(
+            cardElevation = 0.dp,
+            modalElevation = 0.dp,
+            dialogElevation = 0.dp,
+            glowRadius = 0.dp
+        )
+
+        fun forVariant(variant: ArcluneThemeVariant, override: ArcluneShadowTokens? = null): ArcluneShadowTokens {
+            return override ?: when (variant) {
+                ArcluneThemeVariant.SKETCH -> None
+                else -> ArcluneShadowTokens()
+            }
+        }
+    }
+}
+
+// Semantic Component Dimensions Contract (Slice UI.1A Foundation)
+@Stable
+data class ArcluneComponentTokens(
+    val miniPlayerHeight: androidx.compose.ui.unit.Dp = 72.dp,
+    val bottomBarHeight: androidx.compose.ui.unit.Dp = 72.dp,
+    val playerArtworkCornerRadius: androidx.compose.ui.unit.Dp = 20.dp,
+    val miniPlayerArtworkSize: androidx.compose.ui.unit.Dp = 56.dp,
+    val trackRowHeight: androidx.compose.ui.unit.Dp = 56.dp,
+    val playerTitle: String = "FULL PLAYER"
+) {
+    companion object {
+        fun forTheme(variant: ArcluneThemeVariant): ArcluneComponentTokens {
+            return when (variant) {
+                ArcluneThemeVariant.AERO -> ArcluneComponentTokens(
+                    playerTitle = "NOW PLAYING"
+                )
+                else -> ArcluneComponentTokens(
+                    playerTitle = "FULL PLAYER"
+                )
+            }
+        }
+    }
+}
+
+// Semantic SeekBar Styling Contract (UI.2B.1)
+@Stable
+data class ArcluneSeekBarTokens(
+    val trackHeight: Dp = 3.dp,
+    val thumbDiameter: Dp = 12.dp,
+    val inactiveTrackBrush: Brush,
+    val activeTrackBrush: Brush,
+    val thumbColor: Color,
+    val thumbBorderColor: Color = Color.Transparent,
+    val thumbBorderWidth: Dp = 0.dp,
+    val thumbGlowColor: Color = Color.Transparent,
+    val thumbGlowRadius: Dp = 0.dp
+) {
+    companion object {
+        fun forTheme(
+            variant: ArcluneThemeVariant,
+            isDark: Boolean,
+            colors: ArcluneColorScheme
+        ): ArcluneSeekBarTokens {
+            return when (variant) {
+                ArcluneThemeVariant.AERO -> {
+                    val inactiveColor = if (isDark) Color(0x3339D6D0) else Color(0x33168DCC)
+                    ArcluneSeekBarTokens(
+                        trackHeight = 4.dp,
+                        thumbDiameter = 14.dp,
+                        inactiveTrackBrush = SolidColor(inactiveColor),
+                        activeTrackBrush = Brush.horizontalGradient(
+                            listOf(AeroDeepSky, AeroAqua, AeroFreshGreen)
+                        ),
+                        thumbColor = Color.White,
+                        thumbBorderColor = AeroAqua,
+                        thumbBorderWidth = 2.5.dp,
+                        thumbGlowColor = AeroAqua,
+                        thumbGlowRadius = 3.dp
+                    )
+                }
+                ArcluneThemeVariant.SKETCH -> {
+                    ArcluneSeekBarTokens(
+                        trackHeight = 2.dp,
+                        thumbDiameter = 12.dp,
+                        inactiveTrackBrush = SolidColor(colors.secondaryBg),
+                        activeTrackBrush = SolidColor(colors.accent),
+                        thumbColor = colors.elevatedSurface,
+                        thumbBorderColor = if (colors.ink != Color.Unspecified) colors.ink else colors.textPrimary,
+                        thumbBorderWidth = 1.5.dp,
+                        thumbGlowColor = Color.Transparent,
+                        thumbGlowRadius = 0.dp
+                    )
+                }
+                else -> { // CRIMSON & MIDNIGHT
+                    ArcluneSeekBarTokens(
+                        trackHeight = 3.dp,
+                        thumbDiameter = 12.dp,
+                        inactiveTrackBrush = SolidColor(colors.secondaryBg),
+                        activeTrackBrush = SolidColor(colors.accent),
+                        thumbColor = colors.accent,
+                        thumbBorderColor = Color.Transparent,
+                        thumbBorderWidth = 0.dp,
+                        thumbGlowColor = Color.Transparent,
+                        thumbGlowRadius = 0.dp
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Stable
 data class ArcluneSpacing(
@@ -653,5 +801,13 @@ data class ArcluneMotion(
     val shimmerDurationMillis: Int = 1200,
     // iOS-style nested detail navigation transitions (P5-002)
     val detailEnter: FiniteAnimationSpec<IntOffset> = tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-    val detailExit: FiniteAnimationSpec<IntOffset> = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+    val detailExit: FiniteAnimationSpec<IntOffset> = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+    // Immersive collection hero & micro-interaction motion extensions (Preserving Pass 0 tiers)
+    val heroParallaxRatio: Float = 0.35f,
+    val heroBackdropParallaxRatio: Float = 0.25f,
+    val heroArtworkMinScale: Float = 0.86f,
+    val stickyBarRevealThreshold: Float = 0.88f,
+    val paletteCrossfadeMillis: Int = 400,
+    val shuffleKickMillis: Int = 180,
+    val sectionEntranceMillis: Int = 240
 )

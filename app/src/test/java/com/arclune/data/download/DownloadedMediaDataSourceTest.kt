@@ -318,7 +318,7 @@ class DownloadedMediaDataSourceTest {
     fun observeDownloadedSongs_emitsValidSongsFromFlow() = runTest {
         val file = createTempFile("observed.mp3")
         val entity = createEntity(id = 11L, destinationPath = file.absolutePath)
-        whenever(downloadDao.observeAll()).thenReturn(flowOf(listOf(entity)))
+        whenever(downloadDao.observeCompleted()).thenReturn(flowOf(listOf(entity)))
 
         val songs = dataSource.observeDownloadedSongs().first()
 
@@ -332,7 +332,7 @@ class DownloadedMediaDataSourceTest {
         val file = createTempFile("mix.mp3")
         val completed = createEntity(id = 1L, destinationPath = file.absolutePath, status = DownloadStatus.COMPLETED.name)
         val queued = createEntity(id = 2L, destinationPath = null, status = DownloadStatus.QUEUED.name)
-        whenever(downloadDao.observeAll()).thenReturn(flowOf(listOf(completed, queued)))
+        whenever(downloadDao.observeCompleted()).thenReturn(flowOf(listOf(completed, queued)))
 
         val songs = dataSource.observeDownloadedSongs().first()
 
@@ -368,7 +368,7 @@ class DownloadedMediaDataSourceTest {
         val file2 = createTempFile("song2.mp3")
         val entity1 = createEntity(id = 1L, title = "Hello", artist = "Adele", destinationPath = file1.absolutePath, status = DownloadStatus.COMPLETED.name)
         val entity2 = createEntity(id = 2L, title = "hello", artist = "adele", destinationPath = file2.absolutePath, status = DownloadStatus.COMPLETED.name)
-        whenever(downloadDao.observeAll()).thenReturn(flowOf(listOf(entity1, entity2)))
+        whenever(downloadDao.observeCompleted()).thenReturn(flowOf(listOf(entity1, entity2)))
 
         val songs = dataSource.observeDownloadedSongs().first()
         assertThat(songs).hasSize(1)

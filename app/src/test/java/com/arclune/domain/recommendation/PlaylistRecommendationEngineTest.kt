@@ -20,7 +20,8 @@ class PlaylistRecommendationEngineTest {
         artist: String = "Artist",
         album: String = "Album",
         durationMs: Long = 200_000L,
-        lyricsUri: Uri? = null
+        lyricsUri: Uri? = null,
+        genres: List<String> = emptyList()
     ): Song {
         return Song(
             id = MediaId(id),
@@ -30,7 +31,8 @@ class PlaylistRecommendationEngineTest {
             durationMs = durationMs,
             source = SongSource.DEVICE,
             uri = dummyUri,
-            lyricsUri = lyricsUri
+            lyricsUri = lyricsUri,
+            genres = genres
         )
     }
 
@@ -54,7 +56,7 @@ class PlaylistRecommendationEngineTest {
 
         val recommendations = engine.generateRecommendations(playlist, candidatePool, limit = 5)
 
-        val recommendedIds = recommendations.map { it.id.value }
+        val recommendedIds = recommendations.map { it.song.id.value }
         assertThat(recommendedIds).doesNotContain("1")
         assertThat(recommendedIds).doesNotContain("2")
         assertThat(recommendedIds).contains("3")
@@ -74,9 +76,9 @@ class PlaylistRecommendationEngineTest {
         val recommendations = engine.generateRecommendations(playlist, pool, limit = 3)
 
         // Top recommendation should be Ed Sheeran + X (+0.35 + +0.20)
-        assertThat(recommendations.first().id.value).isEqualTo("2")
+        assertThat(recommendations.first().song.id.value).isEqualTo("2")
         // Second should be Ed Sheeran (+0.35)
-        assertThat(recommendations[1].id.value).isEqualTo("3")
+        assertThat(recommendations[1].song.id.value).isEqualTo("3")
     }
 
     @Test
@@ -129,10 +131,95 @@ class PlaylistRecommendationEngineTest {
         val recommendations = engine.generateRecommendations(playlist, pool, limit = 4)
 
         // At most 2 songs by Ed Sheeran in the top recommendations
-        val edSheeranCount = recommendations.count { it.artist == "Ed Sheeran" }
+        val edSheeranCount = recommendations.count { it.song.artist == "Ed Sheeran" }
         assertThat(edSheeranCount).isAtMost(2)
         // Must include diverse artists (e.g., The Weeknd)
-        val otherArtists = recommendations.map { it.artist }.toSet()
+        val otherArtists = recommendations.map { it.song.artist }.toSet()
         assertThat(otherArtists).contains("The Weeknd")
+    }
+
+    @Test
+    fun cacheIsolation_separatesDifferentCandidatePoolsAndLimitsForSamePlaylist() {
+        val playlist = listOf(
+            createSong("1", "Seed", "Ed Sheeran", "Divide")
+        )
+        val poolA = listOf(
+            createSong("2", "Track A", "Ed Sheeran", "Divide"),
+            createSong("3", "Track B", "The Weeknd", "After Hours")
+        )
+        val poolB = listOf(
+            createSong("4", "Track C", "Ed Sheeran", "X"),
+            createSong("5", "Track D", "Coldplay", "Parachutes")
+        )
+
+        val recsA = engine.generateRecommendations(playlist, poolA, limit = 2)
+        val recsB = engine.generateRecommendations(playlist, poolB, limit = 2)
+        val recsALimit1 = engine.generateRecommendations(playlist, poolA, limit = 1)
+
+        assertThat(recsA.map { it.song.id.value }).containsExactly("2", "3").inOrder()
+        assertThat(recsB.map { it.song.id.value }).containsExactly("4", "5").inOrder()
+        assertThat(recsALimit1.map { it.song.id.value }).containsExactly("2")
+    }
+
+    @Test
+    fun confidence_highForSameArtistAndAlbum() {
+        val playlist = listOf(
+            createSong("1", "Photograph", "Ed Sheeran", "X")
+        )
+        val sameArtistAndAlbum = createSong("2", "Thinking Out Loud", "Ed Sheeran", "X")
+        val differentArtist = createSong("4", "Blinding Lights", "The Weeknd", "After Hours")
+
+        val pool = listOf(differentArtist, sameArtistAndAlbum)
+        val recommendations = engine.generateRecommendations(playlist, pool, limit = 2)
+
+        val highConfidence = recommendations.find { it.song.id.value == "2" }
+        assertThat(highConfidence).isNotNull()
+        assertThat(highConfidence!!.confidence).isEqualTo(RecommendationConfidence.HIGH)
+    }
+
+    @Test
+    fun confidence_highForSameArtistAndGenre() {
+        val playlist = listOf(
+            createSong("1", "Song A", "Artist 1", "Album 1")
+        )
+        val sameArtistAndGenre = createSong("2", "Song B", "Artist 1", "Album 2")
+
+        val pool = listOf(sameArtistAndGenre)
+        val recommendations = engine.generateRecommendations(playlist, pool, limit = 1)
+
+        val match = recommendations.find { it.song.id.value == "2" }
+        assertThat(match).isNotNull()
+        assertThat(match!!.confidence).isEqualTo(RecommendationConfidence.HIGH)
+    }
+
+    @Test
+    fun confidence_notHighForNoArtistMatch() {
+        val playlist = listOf(
+            createSong("1", "Song A", "Artist 1", "Album 1", lyricsUri = dummyUri)
+        )
+        val noArtistMatch = createSong("2", "Xyzzy Totally Different", "Artist 2", "Album 2", durationMs = 10_000L, lyricsUri = null)
+
+        val pool = listOf(noArtistMatch)
+        val recommendations = engine.generateRecommendations(playlist, pool, limit = 1)
+
+        val match = recommendations.find { it.song.id.value == "2" }
+        assertThat(match).isNotNull()
+        // No shared genre, artist, duration, or lyrics -> score well below 0.50
+        assertThat(match!!.confidence).isNotEqualTo(RecommendationConfidence.HIGH)
+    }
+
+    @Test
+    fun confidence_hasReasonWhenScoringFactorsPresent() {
+        val playlist = listOf(
+            createSong("1", "Photograph", "Ed Sheeran", "X")
+        )
+        val sameArtistAndAlbum = createSong("2", "Thinking Out Loud", "Ed Sheeran", "X")
+
+        val pool = listOf(sameArtistAndAlbum)
+        val recommendations = engine.generateRecommendations(playlist, pool, limit = 1)
+
+        val rec = recommendations.firstOrNull()
+        assertThat(rec).isNotNull()
+        assertThat(rec!!.reason).isNotEmpty()
     }
 }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
@@ -49,7 +51,9 @@ fun PlaylistContextMenuDialog(
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
-    onChangeCover: (() -> Unit)? = null
+    onChangeCover: (() -> Unit)? = null,
+    isBookmarked: Boolean = false,
+    onToggleBookmark: (() -> Unit)? = null
 ) {
     CrimsonDialogShell(
         onDismissRequest = onDismiss,
@@ -78,6 +82,16 @@ fun PlaylistContextMenuDialog(
                     dismiss()
                 }
             )
+            if (onToggleBookmark != null) {
+                PlaylistContextRow(
+                    icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    label = if (isBookmarked) "Remove Bookmark" else "Bookmark Playlist",
+                    onClick = {
+                        onToggleBookmark()
+                        dismiss()
+                    }
+                )
+            }
             if (!playlist.isCurated) {
                 PlaylistContextRow(
                     icon = Icons.Outlined.Edit,

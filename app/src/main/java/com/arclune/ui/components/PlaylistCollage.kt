@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.arclune.domain.model.Song
+import com.arclune.ui.theme.ArcluneTheme
 import java.io.File
 
 /**
@@ -177,11 +178,23 @@ private fun CollageCell(
     contentDescription: String?,
     modifier: Modifier = Modifier
 ) {
-    SubcomposeAsyncImage(
-        model = ImageRequest.Builder(LocalContext.current)
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+    val context = LocalContext.current
+    val request = remember(model, isReducedMotion) {
+        val modelUri = model as? Uri
+        ImageRequest.Builder(context)
             .data(model)
-            .crossfade(true)
-            .build(),
+            .size(ARTWORK_THUMBNAIL_SIZE_PX)
+            .apply {
+                if (modelUri != null) {
+                    memoryCacheKey(artworkMemoryCacheKey(modelUri, ARTWORK_THUMBNAIL_SIZE_PX))
+                }
+            }
+            .crossfade(if (isReducedMotion) 0 else 150)
+            .build()
+    }
+    SubcomposeAsyncImage(
+        model = request,
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         modifier = modifier,

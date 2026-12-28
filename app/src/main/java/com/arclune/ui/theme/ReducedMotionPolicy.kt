@@ -78,4 +78,79 @@ object ReducedMotionPolicy {
 
     fun detailExitSpec(reducedMotion: Boolean): FiniteAnimationSpec<androidx.compose.ui.unit.IntOffset> =
         if (reducedMotion) tween(0) else tween(DETAIL_EXIT_MILLIS, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+
+    /**
+     * Immutable scroll-driven hero collapse state for Artist and Album detail heroes (M1/M2).
+     * Computed purely in graphicsLayer/draw phase with zero recompositions per scroll delta.
+     */
+    data class HeroCollapseMotionState(
+        val progress: Float,
+        val backdropAlpha: Float,
+        val backdropTranslationPx: Float,
+        val artworkAlpha: Float,
+        val artworkScale: Float,
+        val artworkTranslationPx: Float,
+        val heroTitleAlpha: Float,
+        val showStickyBar: Boolean,
+        val artworkAmbienceAlpha: Float = 0.56f
+    )
+
+    fun resolveHeroCollapseMotion(
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffsetPx: Float,
+        collapseRangePx: Float,
+        isReducedMotion: Boolean,
+        stickyRevealThreshold: Float = 0.88f
+    ): HeroCollapseMotionState {
+        val safeRange = collapseRangePx.coerceAtLeast(1f)
+        val rawProgress = if (firstVisibleItemIndex > 0) {
+            1f
+        } else {
+            (firstVisibleItemScrollOffsetPx.coerceAtLeast(0f) / safeRange).coerceIn(0f, 1f)
+        }
+        val showSticky = firstVisibleItemIndex > 0 || rawProgress >= stickyRevealThreshold
+
+        if (isReducedMotion) {
+            return HeroCollapseMotionState(
+                progress = rawProgress,
+                backdropAlpha = 1f,
+                backdropTranslationPx = 0f,
+                artworkAlpha = if (rawProgress >= 0.98f) 0f else 1f,
+                artworkScale = 1f,
+                artworkTranslationPx = 0f,
+                heroTitleAlpha = if (showSticky) 0f else 1f,
+                showStickyBar = showSticky,
+                artworkAmbienceAlpha = if (rawProgress >= 0.98f) 0f else 0.48f
+            )
+        }
+
+        val clampedOffset = if (firstVisibleItemIndex > 0) safeRange else firstVisibleItemScrollOffsetPx.coerceIn(0f, safeRange)
+        // Keep the chromatic page gradient attractive after the atmospheric artwork layer dissolves out.
+        val backdropAlpha = (1f - 0.42f * rawProgress).coerceIn(0.58f, 1f)
+        val backdropLagPx = -(clampedOffset * 0.25f)
+
+        // Smooth cubic ease-out dissolution of the atmospheric artwork into the normal page gradient.
+        val ambienceLinear = (1f - (rawProgress / 0.86f).coerceIn(0f, 1f))
+        val artworkAmbienceAlpha = (ambienceLinear * ambienceLinear * (3f - 2f * ambienceLinear)) * 0.56f
+
+        val artworkFadeProgress = ((rawProgress - 0.45f) / 0.47f).coerceIn(0f, 1f)
+        val artworkAlpha = 1f - artworkFadeProgress
+        val artworkScale = 1f - (1f - 0.86f) * rawProgress
+        val artworkLagPx = -(clampedOffset * 0.35f)
+
+        val titleFadeProgress = ((rawProgress - 0.65f) / 0.27f).coerceIn(0f, 1f)
+        val heroTitleAlpha = 1f - titleFadeProgress
+
+        return HeroCollapseMotionState(
+            progress = rawProgress,
+            backdropAlpha = backdropAlpha,
+            backdropTranslationPx = backdropLagPx,
+            artworkAlpha = artworkAlpha,
+            artworkScale = artworkScale,
+            artworkTranslationPx = artworkLagPx,
+            heroTitleAlpha = heroTitleAlpha,
+            showStickyBar = showSticky,
+            artworkAmbienceAlpha = artworkAmbienceAlpha
+        )
+    }
 }

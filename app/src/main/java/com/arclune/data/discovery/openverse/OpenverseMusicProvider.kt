@@ -1,11 +1,16 @@
 package com.arclune.data.discovery.openverse
 
 import com.arclune.core.common.Result
+import com.arclune.domain.catalog.CatalogCursor
+import com.arclune.domain.catalog.CatalogPage
+import com.arclune.domain.catalog.CatalogResult
+import com.arclune.domain.catalog.PagedTrackSearchCapable
 import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.provider.DownloadInfo
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,7 +31,7 @@ import javax.inject.Singleton
 class OpenverseMusicProvider @Inject constructor(
     private val api: OpenverseApiService,
     clientProvider: OpenverseOkHttpClientProvider
-) : MusicProvider {
+) : MusicProvider, PagedTrackSearchCapable {
 
     override val providerId: String = "openverse"
     override val providerName: String = "Openverse"
@@ -44,8 +49,53 @@ class OpenverseMusicProvider @Inject constructor(
                     .mapNotNull { mapToProviderTrack(it) }
                 Result.Success(tracks)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.Error(e)
+        }
+    }
+
+    override suspend fun searchTracksPage(
+        query: String,
+        limit: Int,
+        cursor: CatalogCursor?
+    ): CatalogResult<CatalogPage<ProviderTrack>> {
+        if (cursor == CatalogCursor.End) return CatalogResult.Success(CatalogPage(emptyList()))
+        val pageSize = limit.coerceIn(1, MAX_PAGE_SIZE)
+        val page = when (cursor) {
+            null -> 1
+            is CatalogCursor.Page -> cursor.page.coerceAtLeast(1)
+            is CatalogCursor.Offset -> (cursor.offset.coerceAtLeast(0) / pageSize) + 1
+            else -> return CatalogResult.Unsupported(providerId, "searchTracksPage")
+        }
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return CatalogResult.Success(CatalogPage(emptyList()))
+
+        return try {
+            val response = api.searchAudio(query = trimmed, pageSize = pageSize, page = page)
+            val rawCount = response.results.size
+            val tracks = response.results
+                .filter { it.source?.equals("jamendo", ignoreCase = true) != true }
+                .mapNotNull { mapToProviderTrack(it) }
+            val fetchedSoFar = (page - 1).toLong() * pageSize + rawCount
+            val hasMore = rawCount > 0 && if (response.resultCount > 0L) {
+                fetchedSoFar < response.resultCount
+            } else {
+                rawCount >= pageSize
+            }
+            CatalogResult.Success(
+                CatalogPage(
+                    items = tracks,
+                    nextCursor = if (hasMore) CatalogCursor.Page(page + 1) else null,
+                    totalCount = response.resultCount.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt(),
+                    hasMore = hasMore
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CatalogResult.Error(providerId, e.message ?: "Openverse search failed", e)
         }
     }
 
@@ -96,13 +146,19 @@ class OpenverseMusicProvider @Inject constructor(
         val title = result.title?.trim()?.takeIf { it.isNotBlank() } ?: return null
         val artist = result.creator?.trim()?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
 
+        val validAudioUrl = result.url?.isHttpUrl()
         val extra = mutableMapOf<String, String>()
-        result.url?.let { extra[EXTRA_AUDIO_URL] = it }
+        validAudioUrl?.let { extra[EXTRA_AUDIO_URL] = it }
         result.filesize?.let { extra[EXTRA_FILE_SIZE] = it.toString() }
         val filetype = result.filetype?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-            ?: result.url?.substringAfterLast('.', "")?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: validAudioUrl?.substringAfterLast('.', "")?.lowercase()?.takeIf { it.isNotBlank() }
         filetype?.let { extra[EXTRA_FORMAT] = it }
         result.foreignLandingUrl?.let { extra[EXTRA_LANDING_PAGE] = it }
+        val capabilities = if (validAudioUrl != null) {
+            listOf("SEARCH", "METADATA", "STREAM")
+        } else {
+            listOf("SEARCH", "METADATA")
+        }
 
         return ProviderTrack(
             providerId = providerId,
@@ -116,7 +172,8 @@ class OpenverseMusicProvider @Inject constructor(
             genres = result.genres ?: emptyList(),
             releaseDate = null,
             licenseUrl = result.licenseUrl?.trim()?.takeIf { it.isNotBlank() },
-            extra = extra
+            extra = extra,
+            capabilities = capabilities
         )
     }
 

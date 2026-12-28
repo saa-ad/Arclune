@@ -40,6 +40,8 @@ class HomeScreenRecentKeysTest {
 
 
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
+    private var vmCounter = 0
 
     @Before
     fun setUp() {
@@ -48,6 +50,7 @@ class HomeScreenRecentKeysTest {
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
@@ -105,7 +108,7 @@ class HomeScreenRecentKeysTest {
             getPlaylistSongsUseCase = playlistSongsUseCase,
             songDownloadHelper = songDownloadHelper,
             musicRepository = repository
-        )
+        ).also { viewModelStore.put("home_${vmCounter++}", it) }
 
         withTimeout(10_000L) {
             while (viewModel.uiState.value.recentlyPlayed.isEmpty()) {

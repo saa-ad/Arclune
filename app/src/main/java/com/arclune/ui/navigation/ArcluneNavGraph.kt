@@ -1,5 +1,10 @@
 package com.arclune.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -7,20 +12,30 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,22 +46,27 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.arclune.domain.model.Song
-import com.arclune.ui.components.CrimsonBottomBar
 import com.arclune.ui.components.CrimsonFloatingNavBar
+import com.arclune.ui.bookmarks.BookmarksScreen
+import com.arclune.ui.bookmarks.BookmarksViewModel
 import com.arclune.ui.discover.DiscoverScreen
 import com.arclune.ui.discover.DiscoverViewModel
 import com.arclune.ui.downloads.DownloadsScreen
 import com.arclune.ui.downloads.DownloadsViewModel
-import com.arclune.ui.favorites.FavoritesScreen
 import com.arclune.ui.home.HomeScreen
 import com.arclune.ui.home.HomeViewModel
+import com.arclune.ui.library.AlbumDetailScreen
+import com.arclune.ui.library.AlbumDetailViewModel
+import com.arclune.ui.library.ArtistDetailScreen
+import com.arclune.ui.library.ArtistDetailViewModel
 import com.arclune.ui.library.LibraryScreen
 import com.arclune.ui.library.LibraryViewModel
+import com.arclune.ui.player.MainPlayerViewModel
 import com.arclune.ui.player.PlayerScreen
+import com.arclune.ui.player.UnifiedPlayerSheet
+import com.arclune.ui.player.rememberPlayerSheetState
 import com.arclune.ui.playlists.PlaylistDetailScreen
 import com.arclune.ui.playlists.PlaylistsScreen
-import com.arclune.ui.search.SearchScreen
-import com.arclune.ui.search.SearchViewModel
 import com.arclune.ui.settings.SettingsScreen
 import com.arclune.ui.settings.SettingsViewModel
 import com.arclune.ui.settings.AboutScreen
@@ -58,12 +78,17 @@ import com.arclune.ui.theme.ReducedMotionPolicy
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+    ExperimentalSharedTransitionApi::class
+)
 @Composable
 fun ArcluneNavGraph(
     navController: NavHostController = rememberNavController()
 ) {
     val playerViewModel: com.arclune.ui.player.MainPlayerViewModel = hiltViewModel()
+    val downloadActivityViewModel: com.arclune.ui.downloads.DownloadActivityViewModel = hiltViewModel()
+    val downloadActivitySummary by downloadActivityViewModel.summary.collectAsStateWithLifecycle()
     // Narrow observation of the 20 Hz playback flow: this scope owns the
     // Scaffold/NavHost, so collecting the whole PlaybackState would schedule
     // a full-tree recomposition on every 50 ms position tick. Song and
@@ -78,17 +103,32 @@ fun ArcluneNavGraph(
         .map { it.isPlaying }
         .distinctUntilChanged()
         .collectAsStateWithLifecycle(initialValue = playbackFlow.value.isPlaying)
+    val isLoading by playbackFlow
+        .map { it.isLoading }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.isLoading)
+    val playbackError by playbackFlow
+        .map { it.error }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.error)
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(playbackError) {
+        val error = playbackError ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(error.userMessage)
+    }
 
     // Current playing song ID for SongItemRow state wiring across all surfaces
     val currentPlayingSongId = currentSong?.id?.value
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val currentBaseRoute = currentRoute?.substringBefore('?')
 
     // P6-003: When software keyboard is visible, hide floating bottom nav
     // bar to maximize viewport for search suggestions and prevent collisions.
     val isImeVisible = WindowInsets.isImeVisible
-    val showBottomBar = (currentRoute in Screen.bottomNavItems.map { it.route }) && !isImeVisible
+    val showBottomBar = (currentBaseRoute in Screen.bottomNavRoutes) && !isImeVisible
 
     // Pass 6: capture the centralized reduced-motion boolean once in the
     // @Composable scope. NavHost transition lambdas below are NOT @Composable
@@ -98,15 +138,35 @@ fun ArcluneNavGraph(
     // fade exactly; reduced motion snaps via ReducedMotionPolicy (tween 0).
     val reducedMotion = ArcluneTheme.isReducedMotion
     var isHomeReady by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val playerSheetState = rememberPlayerSheetState(isReducedMotion = reducedMotion)
+
+    // Expand player sheet on external intent (system notification tap, home widget tap)
+    androidx.compose.runtime.LaunchedEffect(playerSheetState) {
+        com.arclune.ui.player.PlayerExpansionHub.expandEvents.collect {
+            playerSheetState.expand()
+        }
+    }
 
     // Single primary-destination navigation path shared by bottom-bar taps
-    // and horizontal swipes: launchSingleTop + popUpTo(start) with
-    // saveState/restoreState, so no duplicates and scroll state restores.
-    // Swipe only resolves the adjacent route; everything else is identical.
+    // and horizontal swipes:
+    // 1. Tapping destination while Full Player is expanded dismisses the sheet immediately.
+    // 2. Reselecting current tab is a no-op (no duplicates pushed).
+    // 3. Popping back to existing destination in backstack preserves single instance per tab.
+    // 4. Back navigation returns to the previously visited tab.
+    val navigateSingleTop: (String) -> Unit = { route ->
+        if (route.isNotBlank()) {
+            navController.navigate(route) {
+                launchSingleTop = true
+            }
+        }
+    }
+
     val navigatePrimary: (String) -> Unit = { route ->
-        if (route == currentRoute) {
-            // Already on this destination — no-op
-        } else {
+        if (!playerSheetState.isCollapsed) {
+            playerSheetState.collapse()
+        }
+        val targetBaseRoute = route.substringBefore('?')
+        if (targetBaseRoute != currentBaseRoute) {
             navController.navigate(route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
@@ -116,9 +176,9 @@ fun ArcluneNavGraph(
             }
         }
     }
-    // Swipe chain is Home ↔ Discover ↔ Library only. Player, Search,
+    // Swipe chain is Home ↔ Discover ↔ Library ↔ Activity. Player,
     // Settings, and every other destination never install the detector.
-    val swipeEnabled = currentRoute in PrimarySwipePolicy.ORDERED_ROUTES
+    val swipeEnabled = currentBaseRoute in PrimarySwipePolicy.ORDERED_ROUTES
 
     // Readiness-gated launch scene -> continuous bottom-up planetary atmosphere handoff to Home
     ArcluneLaunchExperience(
@@ -128,63 +188,68 @@ fun ArcluneNavGraph(
         // Shared atmospheric root: one wine-bloom background behind all surfaces.
         // Inner screens use transparent containers so this shows through.
         ArcluneAtmosphericBackground {
-        Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            val showMiniPlayer = currentSong != null && currentRoute != Screen.Player.route
-            if (showMiniPlayer || showBottomBar) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(bottom = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            SharedTransitionLayout {
+                CompositionLocalProvider(
+                    LocalSharedTransitionScope provides this,
+                    LocalPlayerSheetState provides playerSheetState
                 ) {
-                    if (showMiniPlayer) {
-                        com.arclune.ui.components.MiniPlayer(
-                            title = currentSong?.title,
-                            artist = currentSong?.artist,
-                            artworkUri = currentSong?.artworkUri,
-                            isPlaying = isPlaying,
-                            progressProvider = { playerViewModel.playbackController.playbackState.value.progress },
-                            onSkipPreviousClick = {
-                                playerViewModel.playbackController.skipPrevious()
-                            },
-                            onPlayPauseClick = {
-                                if (isPlaying) {
-                                    playerViewModel.playbackController.pause()
-                                } else {
-                                    playerViewModel.playbackController.resume()
-                                }
-                            },
-                            onSkipNextClick = {
-                                playerViewModel.playbackController.skipNext()
-                            },
-                            onClick = {
-                                navController.navigate(Screen.Player.route)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp)
-                        )
-                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize(),
+                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                            bottomBar = {
+                                val isPlayerRoute = currentRoute == Screen.Player.route
+                                val density = LocalDensity.current
+                                val maxOffsetPx = remember(density) { with(density) { 140.dp.toPx() } }
 
-                    if (showBottomBar) {
-                        CrimsonFloatingNavBar(
-                            currentRoute = currentRoute,
-                            onNavigate = navigatePrimary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp)
-                        )
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .windowInsetsPadding(WindowInsets.navigationBars)
+                                        .padding(bottom = if (isPlayerRoute) 0.dp else 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!isImeVisible && currentBaseRoute != Screen.Downloads.route) {
+                                        com.arclune.ui.downloads.DownloadActivityBanner(
+                                            summary = downloadActivitySummary,
+                                            onOpenDownloads = { navigateSingleTop(Screen.Downloads.route) },
+                                            onCancelPrimary = downloadActivityViewModel::cancelDownload,
+                                            modifier = Modifier.graphicsLayer {
+                                                val p = playerSheetState.progress
+                                                translationY = p * maxOffsetPx
+                                                alpha = (1f - p * 3.5f).coerceIn(0f, 1f)
+                                            }
+                                        )
+                                    }
+
+                                    if (currentSong != null) {
+                                        Spacer(modifier = Modifier.height(62.dp))
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = showBottomBar,
+                                        enter = if (reducedMotion) EnterTransition.None else fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)),
+                                        exit = if (reducedMotion) ExitTransition.None else fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion))
+                                    ) {
+                                        CrimsonFloatingNavBar(
+                                            currentRoute = currentRoute,
+                                            onNavigate = navigatePrimary,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp)
+                                                .graphicsLayer {
+                                                    val p = playerSheetState.progress
+                                                    translationY = p * maxOffsetPx
+                                                    alpha = (1f - p * 3.5f).coerceIn(0f, 1f)
+                                                }
+                                        )
+                                    }
+                                }
+                            }
+                        ) { innerPadding ->
         // Horizontal swipe is an INPUT mechanism for Home ↔ Discover ↔
         // Library: it resolves the adjacent destination and reuses
         // navigatePrimary above, triggering the existing locked 500 ms peer
@@ -214,50 +279,166 @@ fun ArcluneNavGraph(
             popExitTransition = { fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
         ) {
             composable(Screen.Home.route) {
-                val viewModel: HomeViewModel = hiltViewModel()
-                HomeScreen(
-                    viewModel = viewModel,
-                    currentPlayingSongId = currentPlayingSongId,
-                    isPlaying = isPlaying,
-                    onNavigateToSearch = { navController.navigate(Screen.Search.route) },
-                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                    onNavigateToLibrary = { navigatePrimary(Screen.Library.route) },
-                    onNavigateToFavorites = { navController.navigate(Screen.Favorites.route) },
-                    onNavigateToPlaylists = { navController.navigate(Screen.Playlists.route) },
-                    onPlaylistClick = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) },
-                    onHomeReady = { isHomeReady = true }
-                )
+                CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
+                    val viewModel: HomeViewModel = hiltViewModel()
+                    HomeScreen(
+                        viewModel = viewModel,
+                        currentPlayingSongId = currentPlayingSongId,
+                        isPlaying = isPlaying,
+                        currentPlayingArtworkUri = currentSong?.artworkUri,
+                        onNavigateToSearch = {
+                            navigatePrimary(Screen.Discover.route)
+                        },
+                        onNavigateToSettings = { navigateSingleTop(Screen.Settings.route) },
+                        onNavigateToLibrary = { navigatePrimary(Screen.Library.route) },
+                        onNavigateToFavorites = { navigateSingleTop(Screen.Bookmarks.route) },
+                        onNavigateToPlaylists = { navigateSingleTop(Screen.Playlists.route) },
+                        onPlaylistClick = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) },
+                        onAlbumClick = { albumId ->
+                            if (albumId.isNotBlank()) {
+                                navigateSingleTop(Screen.AlbumDetail.routeFor(albumId))
+                            }
+                        },
+                        onArtistClick = { artistId ->
+                            if (artistId.isNotBlank()) {
+                                navigateSingleTop(Screen.ArtistDetail.routeFor(artistId))
+                            }
+                        },
+                        onHomeReady = { isHomeReady = true }
+                    )
+                }
             }
             composable(Screen.Library.route) {
-                val viewModel: LibraryViewModel = hiltViewModel()
-                LibraryScreen(
-                    viewModel = viewModel,
-                    currentPlayingSongId = currentPlayingSongId,
-                    isPlaying = isPlaying,
-                    onNavigateToSearch = { navController.navigate(Screen.Search.route) },
-                    onNavigateToFavorites = { navController.navigate(Screen.Favorites.route) },
-                    onNavigateToPlaylists = { navController.navigate(Screen.Playlists.route) },
-                    onNavigateToDownloads = { navController.navigate(Screen.Downloads.route) },
-                    onNavigateToPlaylistDetail = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) }
-                )
+                CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
+                    val viewModel: LibraryViewModel = hiltViewModel()
+                    LibraryScreen(
+                        viewModel = viewModel,
+                        currentPlayingSongId = currentPlayingSongId,
+                        isPlaying = isPlaying,
+                        onNavigateToSearch = {
+                            navigatePrimary(Screen.Discover.route)
+                        },
+                        onNavigateToFavorites = { navigateSingleTop(Screen.Bookmarks.route) },
+                        onNavigateToPlaylists = { navigateSingleTop(Screen.Playlists.route) },
+                        onNavigateToPlaylistDetail = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) },
+                        onNavigateToAlbumDetail = { albumId ->
+                            if (albumId.isNotBlank()) {
+                                navigateSingleTop(Screen.AlbumDetail.routeFor(albumId))
+                            }
+                        },
+                        onNavigateToArtistDetail = { artistId ->
+                            if (artistId.isNotBlank()) {
+                                navigateSingleTop(Screen.ArtistDetail.routeFor(artistId))
+                            }
+                        },
+                        onNavigateToDownloads = { navigateSingleTop(Screen.Downloads.route) }
+                    )
+                }
             }
-            composable(Screen.Discover.route) {
-                val viewModel: DiscoverViewModel = hiltViewModel()
-                DiscoverScreen(
-                    viewModel = viewModel,
-                    currentPlayingSongId = currentPlayingSongId,
-                    isPlaying = isPlaying,
-                    onNavigateToPlaylistDetail = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) }
+            composable(
+                route = Screen.Discover.ROUTE_PATTERN,
+                arguments = listOf(
+                    androidx.navigation.navArgument(Screen.Discover.ARG_QUERY) {
+                        type = androidx.navigation.NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
                 )
+            ) { backStackEntry ->
+                CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
+                    val encodedQuery = backStackEntry.arguments?.getString(Screen.Discover.ARG_QUERY).orEmpty()
+                    val initialQuery = try {
+                        if (encodedQuery.contains('%')) {
+                            java.net.URLDecoder.decode(encodedQuery.replace("+", "%2B"), "UTF-8")
+                        } else {
+                            encodedQuery
+                        }
+                    } catch (_: Exception) {
+                        encodedQuery
+                    }
+                    val viewModel: DiscoverViewModel = hiltViewModel()
+                    LaunchedEffect(initialQuery) {
+                        if (initialQuery.isNotBlank()) {
+                            viewModel.search(initialQuery)
+                        }
+                    }
+                    DiscoverScreen(
+                        viewModel = viewModel,
+                        currentPlayingSongId = currentPlayingSongId,
+                        isPlaying = isPlaying,
+                        onNavigateToPlaylistDetail = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) },
+                        onAlbumClick = { albumId ->
+                            if (albumId.isNotBlank()) {
+                                navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                            }
+                        },
+                        onArtistClick = { artistId ->
+                            if (artistId.isNotBlank()) {
+                                navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                            }
+                        }
+                    )
+                }
             }
             composable(Screen.Activity.route) {
                 val viewModel: com.arclune.ui.activity.ActivityViewModel = hiltViewModel()
                 com.arclune.ui.activity.ActivityScreen(
                     viewModel = viewModel,
                     onNavigateToDiscover = { navigatePrimary(Screen.Discover.route) },
-                    onNavigateToPlaylists = { navController.navigate(Screen.Playlists.route) },
-                    onPlaylistClick = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) }
+                    onNavigateToPlaylists = { navigateSingleTop(Screen.Playlists.route) },
+                    onPlaylistClick = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) },
+                    onArtistClick = { topArtist ->
+                        val artistName = topArtist.artistName.trim()
+                        if (artistName.isNotBlank()) {
+                            val resolvedId = viewModel.resolveArtistDetailId(topArtist)
+                            if (!resolvedId.isNullOrBlank()) {
+                                navigateSingleTop(Screen.ArtistDetail.routeFor(resolvedId))
+                            } else if (!com.arclune.domain.catalog.canonical.CatalogCanonicalFactory.isPlaceholderName(artistName)) {
+                                navigateSingleTop(Screen.Discover.routeFor(artistName))
+                            }
+                        }
+                    },
+                    onAlbumClick = { topAlbum ->
+                        val albumName = topAlbum.albumName.trim()
+                        if (albumName.isNotBlank()) {
+                            val resolvedId = viewModel.resolveAlbumDetailId(topAlbum)
+                            if (!resolvedId.isNullOrBlank()) {
+                                navigateSingleTop(Screen.AlbumDetail.routeFor(resolvedId))
+                            } else if (!com.arclune.domain.catalog.canonical.CatalogCanonicalFactory.isPlaceholderName(albumName)) {
+                                navigateSingleTop(Screen.Discover.routeFor(albumName))
+                            }
+                        }
+                    }
                 )
+            }
+            composable(
+                route = Screen.Search.route,
+                enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
+                popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
+            ) {
+                CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
+                    val viewModel: DiscoverViewModel = hiltViewModel()
+                    DiscoverScreen(
+                        viewModel = viewModel,
+                        currentPlayingSongId = currentPlayingSongId,
+                        isPlaying = isPlaying,
+                        showBackButton = true,
+                        onNavigateBack = { navController.popBackStack() },
+                        onNavigateToPlaylistDetail = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) },
+                        onAlbumClick = { albumId ->
+                            if (albumId.isNotBlank()) {
+                                navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                            }
+                        },
+                        onArtistClick = { artistId ->
+                            if (artistId.isNotBlank()) {
+                                navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                            }
+                        }
+                    )
+                }
             }
             composable(
                 route = Screen.Downloads.route,
@@ -270,51 +451,12 @@ fun ArcluneNavGraph(
                 DownloadsScreen(viewModel = viewModel)
             }
             composable(
-                route = Screen.Player.route,
-                // P5-002: Fluid expansion upward slide from mini-player + fade
-                // Reduced motion: snaps via ReducedMotionPolicy (duration 0ms)
-                enterTransition = {
-                    slideInVertically(
-                        animationSpec = ReducedMotionPolicy.playerSlideEnterSpec(reducedMotion),
-                        initialOffsetY = { (it * 0.25f).toInt() }
-                    ) + fadeIn(animationSpec = ReducedMotionPolicy.playerEnterSpec(reducedMotion))
-                },
-                exitTransition = {
-                    slideOutVertically(
-                        animationSpec = ReducedMotionPolicy.playerSlideExitSpec(reducedMotion),
-                        targetOffsetY = { (it * 0.25f).toInt() }
-                    ) + fadeOut(animationSpec = ReducedMotionPolicy.playerExitSpec(reducedMotion))
-                },
-                popEnterTransition = {
-                    slideInVertically(
-                        animationSpec = ReducedMotionPolicy.playerSlideEnterSpec(reducedMotion),
-                        initialOffsetY = { (it * 0.25f).toInt() }
-                    ) + fadeIn(animationSpec = ReducedMotionPolicy.playerEnterSpec(reducedMotion))
-                },
-                popExitTransition = {
-                    slideOutVertically(
-                        animationSpec = ReducedMotionPolicy.playerSlideExitSpec(reducedMotion),
-                        targetOffsetY = { (it * 0.25f).toInt() }
-                    ) + fadeOut(animationSpec = ReducedMotionPolicy.playerExitSpec(reducedMotion))
-                }
+                route = Screen.Player.route
             ) {
-                PlayerScreen(
-                    viewModel = playerViewModel,
-                    onNavigateBack = { navController.popBackStack() },
-                    onOpenVisualizerSettings = { navController.navigate(Screen.Settings.route) }
-                )
-            }
-            composable(Screen.Search.route) {
-                val viewModel: SearchViewModel = hiltViewModel()
-                SearchScreen(
-                    viewModel = viewModel,
-                    currentPlayingSongId = currentPlayingSongId,
-                    isPlaying = isPlaying,
-                    onNavigateBack = { navController.popBackStack() },
-                    onNavigateToPlaylist = { playlistId ->
-                        navController.navigate(Screen.PlaylistDetail.routeFor(playlistId))
-                    }
-                )
+                LaunchedEffect(Unit) {
+                    playerSheetState.expand()
+                    navController.popBackStack()
+                }
             }
             composable(
                 route = Screen.Settings.route,
@@ -327,8 +469,8 @@ fun ArcluneNavGraph(
                 SettingsScreen(
                     viewModel = viewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    onNavigateToAbout = { navController.navigate(Screen.About.route) },
-                    onNavigateToDownloads = { navigatePrimary(Screen.Downloads.route) }
+                    onNavigateToAbout = { navigateSingleTop(Screen.About.route) },
+                    onNavigateToDownloads = { navigateSingleTop(Screen.Downloads.route) }
                 )
             }
             composable(
@@ -344,18 +486,53 @@ fun ArcluneNavGraph(
                 )
             }
             composable(
+                route = Screen.Bookmarks.route,
+                enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
+                popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
+            ) {
+                val vm: BookmarksViewModel = hiltViewModel()
+                BookmarksScreen(
+                    viewModel = vm,
+                    currentPlayingSongId = currentPlayingSongId,
+                    isPlaying = isPlaying,
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToDiscover = { navigatePrimary(Screen.Discover.route) },
+                    onAlbumClick = { albumId ->
+                        if (albumId.isNotBlank()) navigateSingleTop(Screen.AlbumDetail.routeFor(albumId))
+                    },
+                    onArtistClick = { artistId ->
+                        if (artistId.isNotBlank()) navigateSingleTop(Screen.ArtistDetail.routeFor(artistId))
+                    },
+                    onPlaylistClick = { playlistId ->
+                        navigateSingleTop(Screen.PlaylistDetail.routeFor(playlistId))
+                    }
+                )
+            }
+            composable(
                 route = Screen.Favorites.route,
                 enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
                 exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
                 popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
                 popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
             ) {
-                val vm: com.arclune.ui.favorites.FavoritesViewModel = hiltViewModel()
-                FavoritesScreen(
+                val vm: BookmarksViewModel = hiltViewModel()
+                BookmarksScreen(
                     viewModel = vm,
                     currentPlayingSongId = currentPlayingSongId,
                     isPlaying = isPlaying,
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToDiscover = { navigatePrimary(Screen.Discover.route) },
+                    onAlbumClick = { albumId ->
+                        if (albumId.isNotBlank()) navigateSingleTop(Screen.AlbumDetail.routeFor(albumId))
+                    },
+                    onArtistClick = { artistId ->
+                        if (artistId.isNotBlank()) navigateSingleTop(Screen.ArtistDetail.routeFor(artistId))
+                    },
+                    onPlaylistClick = { playlistId ->
+                        navigateSingleTop(Screen.PlaylistDetail.routeFor(playlistId))
+                    }
                 )
             }
             composable(
@@ -366,7 +543,7 @@ fun ArcluneNavGraph(
                 popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
             ) {
                 val vm: com.arclune.ui.playlists.PlaylistsViewModel = hiltViewModel()
-                PlaylistsScreen(viewModel = vm, onPlaylistClick = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) })
+                PlaylistsScreen(viewModel = vm, onPlaylistClick = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) })
             }
             composable(
                 route = Screen.PlaylistDetail.route,
@@ -384,9 +561,109 @@ fun ArcluneNavGraph(
                     onBack = { navController.popBackStack() }
                 )
             }
+            composable(
+                route = Screen.AlbumDetail.route,
+                arguments = listOf(
+                    androidx.navigation.navArgument(Screen.AlbumDetail.ARG_ALBUM_ID) {
+                        type = androidx.navigation.NavType.StringType
+                    }
+                ),
+                enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
+                popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
+            ) {
+                CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
+                    val vm: AlbumDetailViewModel = hiltViewModel()
+                    AlbumDetailScreen(
+                        viewModel = vm,
+                        currentPlayingSongId = currentPlayingSongId,
+                        isPlaying = isPlaying,
+                        onBack = { navController.popBackStack() },
+                        onArtistClick = { artistId ->
+                            if (artistId.isNotBlank()) {
+                                navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                            }
+                        },
+                        onAlbumClick = { editionAlbumId ->
+                            if (editionAlbumId.isNotBlank()) {
+                                navController.navigate(Screen.AlbumDetail.routeFor(editionAlbumId))
+                            }
+                        }
+                    )
+                }
+            }
+            composable(
+                route = Screen.ArtistDetail.route,
+                arguments = listOf(
+                    androidx.navigation.navArgument(Screen.ArtistDetail.ARG_ARTIST_ID) {
+                        type = androidx.navigation.NavType.StringType
+                    }
+                ),
+                enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
+                popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
+            ) {
+                CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) {
+                    val vm: ArtistDetailViewModel = hiltViewModel()
+                    ArtistDetailScreen(
+                        viewModel = vm,
+                        currentPlayingSongId = currentPlayingSongId,
+                        isPlaying = isPlaying,
+                        onBack = { navController.popBackStack() },
+                        onAlbumClick = { albumId ->
+                            if (albumId.isNotBlank()) {
+                                navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                            }
+                        }
+                    )
+                }
+            }
         }
         }
     }
+
+    // Persistent Unified Player Surface (Mini-Player collapsed <-> Full Player expanded)
+    if (currentSong != null) {
+        val collectionTargets by playerViewModel.collectionNavigationTargets.collectAsStateWithLifecycle()
+        UnifiedPlayerSheet(
+            playerSheetState = playerSheetState,
+            currentSong = currentSong,
+            isPlaying = isPlaying,
+            isLoading = isLoading,
+            playbackController = playerViewModel.playbackController,
+            viewModel = playerViewModel,
+            onOpenVisualizerSettings = {
+                playerSheetState.collapse()
+                navigateSingleTop(Screen.Settings.route)
+            },
+            onArtistClick = { artist ->
+                playerSheetState.collapse()
+                val resolvedArtistId = playerViewModel.resolveArtistDetailId(currentSong)
+                    ?: collectionTargets.takeIf { it.songId == currentSong?.id }?.artistId
+                if (!resolvedArtistId.isNullOrBlank()) {
+                    navigateSingleTop(Screen.ArtistDetail.routeFor(resolvedArtistId))
+                } else if (!com.arclune.domain.catalog.canonical.CatalogCanonicalFactory.isPlaceholderName(artist)) {
+                    navigateSingleTop(Screen.Discover.routeFor(artist))
+                }
+            },
+            onAlbumClick = { album ->
+                playerSheetState.collapse()
+                val resolvedAlbumId = playerViewModel.resolveAlbumDetailId(currentSong)
+                    ?: collectionTargets.takeIf { it.songId == currentSong?.id }?.albumId
+                if (!resolvedAlbumId.isNullOrBlank()) {
+                    navigateSingleTop(Screen.AlbumDetail.routeFor(resolvedAlbumId))
+                } else if (!com.arclune.domain.catalog.canonical.CatalogCanonicalFactory.isPlaceholderName(album)) {
+                    navigateSingleTop(Screen.Discover.routeFor(album))
+                }
+            },
+            showBottomBar = showBottomBar
+        )
     }
-    }
+}
+}
+}
+}
+}
 }

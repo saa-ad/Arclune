@@ -221,13 +221,11 @@ class KuGouMusicProviderTest {
     }
 
     @Test
-    fun getTrack_upstreamError_returnsNull() = runTest {
+    fun getTrack_upstreamError_returnsError() = runTest {
         mockWebServer.enqueue(MockResponse().setResponseCode(500))
 
         val result = provider.getTrack("invalid_hash")
-        assertThat(result).isInstanceOf(Result.Success::class.java)
-        result as Result.Success
-        assertThat(result.data).isNull()
+        assertThat(result).isInstanceOf(Result.Error::class.java)
     }
 
     @Test
@@ -335,5 +333,56 @@ class KuGouMusicProviderTest {
         assertThat(result.data).isNotNull()
         assertThat(result.data!!.format).isEqualTo("audio/mpeg")
         assertThat(result.data!!.fileName).isEqualTo("Di Artist - Di Title.mp3")
+    }
+
+    @Test
+    fun searchAndGetTrack_preserveAlbumAndOptionalArtistIdsWithoutFabrication() = runTest {
+        val searchJson = """
+            {
+              "status": 1,
+              "errcode": 0,
+              "data": {
+                "info": [
+                  {
+                    "hash": "kg_hash_1",
+                    "songname": "KG Title",
+                    "singername": "KG Artist",
+                    "album_name": "KG Album",
+                    "album_id": "9001",
+                    "duration": 200,
+                    "privilege": 0,
+                    "pay_type": 0
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(searchJson))
+        val searched = (provider.search("KG Title", 10) as Result.Success).data.single()
+        assertThat(searched.providerAlbumId).isEqualTo("9001")
+        assertThat(searched.providerArtistId).isNull()
+        assertThat(searched.extra["albumId"]).isEqualTo("9001")
+        assertThat(searched.extra["album_id"]).isEqualTo("9001")
+        assertThat(searched.extra["artist_id"]).isNull()
+
+        val playInfoJson = """
+            {
+              "errcode": 0,
+              "songName": "KG Title",
+              "singerName": "KG Artist",
+              "singerId": 321,
+              "albumid": 9001,
+              "album_name": "KG Album",
+              "timeLength": 200,
+              "url": "https://sharefs.kugou.com/kg_hash_1.mp3"
+            }
+        """.trimIndent()
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(playInfoJson))
+        val detailed = (provider.getTrack("kg_hash_1") as Result.Success).data!!
+        assertThat(detailed.providerAlbumId).isEqualTo("9001")
+        assertThat(detailed.providerArtistId).isEqualTo("321")
+        assertThat(detailed.extra["albumId"]).isEqualTo("9001")
+        assertThat(detailed.extra["album_id"]).isEqualTo("9001")
+        assertThat(detailed.extra["artist_id"]).isEqualTo("321")
     }
 }

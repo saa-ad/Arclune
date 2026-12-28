@@ -32,6 +32,9 @@ interface HistoryDao {
     @Query("SELECT * FROM playback_history ORDER BY playedAt DESC LIMIT :limit")
     suspend fun getRecent(limit: Int = 50): List<HistoryEntity>
 
+    @Query("SELECT * FROM playback_history ORDER BY playedAt DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 100): Flow<List<HistoryEntity>>
+
     @Query("DELETE FROM playback_history WHERE songId = :songId")
     suspend fun deleteSong(songId: String): Int
 

@@ -40,6 +40,8 @@ import org.mockito.kotlin.whenever
 class HomeViewModelAlbumsTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
+    private var vmCounter = 0
 
     @Before
     fun setUp() {
@@ -48,6 +50,7 @@ class HomeViewModelAlbumsTest {
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
@@ -97,7 +100,7 @@ class HomeViewModelAlbumsTest {
                 Mockito.mock(com.arclune.domain.usecase.EnqueueDownloadUseCase::class.java)
             ),
             repository
-        )
+        ).also { viewModelStore.put("home_${vmCounter++}", it) }
     }
 
     @Test

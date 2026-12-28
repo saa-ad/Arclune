@@ -10,23 +10,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.PlaylistAdd
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arclune.core.util.TimeUtils
 import com.arclune.domain.model.Song
@@ -58,104 +60,106 @@ fun SongContextMenuDialog(
     isFavorite: Boolean,
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
-    onToggleFavorite: () -> Unit,
+    onToggleFavorite: (() -> Unit)? = null,
     onViewData: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
     downloadMenuState: SongDownloadMenuState = SongDownloadMenuState.Hidden,
     onDownloadClick: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    AlertDialog(
+    CrimsonDialogShell(
         onDismissRequest = onDismiss,
-        containerColor = ArcluneTheme.colors.secondaryBg,
-        title = {
-            Column {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = ArcluneTheme.colors.textPrimary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-                Text(
-                    text = song.artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = ArcluneTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        title = song.title,
+        onDismissLabel = "Cancel",
+        onDismiss = {}
+    ) { dismiss ->
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.bodyMedium,
+                color = ArcluneTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+            )
+            SongContextRow(
+                icon = Icons.Outlined.PlayArrow,
+                label = "Play",
+                tint = ArcluneTheme.colors.accent,
+                onClick = {
+                    onPlay()
+                    dismiss()
+                }
+            )
+            if (onAddToPlaylist != null) {
                 SongContextRow(
-                    icon = Icons.Outlined.PlayArrow,
-                    label = "Play",
+                    icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                    label = "Add to Playlist",
                     tint = ArcluneTheme.colors.accent,
                     onClick = {
-                        onPlay()
-                        onDismiss()
+                        onAddToPlaylist()
+                        dismiss()
                     }
                 )
-                if (onAddToPlaylist != null) {
-                    SongContextRow(
-                        icon = Icons.Outlined.PlaylistAdd,
-                        label = "Add to Playlist",
-                        tint = ArcluneTheme.colors.accent,
-                        onClick = {
-                            onAddToPlaylist()
-                        }
-                    )
-                }
+            }
+            if (onToggleFavorite != null) {
                 SongContextRow(
-                    icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    label = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    icon = if (isFavorite) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    label = if (isFavorite) "Remove Bookmark" else "Bookmark",
                     tint = if (isFavorite) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
                     onClick = {
                         onToggleFavorite()
-                        onDismiss()
+                        dismiss()
                     }
                 )
-                if (onDownloadClick != null) {
-                    when (downloadMenuState) {
-                        is SongDownloadMenuState.Ready -> SongContextRow(
-                            icon = Icons.Outlined.Download,
-                            label = "Download Song",
-                            tint = ArcluneTheme.colors.accent,
-                            onClick = { onDownloadClick() }
-                        )
-                        is SongDownloadMenuState.Busy -> SongContextRow(
-                            icon = Icons.Outlined.CloudDownload,
-                            label = "Downloading…",
-                            tint = ArcluneTheme.colors.textMuted,
-                            onClick = { }
-                        )
-                        is SongDownloadMenuState.Done -> SongContextRow(
-                            icon = Icons.Outlined.Check,
-                            label = "Downloaded",
-                            tint = ArcluneTheme.colors.textMuted,
-                            onClick = { onDismiss() }
-                        )
-                        is SongDownloadMenuState.Hidden -> Unit
-                    }
+            }
+            if (onDownloadClick != null) {
+                when (downloadMenuState) {
+                    is SongDownloadMenuState.Ready -> SongContextRow(
+                        icon = Icons.Outlined.Download,
+                        label = "Download Song",
+                        tint = ArcluneTheme.colors.accent,
+                        onClick = { onDownloadClick() }
+                    )
+                    is SongDownloadMenuState.Busy -> SongContextRow(
+                        icon = Icons.Outlined.CloudDownload,
+                        label = "Downloading…",
+                        tint = ArcluneTheme.colors.textMuted,
+                        onClick = { }
+                    )
+                    is SongDownloadMenuState.Done -> SongContextRow(
+                        icon = Icons.Outlined.Check,
+                        label = "Downloaded",
+                        tint = ArcluneTheme.colors.textMuted,
+                        onClick = { dismiss() }
+                    )
+                    is SongDownloadMenuState.Hidden -> Unit
                 }
+            }
+            if (onDelete != null) {
                 SongContextRow(
-                    icon = Icons.Outlined.Info,
-                    label = "View Data",
-                    tint = ArcluneTheme.colors.textSecondary,
+                    icon = Icons.Outlined.Delete,
+                    label = "Delete Song",
+                    tint = ArcluneTheme.colors.error,
+                    labelColor = ArcluneTheme.colors.error,
                     onClick = {
-                        onViewData()
+                        onDelete()
+                        dismiss()
                     }
                 )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = ArcluneTheme.colors.accent)
-            }
-        },
-        modifier = modifier
-    )
+            SongContextRow(
+                icon = Icons.Outlined.Info,
+                label = "View Data",
+                tint = ArcluneTheme.colors.textSecondary,
+                onClick = {
+                    onViewData()
+                    dismiss()
+                }
+            )
+        }
+    }
 }
 
 @Composable
@@ -163,14 +167,15 @@ private fun SongContextRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: androidx.compose.ui.graphics.Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    labelColor: androidx.compose.ui.graphics.Color = ArcluneTheme.colors.textPrimary
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 48.dp)
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
+            .padding(vertical = 12.dp, horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -183,7 +188,7 @@ private fun SongContextRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = ArcluneTheme.colors.textPrimary
+            color = labelColor
         )
     }
 }
@@ -209,43 +214,34 @@ fun SongDataDialog(
 ) {
     val sourceLabel = resolveSongSourceLabel(song)
     val providerLabel = resolveSongProviderLabel(song)
-    AlertDialog(
+    CrimsonDialogShell(
         onDismissRequest = onDismiss,
-        containerColor = ArcluneTheme.colors.secondaryBg,
-        title = {
-            Text(
-                "Song Metadata",
-                color = ArcluneTheme.colors.textPrimary,
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SongDataField(label = "Title", value = song.title)
-                SongDataField(label = "Artist", value = song.artist)
-                SongDataField(label = "Album", value = song.album.ifBlank { "Unknown Album" })
-                SongDataField(label = "Source", value = sourceLabel)
-                SongDataField(label = "Provider", value = providerLabel)
-                SongDataField(label = "File Path / URI", value = song.uri.toString().ifBlank { song.id.value })
-                SongDataField(label = "Duration", value = TimeUtils.formatDuration(song.durationMs))
-                if (song.sizeBytes > 0) {
-                    SongDataField(
-                        label = "File Size",
-                        value = String.format(java.util.Locale.US, "%.2f MB", song.sizeBytes / (1024.0 * 1024.0))
-                    )
-                }
+        title = "Song Metadata",
+        onDismissLabel = "Close",
+        onDismiss = {}
+    ) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SongDataField(label = "Title", value = song.title)
+            SongDataField(label = "Artist", value = song.artist)
+            SongDataField(label = "Album", value = song.album.ifBlank { "Unknown Album" })
+            SongDataField(label = "Source", value = sourceLabel)
+            SongDataField(label = "Provider", value = providerLabel)
+            SongDataField(label = "File Path / URI", value = song.uri.toString().ifBlank { song.id.value })
+            SongDataField(label = "Duration", value = TimeUtils.formatDuration(song.durationMs))
+            if (song.sizeBytes > 0) {
+                SongDataField(
+                    label = "File Size",
+                    value = String.format(java.util.Locale.US, "%.2f MB", song.sizeBytes / (1024.0 * 1024.0))
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = ArcluneTheme.colors.accent)
-            }
-        },
-        modifier = modifier
-    )
+        }
+    }
 }
 
 @Composable

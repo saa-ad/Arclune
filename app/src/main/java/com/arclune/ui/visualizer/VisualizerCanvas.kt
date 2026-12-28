@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
@@ -56,9 +57,10 @@ fun VisualizerCanvas(
     visualizerStateProvider: () -> VisualizerState,
     isPlaying: Boolean,
     mode: VisualizerMode = VisualizerMode.SPECTRUM_BARS,
+    accentColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val accent = ArcluneTheme.colors.accent
+    val accent = accentColor ?: ArcluneTheme.colors.accent
     val deepTwilight = ArcluneTheme.colors.deepTwilight
     val muted = ArcluneTheme.colors.textMuted.copy(alpha = 0.22f)
     // Semantic visualizer ramp (theme-owned; no hardcoded palette).

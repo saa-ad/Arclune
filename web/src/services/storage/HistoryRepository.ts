@@ -1,6 +1,7 @@
 import { Track } from '../../types';
 import { IHistoryRepository, HistoryTrack } from './StorageTypes';
 import { IndexedDbClient, indexedDbClient } from './IndexedDbClient';
+import { sanitizeTrackForStorage } from './TrackStorageSanitizer';
 
 export const MAX_HISTORY_ITEMS = 50;
 
@@ -16,13 +17,15 @@ export class HistoryRepository implements IHistoryRepository {
   /**
    * Retrieves all listening history tracks sorted newest first (playedAt descending).
    * Bounded to MAX_HISTORY_ITEMS (50).
+   * Sanitizes returned records to ensure legacy streamUri properties never escape.
    */
   async getAll(): Promise<HistoryTrack[]> {
     try {
       const records = await this.client.getAll<HistoryTrack>('history');
       return records
         .sort((a, b) => (b.playedAt || 0) - (a.playedAt || 0))
-        .slice(0, MAX_HISTORY_ITEMS);
+        .slice(0, MAX_HISTORY_ITEMS)
+        .map(r => sanitizeTrackForStorage(r));
     } catch (err: any) {
       console.warn('[HistoryRepository] Failed to retrieve history:', err.message);
       return [];
@@ -31,6 +34,7 @@ export class HistoryRepository implements IHistoryRepository {
 
   /**
    * Records a track into listening history when playback successfully begins.
+   * - Sanitizes track before writing to prevent ephemeral streamUri persistence.
    * - Deduplicates: If track was played previously, updates playedAt and moves it to the top.
    * - Bounds history: Prunes oldest entries if total items exceed MAX_HISTORY_ITEMS (50).
    * - Notifies subscribers reactively.
@@ -43,8 +47,9 @@ export class HistoryRepository implements IHistoryRepository {
       const playedAt = Math.max(now, this.lastTimestamp + 1);
       this.lastTimestamp = playedAt;
 
+      const sanitized = sanitizeTrackForStorage(track);
       const entry: HistoryTrack = {
-        ...track,
+        ...sanitized,
         playedAt
       };
 

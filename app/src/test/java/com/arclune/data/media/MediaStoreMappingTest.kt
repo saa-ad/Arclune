@@ -40,4 +40,30 @@ class MediaStoreMappingTest {
         assertThat(MediaStoreDataSource.sanitizeDisplayName(null)).isNull()
         assertThat(MediaStoreDataSource.sanitizeDisplayName("   ")).isNull()
     }
+
+    @Test
+    fun decodeTrackAndDisc_ordinaryTrack_returnsZeroDiscAndTrack() {
+        assertThat(MediaStoreDataSource.decodeTrackAndDisc(1))
+            .isEqualTo(MediaStoreDataSource.DecodedTrackNumber(discNumber = 0, trackNumber = 1))
+        assertThat(MediaStoreDataSource.decodeTrackAndDisc(14))
+            .isEqualTo(MediaStoreDataSource.DecodedTrackNumber(discNumber = 0, trackNumber = 14))
+    }
+
+    @Test
+    fun decodeTrackAndDisc_multiDiscEncoding_splitsDiscAndTrack() {
+        assertThat(MediaStoreDataSource.decodeTrackAndDisc(1001))
+            .isEqualTo(MediaStoreDataSource.DecodedTrackNumber(discNumber = 1, trackNumber = 1))
+        assertThat(MediaStoreDataSource.decodeTrackAndDisc(2012))
+            .isEqualTo(MediaStoreDataSource.DecodedTrackNumber(discNumber = 2, trackNumber = 12))
+    }
+
+    @Test
+    fun decodeTrackAndDisc_zeroNegativeAndMalformed_handlesSafely() {
+        assertThat(MediaStoreDataSource.decodeTrackAndDisc(0))
+            .isEqualTo(MediaStoreDataSource.DecodedTrackNumber(discNumber = 0, trackNumber = 0))
+        assertThat(MediaStoreDataSource.decodeTrackAndDisc(-42))
+            .isEqualTo(MediaStoreDataSource.DecodedTrackNumber(discNumber = 0, trackNumber = 0))
+        assertThat(MediaStoreDataSource.decodeTrackAndDisc(2000))
+            .isEqualTo(MediaStoreDataSource.DecodedTrackNumber(discNumber = 2, trackNumber = 0))
+    }
 }

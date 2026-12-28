@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_bg_crimson"
+    android:paddingStart="10dp"
+    android:paddingEnd="10dp"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <!-- 1. Current Song Focus -->
+        <ImageView
+            android:id="@+id/widget_artwork"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_widget_artwork_placeholder"
+            android:contentDescription="@string/app_name" />
+
+        <LinearLayout
+            android:id="@+id/widget_info_container"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="6dp">
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="Arclune"
+                android:textColor="#FFFFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_artist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="Tap to play"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp"
+                android:layout_marginTop="1dp" />
+
+            <TextView
+                android:id="@+id/widget_album"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text=""
+                android:textColor="#80FFFFFF"
+                android:textSize="10sp"
+                android:layout_marginTop="1dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- 2. Upcoming Tracks Miniature Strip -->
+        <LinearLayout
+            android:id="@+id/widget_upcoming_container"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginEnd="8dp">
+
+            <ImageView
+                android:id="@+id/widget_upcoming_art_1"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_widget_artwork_placeholder"
+                android:layout_marginEnd="4dp"
+                android:contentDescription="Upcoming Track 1" />
+
+            <ImageView
+                android:id="@+id/widget_upcoming_art_2"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_widget_artwork_placeholder"
+                android:layout_marginEnd="4dp"
+                android:contentDescription="Upcoming Track 2" />
+
+            <ImageView
+                android:id="@+id/widget_upcoming_art_3"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_widget_artwork_placeholder"
+                android:contentDescription="Upcoming Track 3" />
+        </LinearLayout>
+
+        <!-- 3. Soft Rounded Rectangular Controls -->
+        <LinearLayout
+            android:id="@+id/widget_controls_container"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageButton
+                android:id="@+id/widget_btn_prev"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="6dp"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_widget_skip_previous"
+                android:scaleType="centerInside"
+                android:contentDescription="Previous" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_play_pause"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:padding="8dp"
+                android:layout_marginHorizontal="2dp"
+                android:background="@drawable/widget_btn_hero_crimson"
+                android:src="@drawable/ic_widget_play_dark"
+                android:scaleType="centerInside"
+                android:contentDescription="Play or Pause" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_next"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="6dp"
+                android:background="?android:selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_widget_skip_next"
+                android:scaleType="centerInside"
+                android:contentDescription="Next" />
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <!-- Shared Restrained Spectrum Strip -->
+    <ImageView
+        android:id="@+id/widget_visualizer_strip"
+        android:layout_width="match_parent"
+        android:layout_height="8dp"
+        android:layout_marginTop="2dp"
+        android:scaleType="fitXY"
+        android:contentDescription="@null"
+        android:visibility="gone" />
+
+    <!-- 4. Subtle Informative Progress Hairline -->
+    <ProgressBar
+        android:id="@+id/widget_progress_dark"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:progressDrawable="@drawable/widget_progress_dark_theme"
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:layout_marginTop="2dp"
+        android:max="1000"
+        android:progress="0"
+        android:indeterminate="false" />
+
+    <ProgressBar
+        android:id="@+id/widget_progress_light"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:progressDrawable="@drawable/widget_progress_light_theme"
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:layout_marginTop="2dp"
+        android:max="1000"
+        android:progress="0"
+        android:indeterminate="false"
+        android:visibility="gone" />
+
+</LinearLayout>

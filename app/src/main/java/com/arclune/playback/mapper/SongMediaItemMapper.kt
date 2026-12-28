@@ -9,13 +9,18 @@ import com.arclune.domain.model.SongSource
 
 object SongMediaItemMapper {
 
-    fun toMediaItem(song: Song): MediaItem {
+    fun toMediaItem(song: Song, artworkData: ByteArray? = null): MediaItem {
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
             .setAlbumTitle(song.album)
             .setArtworkUri(song.artworkUri)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .apply {
+                if (artworkData != null && artworkData.isNotEmpty()) {
+                    setArtworkData(artworkData, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                }
+            }
             .setExtras(
                 Bundle().apply {
                     putLong("durationMs", song.durationMs)

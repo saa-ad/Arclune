@@ -52,7 +52,7 @@ class DiscoverViewModelTest {
     private lateinit var playbackController: PlaybackController
     private lateinit var viewModel: DiscoverViewModel
 
-    private val sampleItem = DiscoveryItem("iTunes", "1", "Title", "Artist", "Album", "https://art.jpg", 200000)
+    private val sampleItem = DiscoveryItem("iTunes", "1", "Title", "Artist", "Album", "https://art.jpg", 200000, "https://audio-ssl.itunes.apple.com/preview.m4a")
     private val demoItem = DiscoveryItem("Demo", "demo_1", "Demo Download", "Artist", "Album", "https://art.jpg", 200000, "https://example.com/file.mp3")
 
     /**
@@ -363,7 +363,7 @@ class DiscoverViewModelTest {
     @Test
     fun aggregation_showsAllProvidersUnfiltered() = runTest(testDispatcher) {
         val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
-        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000, "https://audio-ssl.itunes.apple.com/preview.m4a")
         val vm = searchViewModel(listOf(jamendo, itunes))
         val state = vm.uiState.value
         assertThat(state.isSuccess).isTrue()
@@ -374,7 +374,7 @@ class DiscoverViewModelTest {
     @Test
     fun aggregation_visibleItemsAlwaysEqualFullResultSet() = runTest(testDispatcher) {
         val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
-        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000, "https://audio-ssl.itunes.apple.com/preview.m4a")
         val vm = searchViewModel(listOf(jamendo, itunes))
         // No selection concept exists: the full composite set is always shown.
         assertThat(vm.uiState.value.visibleItems).containsExactly(jamendo, itunes)
@@ -404,7 +404,7 @@ class DiscoverViewModelTest {
     @Test
     fun aggregation_newSearchShowsFullSet() = runTest(testDispatcher) {
         val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
-        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000, "https://audio-ssl.itunes.apple.com/preview.m4a")
         val repo = Mockito.mock(DiscoveryRepository::class.java)
         whenever(repo.search("second")).thenReturn(Result.Success(listOf(jamendo, itunes)))
         val vm = DiscoverViewModel(
@@ -447,7 +447,7 @@ class DiscoverViewModelTest {
     @Test
     fun aggregation_capabilitiesComputedForFullSet() = runTest(testDispatcher) {
         val jamendo = DiscoveryItem("jamendo", "j1", "Jam Track", "Artist A", "Album", null, 180000)
-        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000)
+        val itunes = DiscoveryItem("iTunes", "1", "iTunes Track", "Artist B", "Album", null, 200000, "https://audio-ssl.itunes.apple.com/preview.m4a")
         whenever(downloadRepository.getDownloadCapability(jamendo)).thenReturn(
             DownloadCapability.Downloadable("https://example.com/dl.mp3", "Jam Track.mp3", 1000L)
         )

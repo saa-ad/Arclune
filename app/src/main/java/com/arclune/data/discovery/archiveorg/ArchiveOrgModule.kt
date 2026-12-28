@@ -46,9 +46,5 @@ abstract class ArchiveOrgProvidersModule {
 
     @Binds
     @Singleton
-    abstract fun bindArchiveOrgMusicProvider(impl: ArchiveOrgMusicProvider): MusicProvider
-
-    @Binds
-    @Singleton
     abstract fun bindMusopenMusicProvider(impl: MusopenMusicProvider): MusicProvider
 }

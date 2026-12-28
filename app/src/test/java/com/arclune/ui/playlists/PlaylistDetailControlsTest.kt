@@ -31,6 +31,7 @@ import org.junit.Test
 import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -109,7 +110,7 @@ class PlaylistDetailControlsTest {
         advanceUntilIdle()
 
         val captor = argumentCaptor<List<Song>>()
-        verify(playbackController).playQueue(captor.capture(), any())
+        verify(playbackController).playQueue(captor.capture(), any(), eq(7L))
         assertThat(captor.firstValue).containsExactlyElementsIn(mixed).inOrder()
     }
 
@@ -122,7 +123,7 @@ class PlaylistDetailControlsTest {
 
         verify(playbackController).setShuffleModeEnabled(true)
         val captor = argumentCaptor<List<Song>>()
-        verify(playbackController).playQueue(captor.capture(), any())
+        verify(playbackController).playQueue(captor.capture(), any(), eq(7L))
         assertThat(captor.firstValue).containsExactlyElementsIn(mixed)
     }
 

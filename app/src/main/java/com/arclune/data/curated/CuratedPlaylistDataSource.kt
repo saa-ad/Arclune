@@ -6,6 +6,7 @@ import com.arclune.core.model.MediaId
 import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
+import com.arclune.domain.provider.ProviderFormatter
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -209,12 +210,20 @@ class CuratedPlaylistDataSource private constructor(
      * or providerTrackId.
      */
     fun findCuratedTrack(songId: String): Song? {
-        val needle = songId.trim().lowercase()
+        val needle = songId.trim()
+        val canonicalNeedleKey = if (needle.contains(':')) {
+            val pid = ProviderFormatter.canonicalProviderId(needle.substringBefore(':'))
+            val tid = needle.substringAfter(':')
+            if (pid.isNotEmpty() && tid.isNotEmpty()) "$pid:$tid" else null
+        } else null
         return getAllCuratedTracks().find { track ->
+            val trackPid = ProviderFormatter.canonicalProviderId(track.providerId)
             track.id.value.equals(needle, ignoreCase = true) ||
-            (track.providerId != null && track.providerTrackId != null &&
-                "${track.providerId.lowercase()}:${track.providerTrackId}".equals(needle, ignoreCase = true)) ||
-            (track.providerTrackId != null && track.providerTrackId.equals(needle, ignoreCase = true))
+                (trackPid.isNotEmpty() && track.providerTrackId != null && (
+                    "$trackPid:${track.providerTrackId}".equals(needle, ignoreCase = true) ||
+                        (canonicalNeedleKey != null && "$trackPid:${track.providerTrackId}".equals(canonicalNeedleKey, ignoreCase = true))
+                    )) ||
+                (track.providerTrackId != null && track.providerTrackId.equals(needle, ignoreCase = true))
         }
     }
 }

@@ -138,7 +138,7 @@ val SketchDarkAccentWarm = Color(0xFFA88B4D)
 // ----------------------------------------------------------------------
 val ArcluneError = Color(0xFFD94F4F)
 val ArcluneSuccess = Color(0xFF34C759)
-val ArcluneWarning = Color(0xFFFF9F0A)
+val ArcluneWarning = Color(0xFFE5A93C)
 
 // Default fallback (Crimson dark)
 val ArclunePrimaryBgDark = CrimsonPrimaryBg

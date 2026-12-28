@@ -1,14 +1,13 @@
 package com.arclune.data.discovery
 
-import com.arclune.data.discovery.archiveorg.ArchiveOrgMusicProvider
 import com.arclune.data.discovery.ccmixter.CcMixterMusicProvider
 import com.arclune.data.discovery.html.HtmlMusicProvider
-import com.arclune.data.discovery.jamendo.JamendoMusicProvider
 import com.arclune.data.discovery.jiosaavn.JioSaavnNativeProvider
 import com.arclune.data.discovery.netease.NetEaseMusicProvider
 import com.arclune.data.discovery.kugou.KuGouMusicProvider
 import com.arclune.data.discovery.musopen.MusopenMusicProvider
 import com.arclune.data.discovery.openverse.OpenverseMusicProvider
+import com.arclune.data.discovery.ytm.YouTubeMusicProvider
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -17,14 +16,6 @@ class YouTubeTeardownVerificationTest {
 
     @Test
     fun provideMusicProviderList_containsNoYouTubeMusicProvider() {
-        val jamendo = mock(JamendoMusicProvider::class.java).apply {
-            org.mockito.Mockito.`when`(providerId).thenReturn("jamendo")
-            org.mockito.Mockito.`when`(providerName).thenReturn("Jamendo")
-        }
-        val internetArchive = mock(ArchiveOrgMusicProvider::class.java).apply {
-            org.mockito.Mockito.`when`(providerId).thenReturn("archive")
-            org.mockito.Mockito.`when`(providerName).thenReturn("Internet Archive")
-        }
         val musopen = mock(MusopenMusicProvider::class.java).apply {
             org.mockito.Mockito.`when`(providerId).thenReturn("musopen")
             org.mockito.Mockito.`when`(providerName).thenReturn("Musopen")
@@ -57,10 +48,12 @@ class YouTubeTeardownVerificationTest {
             org.mockito.Mockito.`when`(providerId).thenReturn("audius")
             org.mockito.Mockito.`when`(providerName).thenReturn("Audius")
         }
+        val ytm = mock(YouTubeMusicProvider::class.java).apply {
+            org.mockito.Mockito.`when`(providerId).thenReturn("ytm")
+            org.mockito.Mockito.`when`(providerName).thenReturn("YouTube Music")
+        }
 
         val providers = NetworkModule.provideMusicProviderList(
-            jamendo = jamendo,
-            internetArchive = internetArchive,
             musopen = musopen,
             ccMixter = ccMixter,
             openverse = openverse,
@@ -68,17 +61,14 @@ class YouTubeTeardownVerificationTest {
             jiosaavn = jiosaavn,
             netease = netease,
             kugou = kugou,
-            audius = audius
+            audius = audius,
+            ytm = ytm
         )
 
-        // Must not contain any YouTube Music provider
-        for (provider in providers) {
-            assertThat(provider.providerId.lowercase()).isNotEqualTo("youtubemusic")
-            assertThat(provider.providerId.lowercase()).isNotEqualTo("youtube")
-            assertThat(provider.providerName.lowercase()).doesNotContain("youtube")
-        }
-
         val providerIds = providers.map { it.providerId }
+        assertThat(providerIds).contains("ytm")
+        assertThat(providerIds).doesNotContain("jamendo")
+        assertThat(providerIds).doesNotContain("internet_archive")
         assertThat(providerIds).doesNotContain("youtubemusic")
         assertThat(providerIds).doesNotContain("youtube")
     }

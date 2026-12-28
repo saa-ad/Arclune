@@ -1,159 +1,279 @@
 package com.arclune.domain.recommendation
 
 import com.arclune.domain.model.Song
-import java.util.concurrent.ConcurrentHashMap
+import com.arclune.domain.provider.ProviderFormatter
+import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
 
 /**
- * Intelligent recommendation engine for playlists (Phase 10D Addendum).
+ * Context-aware recommendation engine for playlists and full-player similarity.
  *
- * Requirements:
- * 1. Multi-factor musical similarity: artist affinity, album affinity, genre/mood keywords,
- *    tempo/duration match, and lyrical style.
- * 2. Strict exclusion: tracks already in the playlist are never recommended.
- * 3. Composition fingerprint caching: caches recommendations keyed by the sorted hash of
- *    tracks in the playlist.
- * 4. Dynamic refresh: invalidates or re-evaluates when playlist contents change.
- * 5. Manual refresh: introduces diversity and freshness on user demand.
+ * Responsibilities are intentionally split:
+ * - [PlaylistContextAnalyzer] infers playlist identity and weighted context.
+ * - PlaylistRecommendationCandidateSource / use cases retrieve remote candidates.
+ * - [PlaylistContextScorer] scores candidates against the inferred context.
+ * - This engine applies strict exclusion, cross-provider deduplication, caching,
+ *   deterministic ranking, artist diversity caps, and confidence/reason emission.
+ *
+ * The legacy `generateRecommendations` entry point remains source-compatible while
+ * gaining context analysis, recording-variant handling, and multi-seed support.
  */
 @Singleton
 class PlaylistRecommendationEngine @Inject constructor() {
 
-    private val cache = ConcurrentHashMap<String, List<Song>>()
+    private val contextAnalyzer = PlaylistContextAnalyzer()
+    private val contextScorer = PlaylistContextScorer()
+
+    private val cache: MutableMap<String, List<ScoredRecommendation>> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, List<ScoredRecommendation>>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ScoredRecommendation>>?): Boolean =
+                size > MAX_CACHE_ENTRIES
+        }
+    )
 
     /**
      * Stable fingerprint representing the exact track composition of a playlist.
+     * Uses canonical provider identity when available so the same track from
+     * different providers produces the same fingerprint.
      */
     fun computeFingerprint(playlistSongs: List<Song>): String {
-        return playlistSongs.map { it.id.value }.sorted().joinToString(";")
+        return playlistSongs.map { canonicalSongKey(it) }.sorted().joinToString(";")
+    }
+
+    private fun computeCacheKey(
+        namespace: String,
+        playlistFingerprint: String,
+        candidatePool: List<Song>,
+        limit: Int
+    ): String {
+        val poolFingerprint = candidatePool.map { canonicalSongKey(it) }.sorted().joinToString(";")
+        return "$namespace|$playlistFingerprint|$poolFingerprint|$limit"
     }
 
     /**
+     * Returns a canonical identity key for a song: `p:providerId:trackId` when
+     * provider identity is available, otherwise `id:mediaId`. This prevents the
+     * same track from different providers being treated as separate entries.
+     */
+    private fun canonicalSongKey(song: Song): String {
+        val pid = ProviderFormatter.canonicalProviderId(song.providerId)
+        val ptid = song.providerTrackId?.trim()?.takeIf { it.isNotEmpty() }
+        return if (pid.isNotEmpty() && ptid != null) "p:$pid:$ptid" else "id:${song.id.value}"
+    }
+
+    /**
+     * Public access to playlist context analysis for callers that want to inspect
+     * identity or drive candidate retrieval without ranking candidates.
+     */
+    fun analyzeContext(playlistSongs: List<Song>, emphasizedSong: Song? = null): PlaylistContext =
+        contextAnalyzer.analyze(playlistSongs, emphasizedSong)
+
+    /**
      * Generates or retrieves multi-factor recommended songs for [playlistSongs].
+     *
+     * Returns recommendations with [RecommendationConfidence] levels so the UI can
+     * explain why each track was suggested (e.g., "same artist" + "same album").
      */
     fun generateRecommendations(
         playlistSongs: List<Song>,
         candidatePool: List<Song>,
         limit: Int = 8,
         forceRefresh: Boolean = false
-    ): List<Song> {
-        if (playlistSongs.isEmpty() || candidatePool.isEmpty()) return emptyList()
-
-        val fingerprint = computeFingerprint(playlistSongs)
-        if (!forceRefresh) {
-            cache[fingerprint]?.let { return it }
+    ): List<ScoredRecommendation> {
+        if (playlistSongs.isEmpty() || candidatePool.isEmpty() || limit <= 0) {
+            return emptyList()
         }
+        return recommend(
+            namespace = "playlist",
+            contextSeeds = playlistSongs,
+            excludedSongs = playlistSongs,
+            emphasizedSong = null,
+            candidatePool = candidatePool,
+            limit = limit,
+            forceRefresh = forceRefresh
+        )
+    }
 
-        val playlistIds = playlistSongs.map { it.id.value }.toSet()
-        val availableCandidates = candidatePool.filter { it.id.value !in playlistIds }
-        if (availableCandidates.isEmpty()) return emptyList()
+    /**
+     * Similar-songs experience with optional playlist/queue context.
+     *
+     * [currentSong] is emphasized as the primary seed while [playlistContextSongs]
+     * provide multi-track context. All seed tracks (current track and supplied
+     * context tracks) are excluded from results so sibling queue tracks are not
+     * re-recommended back into the same playlist.
+     */
+    fun generateSimilarRecommendations(
+        currentSong: Song,
+        playlistContextSongs: List<Song> = emptyList(),
+        candidatePool: List<Song>,
+        limit: Int = 6,
+        forceRefresh: Boolean = false
+    ): List<ScoredRecommendation> {
+        if (candidatePool.isEmpty() || limit <= 0) return emptyList()
 
-        // 1. Feature extraction from current playlist
-        val playlistArtists = playlistSongs.map { it.artist.trim().lowercase() }
-            .filter { it.isNotBlank() && it != "unknown artist" }.toSet()
-        val playlistAlbums = playlistSongs.map { it.album.trim().lowercase() }
-            .filter { it.isNotBlank() && it != "unknown album" }.toSet()
-
-        val avgDuration = playlistSongs.map { it.durationMs }.filter { it > 0 }
-            .takeIf { it.isNotEmpty() }?.average() ?: 210_000.0
-
-        val genreKeywords = extractKeywords(playlistSongs)
-
-        // 2. Multi-factor scoring (Phase 10E rebalanced: genre/style +0.35, artist +0.25, duration/tempo +0.15, lyrics +0.15, album +0.10)
-        val scored = availableCandidates.map { candidate ->
-            var score = 0.0f
-            val normArtist = candidate.artist.trim().lowercase()
-            val normAlbum = candidate.album.trim().lowercase()
-
-            // Factor 1: Genre / Mood / Style keywords (+0.35)
-            val candidateKeywords = extractKeywords(listOf(candidate))
-            val commonKeywords = candidateKeywords.intersect(genreKeywords)
-            if (commonKeywords.isNotEmpty()) {
-                val matchRatio = commonKeywords.size.toFloat() / genreKeywords.size.coerceAtLeast(1).toFloat()
-                score += matchRatio.coerceAtMost(1f) * 0.35f
-            }
-
-            // Factor 2: Artist affinity (+0.25)
-            if (normArtist in playlistArtists) {
-                score += 0.25f
-            }
-
-            // Factor 3: Tempo / Duration proxy (+0.15)
-            if (candidate.durationMs > 0 && avgDuration > 0) {
-                val ratio = candidate.durationMs.toDouble() / avgDuration
-                if (ratio in 0.8..1.25) {
-                    score += 0.15f
-                } else if (ratio in 0.6..1.5) {
-                    score += 0.08f
+        val currentFeatures = RecommendationFeatureExtractor.extract(currentSong)
+        val seeds = buildList {
+            add(currentSong)
+            for (candidate in playlistContextSongs) {
+                val features = RecommendationFeatureExtractor.extract(candidate)
+                if (!RecommendationIdentity.isSameRecording(features, currentFeatures) &&
+                    none { existing ->
+                        RecommendationIdentity.isSameRecording(
+                            RecommendationFeatureExtractor.extract(existing),
+                            features
+                        )
+                    }
+                ) {
+                    add(candidate)
                 }
             }
-
-            // Factor 4: Lyrical presence match (+0.15)
-            val hasLyrics = candidate.lyricsUri != null
-            val playlistHasLyrics = playlistSongs.any { it.lyricsUri != null }
-            if (hasLyrics == playlistHasLyrics) {
-                score += 0.15f
-            }
-
-            // Factor 5: Album affinity (+0.10)
-            if (normAlbum in playlistAlbums) {
-                score += 0.10f
-            }
-
-            candidate to score
         }
 
-        // 3. Deterministic or refreshed ranking
-        val sorted = if (forceRefresh) {
-            scored.sortedByDescending { it.second + (Random.nextFloat() * 0.15f) }
+        return recommend(
+            namespace = "similar:${canonicalSongKey(currentSong)}",
+            contextSeeds = seeds,
+            excludedSongs = seeds,
+            emphasizedSong = currentSong,
+            candidatePool = candidatePool,
+            limit = limit,
+            forceRefresh = forceRefresh
+        )
+    }
+
+    private fun recommend(
+        namespace: String,
+        contextSeeds: List<Song>,
+        excludedSongs: List<Song>,
+        emphasizedSong: Song?,
+        candidatePool: List<Song>,
+        limit: Int,
+        forceRefresh: Boolean
+    ): List<ScoredRecommendation> {
+        if (contextSeeds.isEmpty() || candidatePool.isEmpty() || limit <= 0) return emptyList()
+
+        val fingerprint = if (emphasizedSong != null) {
+            "${canonicalSongKey(emphasizedSong)}|${computeFingerprint(contextSeeds)}"
         } else {
-            scored.sortedWith(
-                compareByDescending<Pair<Song, Float>> { it.second }
-                    .thenBy { it.first.title }
+            computeFingerprint(contextSeeds)
+        }
+        val cacheKey = computeCacheKey(namespace, fingerprint, candidatePool, limit)
+        if (!forceRefresh) {
+            cache[cacheKey]?.let { return it }
+        }
+
+        val excludedFeatures = excludedSongs.map { RecommendationFeatureExtractor.extract(it) }
+        val available = candidatePool.filter { candidate ->
+            val features = RecommendationFeatureExtractor.extract(candidate)
+            excludedFeatures.none { excluded -> RecommendationIdentity.isSameRecording(features, excluded) }
+        }
+        if (available.isEmpty()) {
+            cache[cacheKey] = emptyList()
+            return emptyList()
+        }
+
+        val deduplicatedCandidates = deduplicateCandidates(available)
+        if (deduplicatedCandidates.isEmpty()) {
+            cache[cacheKey] = emptyList()
+            return emptyList()
+        }
+
+        val context = contextAnalyzer.analyze(contextSeeds, emphasizedSong)
+        val scored = deduplicatedCandidates.map { candidate ->
+            val result = contextScorer.score(candidate, context)
+            ScoredRecommendation.fromScore(
+                song = candidate,
+                score = result.score,
+                reason = result.reason
             )
         }
 
-        // 4. Apply artist diversity cap: maximum 2 tracks per artist in recommendations
-        val maxPerArtist = 2
-        val results = mutableListOf<Song>()
-        val artistCounts = mutableMapOf<String, Int>()
-
-        for ((song, _) in sorted) {
-            if (results.size >= limit) break
-            val artistKey = song.artist.trim().lowercase()
-            val count = artistCounts.getOrDefault(artistKey, 0)
-            if (artistKey.isNotBlank() && artistKey != "unknown artist" && count >= maxPerArtist) {
-                continue
-            }
-            results.add(song)
-            artistCounts[artistKey] = count + 1
+        val sorted = if (forceRefresh) {
+            scored.sortedByDescending { it.score + (Random.nextFloat() * 0.12f) }
+        } else {
+            scored.sortedWith(
+                compareByDescending<ScoredRecommendation> { it.score }
+                    .thenBy { it.song.title.lowercase() }
+                    .thenBy { it.song.id.value }
+            )
         }
 
-        // Fallback fill if pool has fewer unique artists than the requested limit
-        if (results.size < limit) {
-            for ((song, _) in sorted) {
-                if (results.size >= limit) break
-                if (song !in results) {
-                    results.add(song)
-                }
-            }
-        }
-
-        cache[fingerprint] = results
+        val results = diversify(sorted, limit)
+        cache[cacheKey] = results
         return results
     }
 
-    private fun extractKeywords(songs: List<Song>): Set<String> {
-        val keywords = mutableSetOf<String>()
-        val stopWords = setOf("the", "a", "an", "and", "or", "in", "on", "at", "to", "for", "of", "with", "by", "feat", "ft", "remix", "version", "original", "unknown", "album", "artist")
-        for (song in songs) {
-            val text = "${song.title} ${song.album} ${song.displayName}".lowercase()
-            val tokens = text.split(Regex("[^\\p{L}\\p{Nd}]+"))
-                .filter { it.length > 2 && it !in stopWords }
-            keywords.addAll(tokens)
+    private fun deduplicateCandidates(candidates: List<Song>): List<Song> {
+        if (candidates.size <= 1) return candidates
+        val keptSongs = ArrayList<Song>(candidates.size)
+        val keptFeatures = ArrayList<RecommendationTrackFeatures>(candidates.size)
+        for (candidate in candidates) {
+            val features = RecommendationFeatureExtractor.extract(candidate)
+            val duplicateIndex = keptFeatures.indexOfFirst { existing ->
+                RecommendationIdentity.isSameRecording(existing, features)
+            }
+            if (duplicateIndex < 0) {
+                keptSongs.add(candidate)
+                keptFeatures.add(features)
+            } else if (RecommendationIdentity.candidatePriority(candidate) >
+                RecommendationIdentity.candidatePriority(keptSongs[duplicateIndex])
+            ) {
+                // Preserve the winning track's original provider provenance untouched.
+                keptSongs[duplicateIndex] = candidate
+                keptFeatures[duplicateIndex] = features
+            }
         }
-        return keywords
+        return keptSongs
+    }
+
+    private fun diversify(sorted: List<ScoredRecommendation>, limit: Int): List<ScoredRecommendation> {
+        if (sorted.isEmpty() || limit <= 0) return emptyList()
+        val results = ArrayList<ScoredRecommendation>(limit.coerceAtMost(sorted.size))
+        val artistCounts = HashMap<String, Int>()
+        val selectedKeys = HashSet<String>(limit)
+
+        // Pass 1: enforce the per-artist cap for genuine diversity.
+        for (recommendation in sorted) {
+            if (results.size >= limit) break
+            val song = recommendation.song
+            val key = RecommendationIdentityKey.canonical(song)
+            if (!selectedKeys.add(key)) continue
+            val artistKey = RecommendationFeatureExtractor.extract(song).primaryArtist
+            if (artistKey != null) {
+                val count = artistCounts.getOrDefault(artistKey, 0)
+                if (count >= MAX_TRACKS_PER_ARTIST) {
+                    selectedKeys.remove(key)
+                    continue
+                }
+                artistCounts[artistKey] = count + 1
+            }
+            results.add(recommendation)
+        }
+
+        // Pass 2: if unique artists are exhausted before reaching limit, backfill
+        // with remaining highest-scoring candidates so we never under-fill a pool.
+        if (results.size < limit) {
+            for (recommendation in sorted) {
+                if (results.size >= limit) break
+                val key = RecommendationIdentityKey.canonical(recommendation.song)
+                if (!selectedKeys.add(key)) continue
+                results.add(recommendation)
+            }
+        }
+        return results
+    }
+
+    private companion object {
+        const val MAX_CACHE_ENTRIES = 64
+        const val MAX_TRACKS_PER_ARTIST = 2
+    }
+}
+
+private object RecommendationIdentityKey {
+    fun canonical(song: Song): String {
+        val pid = ProviderFormatter.canonicalProviderId(song.providerId)
+        val ptid = song.providerTrackId?.trim()?.takeIf { it.isNotEmpty() }
+        return if (pid.isNotEmpty() && ptid != null) "p:$pid:$ptid" else "id:${song.id.value}"
     }
 }

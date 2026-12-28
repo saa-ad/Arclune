@@ -327,8 +327,9 @@ class DiscoverProviderActionRegressionTest {
         viewModel.playFull(appleMusicItem)
         advanceUntilIdle()
 
-        // Preview state is initiated
-        assertThat(viewModel.uiState.value.previewingId).isEqualTo(appleMusicItem.identityKey)
-        verify(playbackController).play(any())
+        // Phase 1: explicit full-track request must never silently downgrade to preview playback
+        assertThat(viewModel.uiState.value.previewingId).isNull()
+        assertThat(viewModel.uiState.value.playbackErrorMessage).isNotNull()
+        verify(playbackController, org.mockito.kotlin.never()).play(any())
     }
 }

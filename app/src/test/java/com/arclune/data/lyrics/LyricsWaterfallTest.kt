@@ -170,35 +170,6 @@ class LyricsWaterfallTest {
         assertThat(plain.text).isEqualTo("Line 1\nLine 2&3")
     }
 
-    @Test
-    fun jamendoProvider_extractsLyricsFromJson() = runTest(testDispatcher) {
-        val mockHttpClient = createMockHttpClient(
-            statusCode = 200,
-            responseBody = """
-                {
-                    "results": [
-                        {
-                            "id": "789",
-                            "lyrics": "Jamendo song lyrics here"
-                        }
-                    ]
-                }
-            """.trimIndent()
-        )
-
-        val provider = JamendoLyricsProvider(
-            okHttpClient = mockHttpClient,
-            gson = gson,
-            clientId = "test_client",
-            ioDispatcher = testDispatcher
-        )
-
-        val result = provider.getLyrics("789")
-        assertThat(result).isInstanceOf(LyricsState.Plain::class.java)
-        val plain = result as LyricsState.Plain
-        assertThat(plain.text).isEqualTo("Jamendo song lyrics here")
-    }
-
     // ── TASK 4 & 5: Waterfall Sequence & Room Cache Unit Tests ─────────────────
 
     @Test
@@ -213,7 +184,6 @@ class LyricsWaterfallTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = fakeJioSaavn,
-            jamendoLyricsProvider = createFakeJamendo(LyricsState.Unavailable),
             lyricsDao = fakeDao,
             gson = gson,
             ioDispatcher = testDispatcher
@@ -242,21 +212,20 @@ class LyricsWaterfallTest {
     @Test
     fun waterfall_whenLrcLibReturnsPlain_andNativeReturnsPlain_returnsNativePlain() = runTest(testDispatcher) {
         val fakeLrcLib = createFakeLrcLib(LyricsState.Plain("LRCLIB Plain"))
-        val fakeJamendo = createFakeJamendo(LyricsState.Plain("Jamendo Exact Plain"))
+        val fakeJio = createFakeJioSaavn { LyricsState.Plain("JioSaavn Exact Plain") }
         val fakeDao = InMemoryLyricsDao()
 
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
-            jioSaavnLyricsProvider = createFakeJioSaavn { LyricsState.Unavailable },
-            jamendoLyricsProvider = fakeJamendo,
+            jioSaavnLyricsProvider = fakeJio,
             lyricsDao = fakeDao,
             gson = gson,
             ioDispatcher = testDispatcher
         )
 
         val track = ProviderTrack(
-            providerId = "jamendo",
-            providerTrackId = "track_jam_1",
+            providerId = "jiosaavn",
+            providerTrackId = "track_jio_1",
             title = "Title",
             artist = "Artist"
         )
@@ -264,12 +233,12 @@ class LyricsWaterfallTest {
         val result = repo.resolveLyrics(track)
         assertThat(result).isInstanceOf(LyricsState.Plain::class.java)
         val plain = result as LyricsState.Plain
-        assertThat(plain.text).isEqualTo("Jamendo Exact Plain")
+        assertThat(plain.text).isEqualTo("JioSaavn Exact Plain")
 
         // Verify cached in Room
-        val cached = fakeDao.getLyricsByTrackId("track_jam_1")
+        val cached = fakeDao.getLyricsByTrackId("track_jio_1")
         assertThat(cached?.lyricsType).isEqualTo("PLAIN")
-        assertThat(cached?.plainText).isEqualTo("Jamendo Exact Plain")
+        assertThat(cached?.plainText).isEqualTo("JioSaavn Exact Plain")
     }
 
     @Test
@@ -281,7 +250,6 @@ class LyricsWaterfallTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = fakeJioSaavn,
-            jamendoLyricsProvider = createFakeJamendo(LyricsState.Unavailable),
             lyricsDao = fakeDao,
             gson = gson,
             ioDispatcher = testDispatcher
@@ -313,7 +281,6 @@ class LyricsWaterfallTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = fakeJioSaavn,
-            jamendoLyricsProvider = createFakeJamendo(LyricsState.Unavailable),
             lyricsDao = fakeDao,
             gson = gson,
             ioDispatcher = testDispatcher
@@ -354,7 +321,6 @@ class LyricsWaterfallTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = createFakeJioSaavn { LyricsState.Unavailable },
-            jamendoLyricsProvider = createFakeJamendo(LyricsState.Unavailable),
             lyricsDao = fakeDao,
             gson = gson,
             ioDispatcher = testDispatcher
@@ -400,13 +366,6 @@ class LyricsWaterfallTest {
         val mockClient = createMockHttpClient(200, "{}")
         return object : JioSaavnLyricsProvider(mockClient, gson, testDispatcher) {
             override suspend fun getLyrics(providerTrackId: String): LyricsState = resultProvider()
-        }
-    }
-
-    private fun createFakeJamendo(result: LyricsState): JamendoLyricsProvider {
-        val mockClient = createMockHttpClient(200, "{}")
-        return object : JamendoLyricsProvider(mockClient, gson, "client", testDispatcher) {
-            override suspend fun getLyrics(providerTrackId: String): LyricsState = result
         }
     }
 

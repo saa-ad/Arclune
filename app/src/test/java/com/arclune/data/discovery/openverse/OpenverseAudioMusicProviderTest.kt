@@ -147,4 +147,28 @@ class OpenverseAudioMusicProviderTest {
         assertThat(result).isInstanceOf(Result.Success::class.java)
         assertThat((result as Result.Success).data).isEmpty()
     }
+
+    @Test
+    fun searchTracksPage_advancesPageCursorEvenWhenJamendoResultsFiltered() = runTest {
+        val jamendo = audioResult(id = "jam-1", source = "jamendo")
+        val kept = audioResult(id = "keep-1", title = "Keep Me")
+        val page2Item = audioResult(id = "keep-2", title = "Second Page")
+        whenever(api.searchAudio("synth", 2, 1)).thenReturn(
+            OpenverseAudioSearchResponse(resultCount = 3, page = 1, pageSize = 2, results = listOf(jamendo, kept))
+        )
+        whenever(api.searchAudio("synth", 2, 2)).thenReturn(
+            OpenverseAudioSearchResponse(resultCount = 3, page = 2, pageSize = 2, results = listOf(page2Item))
+        )
+
+        val page1 = (provider.searchTracksPage("synth", limit = 2, cursor = null)
+            as com.arclune.domain.catalog.CatalogResult.Success).data
+        assertThat(page1.items.map { it.providerTrackId }).containsExactly("keep-1")
+        assertThat(page1.hasMore).isTrue()
+        assertThat(page1.nextCursor).isEqualTo(com.arclune.domain.catalog.CatalogCursor.Page(2))
+
+        val page2 = (provider.searchTracksPage("synth", limit = 2, cursor = page1.nextCursor)
+            as com.arclune.domain.catalog.CatalogResult.Success).data
+        assertThat(page2.items.map { it.providerTrackId }).containsExactly("keep-2")
+        assertThat(page2.hasMore).isFalse()
+    }
 }

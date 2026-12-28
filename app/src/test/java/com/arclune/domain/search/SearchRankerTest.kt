@@ -492,4 +492,68 @@ class SearchRankerTest {
         assertThat(merged.extra["alternateProviders"]).contains("jiosaavn")
         assertThat(merged.extra["alternateProviders"]).contains("itunes")
     }
+
+    @Test
+    fun exactPrefixPartialWeakRanking_ordersTracksByStrengthAndNeverLetsWeakPreferredProviderWin() {
+        val weakPreferred = DiscoveryItem("jiosaavn", "js_weak", "Top Hits Anthem", "DJ Various")
+        val partial = DiscoveryItem("audius", "au_partial", "Midnight Darshan Vibes", "Producer")
+        val prefix = DiscoveryItem("itunes", "it_prefix", "Darshan Unplugged", "Singer")
+        val exact = DiscoveryItem("internet_archive", "ia_exact", "Darshan", "Artist")
+
+        val ranked = ranker.rank(
+            rawQuery = "Darshan",
+            items = listOf(weakPreferred, partial, prefix, exact),
+            providerPrioritySelector = {
+                when (it) {
+                    "jiosaavn" -> 1
+                    "audius" -> 2
+                    "itunes" -> 3
+                    else -> 4
+                }
+            }
+        )
+
+        assertThat(ranked.map { it.providerItemId })
+            .containsExactly("ia_exact", "it_prefix", "au_partial", "js_weak")
+            .inOrder()
+    }
+
+    @Test
+    fun equivalentRelevance_breaksTiesDeterministicallyByProviderPriorityThenMetadataAndId() {
+        val itemC = DiscoveryItem("itunes", "id_b", "Darshan", "Artist One", durationMs = 180_000L)
+        val itemA = DiscoveryItem("jiosaavn", "id_c", "Darshan", "Artist Two", durationMs = 180_000L)
+        val itemB = DiscoveryItem("jiosaavn", "id_a", "Darshan", "Artist Three", durationMs = 180_000L)
+
+        val priority: (String) -> Int = { if (it == "jiosaavn") 1 else 3 }
+        val run1 = ranker.rank("Darshan", listOf(itemC, itemA, itemB), providerPrioritySelector = priority)
+        val run2 = ranker.rank("Darshan", listOf(itemB, itemC, itemA), providerPrioritySelector = priority)
+
+        assertThat(run1.map { it.providerItemId }).containsExactly("id_a", "id_c", "id_b").inOrder()
+        assertThat(run2.map { it.providerItemId }).containsExactly("id_a", "id_c", "id_b").inOrder()
+    }
+
+    @Test
+    fun rankAlbumsAndArtists_rankExactAbovePrefixAbovePartialAboveWeak() {
+        val albums = listOf(
+            com.arclune.domain.catalog.CatalogAlbum("itunes", "a_weak", "Bollywood Gold", "Various"),
+            com.arclune.domain.catalog.CatalogAlbum("itunes", "a_partial", "Songs of Darshan Era", "Compiler"),
+            com.arclune.domain.catalog.CatalogAlbum("jamendo", "a_prefix", "Darshan Sessions", "Band"),
+            com.arclune.domain.catalog.CatalogAlbum("audius", "a_exact", "Darshan", "Darshan")
+        )
+        val rankedAlbums = ranker.rankAlbums("Darshan", albums) { if (it == "itunes") 1 else 2 }
+        assertThat(rankedAlbums.map { it.providerAlbumId })
+            .containsExactly("a_exact", "a_prefix", "a_partial", "a_weak")
+            .inOrder()
+
+        val artists = listOf(
+            com.arclune.domain.catalog.CatalogArtist("itunes", "ar_weak", "Unrelated Band"),
+            com.arclune.domain.catalog.CatalogArtist("itunes", "ar_partial", "The Darshan Collective"),
+            com.arclune.domain.catalog.CatalogArtist("jamendo", "ar_prefix", "Darshan Raval"),
+            com.arclune.domain.catalog.CatalogArtist("audius", "ar_exact", "Darshan")
+        )
+        val rankedArtists = ranker.rankArtists("Darshan", artists) { if (it == "itunes") 1 else 2 }
+        assertThat(rankedArtists.map { it.providerArtistId })
+            .containsExactly("ar_exact", "ar_prefix", "ar_partial", "ar_weak")
+            .inOrder()
+    }
 }

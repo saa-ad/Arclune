@@ -30,9 +30,10 @@ export class AudioEngine {
   private standbySourceNode: MediaElementAudioSourceNode | null = null;
   private callbacks: AudioEngineCallbacks | null = null;
   private isDestroyed = false;
-  private currentSrc: string | null = null;
   private preloadedSrc: string | null = null;
-  private crossOriginAttempted = true;
+  private activeLoadOperationId: number = 0;
+  private activeLoadAbortController: AbortController | null = null;
+  private currentPlaybackIntent: boolean = false;
 
   // Backward compatibility getters for tests inspecting internal properties
   public get audio(): HTMLAudioElement | null {
@@ -154,17 +155,6 @@ export class AudioEngine {
       } else if (code === 3 /* MEDIA_ERR_DECODE */) {
         message = 'Audio playback failed due to decoding corruption';
       } else if (code === 4 /* MEDIA_ERR_SRC_NOT_SUPPORTED */) {
-        // If crossOrigin was set and the stream failed due to missing CORS headers,
-        // attempt recovery by reloading without crossOrigin (playback works, visualizer degrades)
-        if (this.crossOriginAttempted && this.currentSrc) {
-          console.warn('[AudioEngine] Stream failed with crossOrigin=anonymous; retrying with plain streaming fallback.');
-          this.crossOriginAttempted = false;
-          this.activeAudio.crossOrigin = null;
-          this.activeAudio.src = this.currentSrc;
-          this.activeAudio.load();
-          this.activeAudio.play().catch(e => console.warn('[AudioEngine] Fallback play error:', e.message));
-          return;
-        }
         message = 'Audio format or stream URL is not supported by this browser';
       } else {
         message = error.message || 'Unknown media error';
@@ -243,16 +233,190 @@ export class AudioEngine {
    * Loads a stream URI and optionally begins playback immediately on active deck.
    */
   public async load(src: string, autoPlay: boolean = true): Promise<void> {
-    if (!this.activeAudio) return;
+    return this.loadAtPosition(src, 0, autoPlay);
+  }
 
-    this.currentSrc = src;
-    this.crossOriginAttempted = true;
+  /**
+   * Reliable load-at-position operation for stream initialization and recovery.
+   * Waits for loadedmetadata before seeking, waits for seeked before starting playback,
+   * supports both autoplay and paused loading, and handles cancellation cleanly.
+   */
+  public async loadAtPosition(
+    src: string,
+    positionMs: number = 0,
+    autoPlay: boolean = true
+  ): Promise<void> {
+    if (!this.activeAudio || this.isDestroyed) return;
+
+    // Invalidate previous in-flight load operations
+    this.activeLoadAbortController?.abort();
+    const abortController = new AbortController();
+    this.activeLoadAbortController = abortController;
+    const opId = ++this.activeLoadOperationId;
+    this.currentPlaybackIntent = autoPlay;
+
     this.activeAudio.crossOrigin = 'anonymous';
     this.activeAudio.src = src;
     this.activeAudio.load();
 
-    if (autoPlay) {
-      await this.play();
+    if (positionMs <= 0) {
+      if (abortController.signal.aborted || this.activeLoadOperationId !== opId || this.isDestroyed || !this.activeAudio) {
+        return;
+      }
+      if (this.currentPlaybackIntent) {
+        try {
+          await this.play();
+        } catch (err: any) {
+          if (abortController.signal.aborted || this.activeLoadOperationId !== opId || this.isDestroyed) {
+            return;
+          }
+          throw err;
+        }
+      } else {
+        if (!abortController.signal.aborted && this.activeLoadOperationId === opId && !this.isDestroyed && this.activeAudio) {
+          this.pause();
+        }
+      }
+      return;
+    }
+
+    const audio = this.activeAudio;
+    const targetSeconds = Math.max(0, positionMs / 1000);
+
+    // 1. Wait for metadata if not yet available
+    if (audio.readyState < 1 /* HAVE_METADATA */) {
+      await new Promise<void>((resolve, reject) => {
+        let done = false;
+        let timeoutId: any;
+
+        const cleanup = () => {
+          if (done) return;
+          done = true;
+          if (timeoutId) clearTimeout(timeoutId);
+          audio.removeEventListener('loadedmetadata', onMetadata);
+          audio.removeEventListener('error', onError);
+          abortController.signal.removeEventListener('abort', onAbort);
+        };
+
+        const onMetadata = () => {
+          cleanup();
+          resolve();
+        };
+
+        const onError = () => {
+          cleanup();
+          reject(new Error('Audio load failed before metadata'));
+        };
+
+        const onAbort = () => {
+          cleanup();
+          resolve();
+        };
+
+        audio.addEventListener('loadedmetadata', onMetadata);
+        audio.addEventListener('error', onError);
+        abortController.signal.addEventListener('abort', onAbort);
+
+        // Safety timeout to prevent unresolved promise if media events stall
+        timeoutId = setTimeout(() => {
+          if (!done) {
+            cleanup();
+            if (audio.readyState >= 1) {
+              resolve();
+            } else {
+              reject(new Error('Audio metadata load timed out'));
+            }
+          }
+        }, 10000);
+      });
+    }
+
+    if (abortController.signal.aborted || this.activeLoadOperationId !== opId || this.isDestroyed || !this.activeAudio) {
+      return;
+    }
+
+    // 2. Perform seek and wait for seek to finish before playing
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      let timeoutId: any;
+
+      const cleanup = () => {
+        if (done) return;
+        done = true;
+        if (timeoutId) clearTimeout(timeoutId);
+        audio.removeEventListener('seeked', onSeeked);
+        audio.removeEventListener('error', onError);
+        abortController.signal.removeEventListener('abort', onAbort);
+      };
+
+      const onSeeked = () => {
+        cleanup();
+        resolve();
+      };
+
+      const onError = () => {
+        cleanup();
+        reject(new Error('Audio seek failed due to error'));
+      };
+
+      const onAbort = () => {
+        cleanup();
+        resolve();
+      };
+
+      audio.addEventListener('seeked', onSeeked);
+      audio.addEventListener('error', onError);
+      abortController.signal.addEventListener('abort', onAbort);
+
+      // Perform seek
+      audio.currentTime = targetSeconds;
+
+      // In mock/test environments or synchronous decoders where seeking event is not asynchronously scheduled
+      // or already reached targetSeconds, provide tick fallback so listeners don't hang
+      if (audio.currentTime === targetSeconds && !(audio as any).seeking) {
+        setTimeout(() => {
+          if (!done) {
+            cleanup();
+            resolve();
+          }
+        }, 0);
+      }
+
+      timeoutId = setTimeout(() => {
+        if (!done) {
+          cleanup();
+          const isSeeking = !!(audio as any).seeking;
+          const reached = Math.abs(audio.currentTime - targetSeconds) <= 0.5;
+          if (!isSeeking && reached) {
+            resolve();
+          } else {
+            reject(new Error('Audio seek timed out'));
+          }
+        }
+      }, 5000);
+    });
+
+    if (abortController.signal.aborted || this.activeLoadOperationId !== opId || this.isDestroyed || !this.activeAudio) {
+      return;
+    }
+
+    // 3. Obey latest user playback intent: autoplay or remain paused
+    if (this.currentPlaybackIntent) {
+      if (abortController.signal.aborted || this.activeLoadOperationId !== opId || this.isDestroyed || !this.activeAudio) {
+        return;
+      }
+      try {
+        await this.play();
+      } catch (err: any) {
+        if (abortController.signal.aborted || this.activeLoadOperationId !== opId || this.isDestroyed) {
+          return;
+        }
+        throw err;
+      }
+    } else {
+      if (!abortController.signal.aborted && this.activeLoadOperationId === opId && !this.isDestroyed && this.activeAudio) {
+        audio.pause();
+      }
     }
   }
 
@@ -260,12 +424,32 @@ export class AudioEngine {
    * Begins or resumes playback on active deck.
    */
   public async play(): Promise<void> {
-    if (!this.activeAudio) return;
+    if (!this.activeAudio || this.isDestroyed) return;
     this.ensureAudioContextActive();
+    this.currentPlaybackIntent = true;
 
+    const opId = this.activeLoadOperationId;
     try {
       await this.activeAudio.play();
+
+      // If user paused while play() was awaiting, immediately pause the audio element
+      if (!this.currentPlaybackIntent && this.activeAudio && !this.activeAudio.paused) {
+        this.activeAudio.pause();
+        return;
+      }
+
+      // If superseded during playback start, honor the latest playback intent
+      if (this.activeLoadOperationId !== opId || this.isDestroyed) {
+        if (!this.currentPlaybackIntent && this.activeAudio && !this.activeAudio.paused) {
+          this.activeAudio.pause();
+        }
+        return;
+      }
     } catch (err: any) {
+      // If superseded during playback start, ignore errors and suppress callbacks
+      if (this.activeLoadOperationId !== opId || this.isDestroyed) {
+        return;
+      }
       if (err.name === 'NotAllowedError') {
         this.callbacks?.onError('Playback prevented by browser autoplay policy. Click play to listen.');
       } else if (err.name === 'AbortError') {
@@ -281,6 +465,7 @@ export class AudioEngine {
    * Pauses current playback.
    */
   public pause(): void {
+    this.currentPlaybackIntent = false;
     if (!this.activeAudio) return;
     this.activeAudio.pause();
   }
@@ -438,12 +623,13 @@ export class AudioEngine {
       // 3. Swap deck pointers
       this.activeAudio = incoming;
       this.standbyAudio = outgoing || new Audio();
-      this.currentSrc = this.preloadedSrc;
       this.preloadedSrc = null;
 
       // 4. Attach event listeners to new active deck and activate Web Audio
       this.attachEventListeners(this.activeAudio);
       this.ensureAudioContextActive();
+      this.currentPlaybackIntent = true;
+      this.activeLoadOperationId++;
 
       return true;
     } catch (err: any) {
@@ -479,6 +665,10 @@ export class AudioEngine {
    */
   public destroy(): void {
     this.isDestroyed = true;
+    this.currentPlaybackIntent = false;
+    this.activeLoadAbortController?.abort();
+    this.activeLoadAbortController = null;
+    this.activeLoadOperationId++;
     this.detachEventListeners(this.activeAudio);
 
     if (this.activeAudio) {

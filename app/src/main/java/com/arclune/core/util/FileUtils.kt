@@ -15,7 +15,7 @@ object FileUtils {
 
     fun isAudioFile(filename: String): Boolean {
         val ext = getExtension(filename)
-        return ext in setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus")
+        return ext in setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "webm")
     }
 
     fun isLyricsFile(filename: String): Boolean {

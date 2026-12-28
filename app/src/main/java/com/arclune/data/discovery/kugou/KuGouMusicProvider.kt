@@ -3,13 +3,20 @@ package com.arclune.data.discovery.kugou
 import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
 import com.arclune.core.common.Result
+import com.arclune.domain.catalog.CatalogCursor
+import com.arclune.domain.catalog.CatalogPage
+import com.arclune.domain.catalog.CatalogResult
+import com.arclune.domain.catalog.PagedTrackSearchCapable
 import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.provider.DownloadInfo
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
+import com.arclune.domain.provider.StreamResolutionResult
+import com.arclune.domain.provider.TypedStreamResolutionCapable
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,7 +42,7 @@ class KuGouMusicProvider @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val gson: Gson,
     @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher
-) : MusicProvider {
+) : MusicProvider, PagedTrackSearchCapable, TypedStreamResolutionCapable {
 
     override val providerId: String = PROVIDER_ID
     override val providerName: String = "KuGou Music"
@@ -64,40 +71,69 @@ class KuGouMusicProvider @Inject constructor(
         ioDispatcher = ioDispatcher
     )
 
-    override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> {
-        val trimmedQuery = query.trim()
-        if (trimmedQuery.isEmpty()) {
-            return Result.Success(emptyList())
+    override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> =
+        when (val page = searchTracksPage(query, limit, null)) {
+            is CatalogResult.Success -> Result.Success(page.data.items)
+            is CatalogResult.Error -> Result.Error(
+                page.cause ?: IllegalStateException(page.message),
+                page.message
+            )
+            is CatalogResult.NotFound, is CatalogResult.Unsupported -> Result.Success(emptyList())
         }
+
+    override suspend fun searchTracksPage(
+        query: String,
+        limit: Int,
+        cursor: CatalogCursor?
+    ): CatalogResult<CatalogPage<ProviderTrack>> {
+        if (cursor == CatalogCursor.End) return CatalogResult.Success(CatalogPage(emptyList()))
+        val boundedLimit = limit.coerceIn(1, 50)
+        val pageNumber = when (cursor) {
+            null -> 1
+            is CatalogCursor.Page -> cursor.page.coerceAtLeast(1)
+            is CatalogCursor.Offset -> (cursor.offset.coerceAtLeast(0) / boundedLimit) + 1
+            else -> return CatalogResult.Unsupported(providerId, "searchTracksPage")
+        }
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return CatalogResult.Success(CatalogPage(emptyList()))
 
         return withContext(ioDispatcher) {
             try {
-                val boundedLimit = limit.coerceIn(1, 50)
                 val encoded = try {
                     URLEncoder.encode(trimmedQuery, StandardCharsets.UTF_8.name())
                 } catch (_: Exception) {
                     trimmedQuery
                 }
 
-                val primaryUrl = "$searchBaseUrl?format=json&keyword=$encoded&page=1&pagesize=$boundedLimit&showtype=1"
-                var bodyString: String? = executeGet(primaryUrl)
+                val primaryUrl = "$searchBaseUrl?format=json&keyword=$encoded&page=$pageNumber&pagesize=$boundedLimit&showtype=1"
+                var outcome = executeGetOutcome(primaryUrl)
 
-                if (bodyString.isNullOrBlank() && searchFallbackUrl.isNotBlank()) {
-                    val fallbackUrl = "$searchFallbackUrl?format=json&keyword=$encoded&page=1&pagesize=$boundedLimit&showtype=1"
-                    bodyString = executeGet(fallbackUrl)
+                if (outcome !is KuGouHttpOutcome.Success && searchFallbackUrl.isNotBlank()) {
+                    val fallbackUrl = "$searchFallbackUrl?format=json&keyword=$encoded&page=$pageNumber&pagesize=$boundedLimit&showtype=1"
+                    outcome = executeGetOutcome(fallbackUrl)
                 }
 
-                if (bodyString.isNullOrBlank()) {
-                    return@withContext Result.Success(emptyList())
+                val bodyString = when (outcome) {
+                    is KuGouHttpOutcome.Success -> outcome.body
+                    is KuGouHttpOutcome.Error -> return@withContext CatalogResult.Error(
+                        providerId,
+                        outcome.reason ?: "KuGou search failed"
+                    )
+                }
+
+                if (bodyString.isBlank()) {
+                    return@withContext CatalogResult.Success(CatalogPage(emptyList()))
                 }
 
                 val jsonRoot = gson.fromJson(bodyString, JsonObject::class.java)
                 val dataObj = jsonRoot?.getAsJsonObject("data")
+                val total = dataObj?.get("total")?.takeIf { !it.isJsonNull }?.asInt
                 val infoArray = dataObj?.getAsJsonArray("info")
-                    ?: return@withContext Result.Success(emptyList())
+                    ?: return@withContext CatalogResult.Success(CatalogPage(emptyList()))
 
+                val rawCount = infoArray.size()
                 val tracks = mutableListOf<ProviderTrack>()
-                for (i in 0 until infoArray.size()) {
+                for (i in 0 until rawCount) {
                     val itemElement = infoArray.get(i)
                     if (itemElement.isJsonObject) {
                         mapSearchSongToTrack(itemElement.asJsonObject)?.let { track ->
@@ -106,9 +142,24 @@ class KuGouMusicProvider @Inject constructor(
                     }
                 }
 
-                Result.Success(tracks)
+                val fetchedSoFar = (pageNumber - 1) * boundedLimit + rawCount
+                val hasMore = rawCount > 0 && if (total != null && total > 0) {
+                    fetchedSoFar < total
+                } else {
+                    rawCount >= boundedLimit
+                }
+                CatalogResult.Success(
+                    CatalogPage(
+                        items = tracks,
+                        nextCursor = if (hasMore) CatalogCursor.Page(pageNumber + 1) else null,
+                        totalCount = total?.takeIf { it > 0 },
+                        hasMore = hasMore
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Result.Error(e)
+                CatalogResult.Error(providerId, e.message ?: "KuGou search failed", e)
             }
         }
     }
@@ -122,14 +173,21 @@ class KuGouMusicProvider @Inject constructor(
         return withContext(ioDispatcher) {
             try {
                 val primaryUrl = "$songInfoBaseUrl?cmd=playInfo&hash=$trimmedId"
-                var bodyString: String? = executeGet(primaryUrl)
+                var outcome = executeGetOutcome(primaryUrl)
 
-                if (bodyString.isNullOrBlank() && songInfoFallbackUrl.isNotBlank()) {
+                if (outcome !is KuGouHttpOutcome.Success && songInfoFallbackUrl.isNotBlank()) {
                     val fallbackUrl = "$songInfoFallbackUrl?cmd=playInfo&hash=$trimmedId"
-                    bodyString = executeGet(fallbackUrl)
+                    outcome = executeGetOutcome(fallbackUrl)
                 }
 
-                if (bodyString.isNullOrBlank()) {
+                val bodyString = when (outcome) {
+                    is KuGouHttpOutcome.Success -> outcome.body
+                    is KuGouHttpOutcome.Error -> return@withContext Result.Error(
+                        java.io.IOException(outcome.reason ?: "KuGou getTrack failed")
+                    )
+                }
+
+                if (bodyString.isBlank()) {
                     return@withContext Result.Success(null)
                 }
 
@@ -148,7 +206,15 @@ class KuGouMusicProvider @Inject constructor(
                     ?: "Unknown Artist"
 
                 val album = root.optString("album_name")?.takeIf { it.isNotBlank() }
-                val albumId = root.optString("albumid") ?: root.optString("req_albumid")
+                val albumId = (root.optString("albumid") ?: root.optString("req_albumid"))
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && it != "0" }
+                val artistId = (root.optString("singerId")
+                    ?: root.optString("singerid")
+                    ?: root.optString("author_id")
+                    ?: root.optString("AuthorId"))
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && it != "0" }
 
                 val rawImg = root.optString("album_img") ?: root.optString("imgUrl")
                 val artworkUrl = formatArtworkUrl(rawImg)
@@ -185,7 +251,14 @@ class KuGouMusicProvider @Inject constructor(
                         put("streamUrl", it)
                         put("audioUrl", it)
                     }
-                    albumId?.let { put("albumId", it) }
+                    albumId?.let {
+                        put("albumId", it)
+                        put("album_id", it)
+                    }
+                    artistId?.let {
+                        put("artistId", it)
+                        put("artist_id", it)
+                    }
                 }
 
                 val track = ProviderTrack(
@@ -199,7 +272,9 @@ class KuGouMusicProvider @Inject constructor(
                     previewUrl = streamUrl,
                     extra = extra,
                     streamUri = streamUrl,
-                    capabilities = capabilities
+                    capabilities = capabilities,
+                    providerAlbumId = albumId,
+                    providerArtistId = artistId
                 )
 
                 Result.Success(track)
@@ -210,20 +285,30 @@ class KuGouMusicProvider @Inject constructor(
     }
 
     override suspend fun getPlaybackCapability(track: ProviderTrack): PlaybackCapability {
+        return when (val outcome = resolvePlaybackCapability(track)) {
+            is StreamResolutionResult.Success -> outcome.capability
+            is StreamResolutionResult.PreviewOnly -> outcome.capability
+            StreamResolutionResult.Unavailable,
+            is StreamResolutionResult.RetryableError -> PlaybackCapability.NotPlayable
+        }
+    }
+
+    override suspend fun resolvePlaybackCapability(track: ProviderTrack): StreamResolutionResult {
         val stream = track.streamUri
             ?: track.extra["streamUri"]
             ?: track.extra["streamUrl"]
             ?: track.extra["audioUrl"]
 
         if (!stream.isNullOrBlank()) {
-            return PlaybackCapability.FullPlayback(stream)
+            return StreamResolutionResult.Success(PlaybackCapability.FullPlayback(stream))
         }
 
-        val resolved = resolveStreamUrl(track.providerTrackId)
-        return if (!resolved.isNullOrBlank()) {
-            PlaybackCapability.FullPlayback(resolved)
-        } else {
-            PlaybackCapability.NotPlayable
+        return when (val outcome = resolveStreamUrlOutcome(track.providerTrackId)) {
+            is KuGouStreamOutcome.Resolved ->
+                StreamResolutionResult.Success(PlaybackCapability.FullPlayback(outcome.url))
+            KuGouStreamOutcome.Unavailable -> StreamResolutionResult.Unavailable
+            is KuGouStreamOutcome.RetryableError ->
+                StreamResolutionResult.RetryableError(outcome.reason, outcome.httpCode)
         }
     }
 
@@ -278,25 +363,42 @@ class KuGouMusicProvider @Inject constructor(
      * Resolves the direct audio stream URL for a KuGou track hash.
      * Returns null if song is unavailable, VIP restricted without free distribution, or error.
      */
-    internal suspend fun resolveStreamUrl(hash: String): String? {
+    internal sealed interface KuGouStreamOutcome {
+        data class Resolved(val url: String) : KuGouStreamOutcome
+        data object Unavailable : KuGouStreamOutcome
+        data class RetryableError(val reason: String? = null, val httpCode: Int? = null) : KuGouStreamOutcome
+    }
+
+    internal suspend fun resolveStreamUrl(hash: String): String? =
+        (resolveStreamUrlOutcome(hash) as? KuGouStreamOutcome.Resolved)?.url
+
+    internal suspend fun resolveStreamUrlOutcome(hash: String): KuGouStreamOutcome {
         val trimmed = hash.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty()) return KuGouStreamOutcome.Unavailable
 
         return withContext(ioDispatcher) {
             try {
                 val primaryUrl = "$songInfoBaseUrl?cmd=playInfo&hash=$trimmed"
-                var bodyString: String? = executeGet(primaryUrl)
+                var outcome = executeGetOutcome(primaryUrl)
 
-                if (bodyString.isNullOrBlank() && songInfoFallbackUrl.isNotBlank()) {
+                if (outcome !is KuGouHttpOutcome.Success && songInfoFallbackUrl.isNotBlank()) {
                     val fallbackUrl = "$songInfoFallbackUrl?cmd=playInfo&hash=$trimmed"
-                    bodyString = executeGet(fallbackUrl)
+                    outcome = executeGetOutcome(fallbackUrl)
                 }
 
-                if (bodyString.isNullOrBlank()) return@withContext null
+                val bodyString = when (outcome) {
+                    is KuGouHttpOutcome.Success -> outcome.body
+                    is KuGouHttpOutcome.Error -> return@withContext KuGouStreamOutcome.RetryableError(
+                        reason = outcome.reason,
+                        httpCode = outcome.httpCode
+                    )
+                }
+
+                if (bodyString.isBlank()) return@withContext KuGouStreamOutcome.Unavailable
 
                 val root = gson.fromJson(bodyString, JsonObject::class.java)
                 val errCode = root?.optInt("errcode", -1) ?: -1
-                if (errCode != 0) return@withContext null
+                if (errCode != 0) return@withContext KuGouStreamOutcome.Unavailable
 
                 val direct = root.optString("url")?.takeIf { it.isNotBlank() }
                 var chosenUrl = direct?.let { upgradeToHttps(it) }
@@ -304,8 +406,8 @@ class KuGouMusicProvider @Inject constructor(
                 if (chosenUrl.isNullOrBlank()) {
                     val backupArray = root.getAsJsonArray("backup_url")
                     if (backupArray != null && backupArray.size() > 0) {
-                        for (i in 0 until backupArray.size()) {
-                            val candidate = backupArray.get(i)?.asString
+                        for (j in 0 until backupArray.size()) {
+                            val candidate = backupArray.get(j)?.asString
                             if (!candidate.isNullOrBlank()) {
                                 chosenUrl = upgradeToHttps(candidate)
                                 break
@@ -314,9 +416,15 @@ class KuGouMusicProvider @Inject constructor(
                     }
                 }
 
-                chosenUrl
-            } catch (_: Exception) {
-                null
+                if (!chosenUrl.isNullOrBlank()) {
+                    KuGouStreamOutcome.Resolved(chosenUrl)
+                } else {
+                    KuGouStreamOutcome.Unavailable
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                KuGouStreamOutcome.RetryableError(reason = e.message)
             }
         }
     }
@@ -332,7 +440,13 @@ class KuGouMusicProvider @Inject constructor(
         val name = json.optString("songname")?.trim()?.ifBlank { "Unknown Title" } ?: "Unknown Title"
         val singer = json.optString("singername")?.trim()?.ifBlank { "Unknown Artist" } ?: "Unknown Artist"
         val albumName = json.optString("album_name")?.takeIf { it.isNotBlank() }
-        val albumId = json.optString("album_id")
+        val albumId = json.optString("album_id")?.trim()?.takeIf { it.isNotBlank() && it != "0" }
+        val artistId = (json.optString("singerid")
+            ?: json.optString("singerId")
+            ?: json.optString("author_id")
+            ?: json.optString("AuthorId"))
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && it != "0" }
         val durationSec = json.optLong("duration", 0L)
 
         val privilege = json.optInt("privilege", 0)
@@ -375,7 +489,14 @@ class KuGouMusicProvider @Inject constructor(
             put("privilege", privilege.toString())
             put("payType", payType.toString())
             put("mainHash", mainHash)
-            albumId?.let { put("albumId", it) }
+            albumId?.let {
+                put("albumId", it)
+                put("album_id", it)
+            }
+            artistId?.let {
+                put("artistId", it)
+                put("artist_id", it)
+            }
         }
 
         return ProviderTrack(
@@ -389,11 +510,18 @@ class KuGouMusicProvider @Inject constructor(
             previewUrl = null,
             extra = extra,
             streamUri = null,
-            capabilities = capabilities
+            capabilities = capabilities,
+            providerAlbumId = albumId,
+            providerArtistId = artistId
         )
     }
 
-    private fun executeGet(url: String): String? {
+    private sealed interface KuGouHttpOutcome {
+        data class Success(val body: String) : KuGouHttpOutcome
+        data class Error(val reason: String? = null, val httpCode: Int? = null) : KuGouHttpOutcome
+    }
+
+    private fun executeGetOutcome(url: String): KuGouHttpOutcome {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
@@ -402,10 +530,16 @@ class KuGouMusicProvider @Inject constructor(
 
         return try {
             okHttpClient.newCall(request).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string() else null
+                if (resp.isSuccessful) {
+                    KuGouHttpOutcome.Success(resp.body?.string().orEmpty())
+                } else {
+                    KuGouHttpOutcome.Error("KuGou HTTP ${resp.code}", resp.code)
+                }
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            KuGouHttpOutcome.Error(e.message)
         }
     }
 

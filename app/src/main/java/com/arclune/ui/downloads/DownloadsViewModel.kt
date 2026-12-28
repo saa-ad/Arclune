@@ -24,6 +24,7 @@ import javax.inject.Inject
 data class DownloadUiState(
     val downloads: List<Download> = emptyList(),
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -40,15 +41,23 @@ class DownloadsViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(DownloadUiState())
     val uiState: StateFlow<DownloadUiState> = _uiState.asStateFlow()
+    private var observeJob: kotlinx.coroutines.Job? = null
 
     init {
         observeDownloads()
     }
 
+    fun refresh() {
+        if (_uiState.value.isRefreshing) return
+        _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
+        observeDownloads()
+    }
+
     private fun observeDownloads() {
-        viewModelScope.launch {
+        observeJob?.cancel()
+        observeJob = viewModelScope.launch {
             observeDownloadsUseCase()
-                .catch { e -> _uiState.update { it.copy(isLoading = false, errorMessage = e.message) } }
+                .catch { e -> _uiState.update { it.copy(isLoading = false, isRefreshing = false, errorMessage = e.message) } }
                 // Progress callbacks can fire per byte written: normalize the
                 // volatile counters this screen never displays, then drop
                 // emissions with no visible change so progress ticks don't
@@ -56,7 +65,7 @@ class DownloadsViewModel @Inject constructor(
                 .map { list -> list.map { it.withoutVolatileProgress() } }
                 .distinctUntilChanged()
                 .collect { list ->
-                    _uiState.update { it.copy(isLoading = false, downloads = list, errorMessage = null) }
+                    _uiState.update { it.copy(isLoading = false, isRefreshing = false, downloads = list, errorMessage = null) }
                 }
         }
     }

@@ -127,6 +127,8 @@ class MainPlayerViewModelTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
+    private var vmCounter = 0
 
     private lateinit var fakePlaybackController: FakePlaybackController
     private lateinit var queueManager: QueueManager
@@ -175,12 +177,13 @@ class MainPlayerViewModelTest {
             toggleFavoriteUseCase = ToggleFavoriteUseCase(fakeFavoriteRepository),
             observeIsFavoriteUseCase = ObserveIsFavoriteUseCase(fakeFavoriteRepository),
             settingsRepository = fakeSettingsRepository()
-        )
+        ).also { viewModelStore.put("setup", it) }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @After
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
@@ -280,7 +283,7 @@ class MainPlayerViewModelTest {
             com.arclune.domain.usecase.ObserveDownloadsUseCase(downloadsRepo),
             com.arclune.domain.usecase.EnqueueDownloadUseCase(downloadsRepo)
         )
-    )
+    ).also { viewModelStore.put("dl_${vmCounter++}", it) }
 
     private fun streamSong() = Song(
         id = MediaId("full:jamendo:j1"),

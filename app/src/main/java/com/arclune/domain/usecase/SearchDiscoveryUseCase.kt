@@ -56,31 +56,19 @@ class SearchDiscoveryUseCase @Inject constructor(
                 }
                 // CPU-bound: keep off the caller's (usually Main) thread.
                 val finalItems = withContext(defaultDispatcher) {
-                    val ranked = searchRanker.rank(query, result.data)
-                    // When "All" is selected (providerFilter == null), sort by fixed priority:
-                    // 1: JioSaavn, 2: Jamendo/YT Music/others, 3: iTunes, 4: Internet Archive
-                    // while preserving intra-provider search relevance via stable sorting.
-                    if (providerFilter == null) {
-                        ranked.sortedWith(compareBy { providerPriority(it.provider) })
-                    } else {
-                        ranked
-                    }
+                    // Textual relevance leads in buckets; full-track playback tier and canonical
+                    // provider priority (YTM > JioSaavn > others > Apple Music) resolve comparable matches.
+                    searchRanker.rank(
+                        rawQuery = query,
+                        items = result.data,
+                        providerPrioritySelector = if (providerFilter == null) SearchRanker::defaultTrackProviderPriority else null,
+                        filterUnplayable = true
+                    )
                 }
                 Result.Success(finalItems)
             }
             is Result.Error -> result
             is Result.Loading -> result
-        }
-    }
-
-    private fun providerPriority(provider: String): Int {
-        return when (provider.lowercase()) {
-            "jiosaavn" -> 1
-            "itunes" -> 3
-            "internet_archive", "archiveorg", "archive" -> 4
-            "netease", "163" -> 5
-            "kugou" -> 6
-            else -> 2 // Jamendo, MP3.pm, Musopen, ccMixter, Openverse, etc.
         }
     }
 }

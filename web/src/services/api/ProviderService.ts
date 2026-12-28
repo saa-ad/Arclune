@@ -315,13 +315,18 @@ export class ProviderService {
       console.warn(`[ProviderService] Direct resolution failed for ${track.id}:`, err.message);
     }
 
-    // 2. If track already has an existing valid streamUri, keep it
-    if (track.streamUri && (track.streamUri.startsWith('http://') || track.streamUri.startsWith('https://'))) {
+    // 2. Stable direct stream preservation (for verified permanent direct endpoints like Archive.org)
+    if (
+      (provider === 'internet_archive' || provider === 'archiveorg' || provider === 'musopen') &&
+      track.streamUri &&
+      (track.streamUri.startsWith('http://') || track.streamUri.startsWith('https://'))
+    ) {
       return track;
     }
 
-    // 3. Intelligent fallback matching: search providers by "Title Artist"
-    if (track.title && track.title !== 'Unknown Title') {
+    // 3. Fallback matching ONLY for unmapped/local tracks without a known provider.
+    // Strictly validates title and artist to prevent silent audio substitution of unrelated songs.
+    if ((!provider || provider === 'local') && track.title && track.title !== 'Unknown Title') {
       try {
         const searchQuery = `${track.title} ${track.artist || ''}`.trim();
         const searchResults = await this.searchAll(searchQuery, {
@@ -330,22 +335,84 @@ export class ProviderService {
           signal
         });
 
-        // Find best playable match
-        const playableMatch = searchResults.tracks.find(t => t.streamUri && t.playbackType === 'full')
-          || searchResults.tracks.find(t => t.streamUri || t.previewUrl);
+        const normTargetTitle = this.normalizeTitle(track.title);
+        const normTargetArtist = this.normalizeArtist(track.artist || '');
 
-        if (playableMatch) {
+        const validMatch = searchResults.tracks.find(candidate => {
+          if (!candidate.streamUri && !candidate.previewUrl) return false;
+          const normCandidateTitle = this.normalizeTitle(candidate.title);
+          const normCandidateArtist = this.normalizeArtist(candidate.artist || '');
+
+          const titleMatches =
+            normCandidateTitle === normTargetTitle ||
+            normCandidateTitle.includes(normTargetTitle) ||
+            normTargetTitle.includes(normCandidateTitle);
+
+          const artistMatches =
+            !normTargetArtist ||
+            normCandidateArtist === normTargetArtist ||
+            normCandidateArtist.includes(normTargetArtist) ||
+            normTargetArtist.includes(normCandidateArtist);
+
+          return titleMatches && artistMatches;
+        });
+
+        if (validMatch) {
           return {
             ...track,
-            streamUri: playableMatch.streamUri || playableMatch.previewUrl,
-            artworkUrl: track.artworkUrl || playableMatch.artworkUrl,
-            durationMs: track.durationMs || playableMatch.durationMs,
-            playbackType: playableMatch.playbackType || 'full'
+            provider: validMatch.provider,
+            providerTrackId: validMatch.providerTrackId,
+            streamUri: validMatch.streamUri || validMatch.previewUrl,
+            artworkUrl: track.artworkUrl || validMatch.artworkUrl,
+            durationMs: track.durationMs || validMatch.durationMs,
+            playbackType: validMatch.playbackType || 'full'
           };
         }
       } catch (fallbackErr: any) {
         console.warn(`[ProviderService] Fallback search matching failed for "${track.title}":`, fallbackErr.message);
       }
+    }
+
+    return null;
+  }
+
+  /**
+   * Dedicated JioSaavn-only stream refresh for expired-stream recovery.
+   * Strictly preserves original track identity, title, artist, album, and provider.
+   * Resolves only via backend JioSaavn provider. Never performs searchAll or cross-provider fallback.
+   */
+  async refreshJioSaavnTrackStream(track: Track, signal?: AbortSignal): Promise<Track | null> {
+    if (!track) return null;
+
+    const provider = (track.provider || '').toLowerCase();
+    const isJioSaavn = provider === 'jiosaavn' || track.id.startsWith('jiosaavn:');
+    if (!isJioSaavn) {
+      return null;
+    }
+
+    const trackId = track.providerTrackId || track.id.replace(/^jiosaavn:/, '');
+    if (!trackId) return null;
+
+    try {
+      const fresh = await this.backendClient.getTrack('jiosaavn', trackId, signal);
+      if (
+        fresh?.streamUri &&
+        typeof fresh.streamUri === 'string' &&
+        (fresh.streamUri.startsWith('http://') || fresh.streamUri.startsWith('https://'))
+      ) {
+        return {
+          ...track,
+          provider: 'jiosaavn',
+          providerTrackId: fresh.providerTrackId || track.providerTrackId || trackId,
+          streamUri: fresh.streamUri,
+          artworkUrl: fresh.artworkUrl || track.artworkUrl,
+          durationMs: fresh.durationMs || track.durationMs,
+          playbackType: 'full'
+        };
+      }
+    } catch (err: any) {
+      if (err.name === 'AbortError') throw err;
+      console.warn(`[ProviderService] refreshJioSaavnTrackStream failed for ${track.id}:`, err.message);
     }
 
     return null;

@@ -42,6 +42,7 @@ import org.mockito.Mockito
 class LyricsComponentTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
 
     @Before
     fun setUp() {
@@ -50,6 +51,7 @@ class LyricsComponentTest {
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
@@ -133,7 +135,7 @@ class LyricsComponentTest {
             observeIsFavoriteUseCase = fakeObserveIsFavoriteUseCase(),
             settingsRepository = fakeSettingsRepository(),
             lyricsRepository = fakeRepo
-        )
+        ).also { viewModelStore.put("vm_state", it) }
 
         // Launch collectors to activate WhileSubscribed StateFlows
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -174,7 +176,7 @@ class LyricsComponentTest {
             observeIsFavoriteUseCase = fakeObserveIsFavoriteUseCase(),
             settingsRepository = fakeSettingsRepository(),
             lyricsRepository = fakeRepo
-        )
+        ).also { viewModelStore.put("vm_song_change", it) }
 
         val dummyUri: Uri = Mockito.mock(Uri::class.java)
         val testSong = Song(

@@ -146,4 +146,115 @@ describe('PlaybackLifecycle & Reliability', () => {
     expect(freshController.getState().currentTrack).toBeNull();
     freshController.destroy();
   });
+
+  it('recovery cannot interfere with a subsequent track', async () => {
+    const jioA: Track = {
+      id: 'jiosaavn:A',
+      provider: 'jiosaavn',
+      providerTrackId: 'A',
+      title: 'Song Alpha',
+      artist: 'Artist One',
+      album: 'Album A',
+      durationMs: 200000,
+      streamUri: 'https://example.com/streamA.mp3'
+    };
+    const jioB: Track = {
+      id: 'jiosaavn:B',
+      provider: 'jiosaavn',
+      providerTrackId: 'B',
+      title: 'Song Beta',
+      artist: 'Artist Two',
+      album: 'Album B',
+      durationMs: 250000,
+      streamUri: 'https://example.com/streamB.mp3'
+    };
+
+    let resolveRecovery: (t: Track) => void;
+    const recoveryPromise = new Promise<Track>((res) => { resolveRecovery = res; });
+    const mockResolver = vi.fn().mockReturnValue(recoveryPromise);
+    controller.setRecoveryResolver(mockResolver);
+
+    await controller.playTrack(jioA);
+    const errorPromise = (controller as any).handleError('Audio format or stream URL is not supported by this browser');
+
+    // User switches to track B before recovery resolves
+    await controller.playTrack(jioB);
+    expect(controller.getState().currentTrack?.id).toBe('jiosaavn:B');
+
+    // Late recovery resolves for track A
+    resolveRecovery!({
+      ...jioA,
+      streamUri: 'https://example.com/fresh-A.mp3'
+    });
+    await errorPromise;
+
+    // Track B must remain playing, track A recovery ignored
+    expect(controller.getState().currentTrack?.id).toBe('jiosaavn:B');
+  });
+
+  it('queue and controller state remain synchronized after recovery', async () => {
+    const jioA: Track = {
+      id: 'jiosaavn:A',
+      provider: 'jiosaavn',
+      providerTrackId: 'A',
+      title: 'Song Alpha',
+      artist: 'Artist One',
+      album: 'Album A',
+      durationMs: 200000,
+      streamUri: 'https://example.com/streamA.mp3'
+    };
+    const refreshedA = {
+      ...jioA,
+      streamUri: 'https://example.com/refreshedA.mp3'
+    };
+    controller.setRecoveryResolver(vi.fn().mockResolvedValue(refreshedA));
+
+    await controller.playTrack(jioA, [jioA, trackB]);
+    await (controller as any).handleError('Audio format or stream URL is not supported by this browser');
+
+    // Both controller state and QueueManager must be updated to refreshed stream
+    expect(controller.getState().currentTrack?.streamUri).toBe('https://example.com/refreshedA.mp3');
+    expect((controller as any).queueManager.getCurrentTrack()?.streamUri).toBe('https://example.com/refreshedA.mp3');
+  });
+
+  it('background preload results cannot overwrite a newer selection', async () => {
+    const audioEngine = (controller as any).audioEngine;
+    const preloadSpy = vi.spyOn(audioEngine, 'preloadTrack');
+
+    let resolvePreloadTrackB: (t: Track) => void;
+    const slowPreloadPromise = new Promise<Track>((res) => { resolvePreloadTrackB = res; });
+
+    const slowResolver = vi.fn().mockImplementation((track: Track) => {
+      if (track.id === 'track:B') return slowPreloadPromise;
+      return Promise.resolve(track);
+    });
+
+    const trackC: Track = {
+      id: 'track:C',
+      title: 'Song Gamma',
+      artist: 'Artist Three',
+      album: 'Album C',
+      durationMs: 180000,
+      streamUri: 'https://example.com/streamC.mp3'
+    };
+
+    controller.setTrackResolver(slowResolver);
+
+    // Track B without streamUri so preload triggers slowResolver
+    const trackBNoStream = { ...trackB };
+    delete trackBNoStream.streamUri;
+
+    await controller.playTrack(trackA, [trackA, trackBNoStream, trackC]);
+
+    // Fast-forward user actions: user skips to Track C before Track B finishes preloading
+    await controller.playTrack(trackC, [trackC]);
+    preloadSpy.mockClear();
+
+    // Now slow preload for track B resolves in background
+    resolvePreloadTrackB!({ ...trackBNoStream, streamUri: 'https://example.com/resolvedB.mp3' });
+    await new Promise(r => setTimeout(r, 10));
+
+    // Must NOT have preloaded the stale track B stream
+    expect(preloadSpy).not.toHaveBeenCalledWith('https://example.com/resolvedB.mp3');
+  });
 });

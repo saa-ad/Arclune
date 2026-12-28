@@ -28,19 +28,9 @@ object ProviderTransparency {
             capabilities = "Search · Streaming · Downloads"
         ),
         ProviderInfo(
-            id = "jamendo",
-            name = "Jamendo",
-            capabilities = "Search · Streaming · Authorized downloads"
-        ),
-        ProviderInfo(
             id = "itunes",
             name = "Apple iTunes Search",
             capabilities = "Search · Metadata · 30-second previews"
-        ),
-        ProviderInfo(
-            id = "internet_archive",
-            name = "Internet Archive",
-            capabilities = "Search · Streaming where available"
         ),
         ProviderInfo(
             id = "musopen",
@@ -68,9 +58,14 @@ object ProviderTransparency {
             capabilities = "Search · Streaming · Free catalog playback"
         ),
         ProviderInfo(
+            id = "ytm",
+            name = "YouTube Music",
+            capabilities = "Search · Catalogue metadata · Streaming & offline downloads where non-DRM streams are available"
+        ),
+        ProviderInfo(
             id = "lyrics",
             name = "Lyrics services",
-            capabilities = "Lyrics retrieval (LRCLIB, AMLL, NetEase, QQ Music, KuGou, JioSaavn, Jamendo, Lyrics.ovh, YouTube Music)"
+            capabilities = "Lyrics retrieval (LRCLIB, AMLL, NetEase, QQ Music, KuGou, JioSaavn, Lyrics.ovh, YouTube Music)"
         ),
         ProviderInfo(
             id = "device",

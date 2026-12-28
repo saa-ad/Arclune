@@ -22,10 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -55,7 +55,7 @@ import com.arclune.domain.model.TopArtistItem
 import com.arclune.domain.model.TopPlaylistItem
 import com.arclune.domain.model.TopSongItem
 import com.arclune.ui.components.ArcluneHaptics
-import com.arclune.ui.components.crimsonPress
+import com.arclune.ui.components.arclunePress
 import com.arclune.ui.theme.ArcluneTheme
 
 /**
@@ -228,7 +228,8 @@ fun TopArtistsPodium(
 fun TopPlaylistsPodium(
     playlists: List<TopPlaylistItem>,
     onPlaylistClick: (TopPlaylistItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playlistCoversById: Map<Long, List<String>> = emptyMap()
 ) {
     if (playlists.isEmpty()) return
 
@@ -242,9 +243,9 @@ fun TopPlaylistsPodium(
             rank = 2,
             pedestalHeight = 64.dp,
             title = rank2?.playlistName,
-            subtitle = rank2?.let { "${it.playCount} plays" },
-            artworkUri = rank2?.coverPath,
-            defaultIcon = Icons.Outlined.QueueMusic,
+            subtitle = rank2?.let { formatPlaylistSubtitle(it.playCount) },
+            artworkUri = rank2?.coverPath ?: rank2?.let { playlistCoversById[it.playlistId]?.firstOrNull() },
+            defaultIcon = Icons.AutoMirrored.Outlined.QueueMusic,
             playCount = rank2?.playCount,
             durationMs = rank2?.totalListenedMs,
             onClick = rank2?.let { { onPlaylistClick(it) } },
@@ -258,9 +259,9 @@ fun TopPlaylistsPodium(
             rank = 1,
             pedestalHeight = 92.dp,
             title = rank1?.playlistName,
-            subtitle = rank1?.let { "${it.playCount} plays" },
-            artworkUri = rank1?.coverPath,
-            defaultIcon = Icons.Outlined.QueueMusic,
+            subtitle = rank1?.let { formatPlaylistSubtitle(it.playCount) },
+            artworkUri = rank1?.coverPath ?: rank1?.let { playlistCoversById[it.playlistId]?.firstOrNull() },
+            defaultIcon = Icons.AutoMirrored.Outlined.QueueMusic,
             playCount = rank1?.playCount,
             durationMs = rank1?.totalListenedMs,
             isFirstPlace = true,
@@ -275,9 +276,9 @@ fun TopPlaylistsPodium(
             rank = 3,
             pedestalHeight = 44.dp,
             title = rank3?.playlistName,
-            subtitle = rank3?.let { "${it.playCount} plays" },
-            artworkUri = rank3?.coverPath,
-            defaultIcon = Icons.Outlined.QueueMusic,
+            subtitle = rank3?.let { formatPlaylistSubtitle(it.playCount) },
+            artworkUri = rank3?.coverPath ?: rank3?.let { playlistCoversById[it.playlistId]?.firstOrNull() },
+            defaultIcon = Icons.AutoMirrored.Outlined.QueueMusic,
             playCount = rank3?.playCount,
             durationMs = rank3?.totalListenedMs,
             onClick = rank3?.let { { onPlaylistClick(it) } },
@@ -285,6 +286,9 @@ fun TopPlaylistsPodium(
         )
     }
 }
+
+private fun formatPlaylistSubtitle(playCount: Int): String =
+    if (playCount == 1) "1 play" else "$playCount plays"
 
 @Composable
 private fun PodiumStep(
@@ -320,7 +324,7 @@ private fun PodiumStep(
                     .then(
                         if (onClick != null) {
                             Modifier
-                                .crimsonPress(interactionSource = interactionSource, pressedScale = 0.96f)
+                                .arclunePress(interactionSource = interactionSource, pressedScale = 0.96f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(
                                     interactionSource = interactionSource,

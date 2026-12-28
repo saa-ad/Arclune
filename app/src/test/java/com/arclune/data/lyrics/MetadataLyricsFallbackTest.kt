@@ -383,7 +383,6 @@ class MetadataLyricsFallbackTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = null,
-            jamendoLyricsProvider = null,
             youTubeMusicSearchLyricsProvider = fakeYtm,
             ovhLyricsProvider = fakeOvh,
             lyricsDao = fakeDao,
@@ -418,7 +417,6 @@ class MetadataLyricsFallbackTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = null,
-            jamendoLyricsProvider = null,
             youTubeMusicSearchLyricsProvider = fakeYtm,
             ovhLyricsProvider = fakeOvh,
             lyricsDao = fakeDao,
@@ -448,7 +446,6 @@ class MetadataLyricsFallbackTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = null,
-            jamendoLyricsProvider = null,
             youTubeMusicSearchLyricsProvider = fakeYtm,
             ovhLyricsProvider = fakeOvh,
             lyricsDao = fakeDao,
@@ -483,7 +480,6 @@ class MetadataLyricsFallbackTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = null,
-            jamendoLyricsProvider = null,
             youTubeMusicSearchLyricsProvider = fakeYtm,
             ovhLyricsProvider = fakeOvh,
             lyricsDao = fakeDao,
@@ -513,7 +509,6 @@ class MetadataLyricsFallbackTest {
         val repo = LyricsRepositoryImpl(
             lrcLibLyricsProvider = fakeLrcLib,
             jioSaavnLyricsProvider = null,
-            jamendoLyricsProvider = null,
             youTubeMusicSearchLyricsProvider = fakeYtm,
             ovhLyricsProvider = fakeOvh,
             lyricsDao = fakeDao,

@@ -116,10 +116,11 @@ describe('Phase 8.7 — Part B & D: Stream URL Expiry & Playback Engine Stress S
     expect(controller.getState().status).toBe('playing');
   });
 
-  // 2. Stream recovery on audio error while playing
+  // 2. Stream recovery on audio error while playing (JioSaavn)
   it('2. recovers seamlessly when stream URL fails or expires during playback', async () => {
     const expiredTrack: Track = {
-      id: 'track:expired',
+      id: 'jiosaavn:expired',
+      provider: 'jiosaavn',
       title: 'Expiring Song',
       artist: 'Band',
       album: 'Album',
@@ -134,7 +135,7 @@ describe('Phase 8.7 — Part B & D: Stream URL Expiry & Playback Engine Stress S
       playbackType: 'full'
     });
 
-    controller.setTrackResolver(resolver);
+    controller.setRecoveryResolver(resolver);
     await controller.playTrack(expiredTrack);
 
     // Simulate playback progressed to 45 seconds
@@ -152,7 +153,8 @@ describe('Phase 8.7 — Part B & D: Stream URL Expiry & Playback Engine Stress S
   // 3. Bounded retries: does not enter infinite loop if refreshed stream also fails
   it('3. bounds retries to avoid infinite loops on permanently broken streams', async () => {
     const brokenTrack: Track = {
-      id: 'track:dead',
+      id: 'jiosaavn:dead',
+      provider: 'jiosaavn',
       title: 'Permanently Broken Stream',
       artist: 'Band',
       album: 'Album',
@@ -165,7 +167,7 @@ describe('Phase 8.7 — Part B & D: Stream URL Expiry & Playback Engine Stress S
       streamUri: 'https://cdn.example.com/still-dead.mp3'
     });
 
-    controller.setTrackResolver(resolver);
+    controller.setRecoveryResolver(resolver);
     await controller.playTrack(brokenTrack);
 
     // First error: attempts recovery

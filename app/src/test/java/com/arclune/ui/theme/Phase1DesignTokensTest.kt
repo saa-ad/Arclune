@@ -1,6 +1,7 @@
 package com.arclune.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
@@ -97,6 +98,92 @@ class Phase1DesignTokensTest {
         assertThat(ArcluneThemeVariant.fromPersisted("crimson")).isEqualTo(ArcluneThemeVariant.CRIMSON)
         assertThat(ArcluneThemeVariant.fromPersisted(null)).isEqualTo(ArcluneThemeVariant.CRIMSON)
         assertThat(ArcluneThemeVariant.fromPersisted("unknown_variant")).isEqualTo(ArcluneThemeVariant.CRIMSON)
+    }
+
+    @Test
+    fun p1_005_semanticTokenAccessorsMapToAuthoritativeCrimson() {
+        val scheme = ArcluneColorScheme.getScheme(ArcluneThemeVariant.CRIMSON, isDark = true)
+
+        // Brand & Interactive
+        assertThat(scheme.brandPrimary).isEqualTo(Color(0xFFC2183A))
+        assertThat(scheme.brandAccent).isEqualTo(Color(0xFFD82246))
+        assertThat(scheme.brandContainer).isEqualTo(Color(0xFF4A0B17))
+        assertThat(scheme.brandPeak).isEqualTo(Color(0xFFFF758F))
+        assertThat(scheme.brandGlow).isEqualTo(Color(0xFFC2183A))
+
+        // Surfaces
+        assertThat(scheme.surfaceBase).isEqualTo(Color(0xFF121113))
+        assertThat(scheme.surfaceSecondary).isEqualTo(Color(0xFF18171A))
+        assertThat(scheme.surfaceElevated).isEqualTo(Color(0xFF201E22))
+        assertThat(scheme.surfaceCard).isEqualTo(Color(0xFF28262B))
+        assertThat(scheme.surfaceGlass).isEqualTo(scheme.frostedGlass)
+
+        // Borders
+        assertThat(scheme.borderHairline).isEqualTo(Color(0xFF3A2228))
+        assertThat(scheme.borderStructural).isEqualTo(Color(0xFF2D2B30))
+        assertThat(scheme.borderGlass).isEqualTo(scheme.frostedBorder)
+
+        // Content
+        assertThat(scheme.contentPrimary).isEqualTo(Color(0xFFF7F2F3))
+        assertThat(scheme.contentSecondary).isEqualTo(Color(0xFFBDB2B4))
+        assertThat(scheme.contentMuted).isEqualTo(Color(0xFF8E8285))
+
+        // Semantic Shapes
+        val shapes = ArcluneShapes()
+        assertThat(shapes.cardShape).isEqualTo(shapes.medium)
+        assertThat(shapes.modalShape).isEqualTo(shapes.large)
+        assertThat(shapes.sheetShape).isEqualTo(shapes.extraLarge)
+        assertThat(shapes.pillShape).isEqualTo(shapes.pill)
+    }
+
+    @Test
+    fun p1_006_shadowTokensDefaultsAndVariantResolution() {
+        val standard = ArcluneShadowTokens()
+        assertThat(standard.cardElevation).isEqualTo(4.dp)
+        assertThat(standard.modalElevation).isEqualTo(16.dp)
+        assertThat(standard.dialogElevation).isEqualTo(24.dp)
+        assertThat(standard.glowRadius).isEqualTo(24.dp)
+
+        // ArcluneShadowTokens.None must zero all four elevation properties
+        val none = ArcluneShadowTokens.None
+        assertThat(none.cardElevation).isEqualTo(0.dp)
+        assertThat(none.modalElevation).isEqualTo(0.dp)
+        assertThat(none.dialogElevation).isEqualTo(0.dp)
+        assertThat(none.glowRadius).isEqualTo(0.dp)
+
+        // Sketch default resolution gives None
+        val sketchResolved = ArcluneShadowTokens.forVariant(ArcluneThemeVariant.SKETCH)
+        assertThat(sketchResolved).isEqualTo(ArcluneShadowTokens.None)
+
+        // Standard themes give standard shadow defaults
+        assertThat(ArcluneShadowTokens.forVariant(ArcluneThemeVariant.CRIMSON)).isEqualTo(standard)
+        assertThat(ArcluneShadowTokens.forVariant(ArcluneThemeVariant.AERO)).isEqualTo(standard)
+        assertThat(ArcluneShadowTokens.forVariant(ArcluneThemeVariant.MIDNIGHT)).isEqualTo(standard)
+
+        // Explicit caller override is never silently replaced by variant defaults
+        val custom = ArcluneShadowTokens(cardElevation = 8.dp, glowRadius = 32.dp)
+        assertThat(ArcluneShadowTokens.forVariant(ArcluneThemeVariant.SKETCH, custom)).isEqualTo(custom)
+        assertThat(ArcluneShadowTokens.forVariant(ArcluneThemeVariant.CRIMSON, custom)).isEqualTo(custom)
+    }
+
+    @Test
+    fun p1_007_componentTokensDefaultsAndOverride() {
+        val defaultTokens = ArcluneComponentTokens()
+        assertThat(defaultTokens.miniPlayerHeight).isEqualTo(72.dp)
+        assertThat(defaultTokens.bottomBarHeight).isEqualTo(72.dp)
+        assertThat(defaultTokens.playerArtworkCornerRadius).isEqualTo(20.dp)
+        assertThat(defaultTokens.miniPlayerArtworkSize).isEqualTo(56.dp)
+        assertThat(defaultTokens.trackRowHeight).isEqualTo(56.dp)
+
+        // Custom override behavior
+        val customTokens = defaultTokens.copy(
+            miniPlayerHeight = 80.dp,
+            trackRowHeight = 64.dp
+        )
+        assertThat(customTokens.miniPlayerHeight).isEqualTo(80.dp)
+        assertThat(customTokens.trackRowHeight).isEqualTo(64.dp)
+        assertThat(customTokens.bottomBarHeight).isEqualTo(72.dp)
+        assertThat(customTokens.miniPlayerArtworkSize).isEqualTo(56.dp)
     }
 
     /**

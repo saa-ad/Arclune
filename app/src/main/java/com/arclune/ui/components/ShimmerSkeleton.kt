@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,7 +61,7 @@ fun Modifier.crimsonShimmer(
             .background(baseColor)
     } else {
         val transition = rememberInfiniteTransition(label = "CrimsonShimmerTransition")
-        val translateAnim by transition.animateFloat(
+        val translateAnimState = transition.animateFloat(
             initialValue = 0f,
             targetValue = 1200f,
             animationSpec = infiniteRepeatable(
@@ -73,19 +74,18 @@ fun Modifier.crimsonShimmer(
             label = "CrimsonShimmerTranslate"
         )
 
-        val brush = Brush.linearGradient(
-            colors = listOf(
-                baseColor,
-                highlightColor,
-                baseColor
-            ),
-            start = Offset(translateAnim - 400f, translateAnim - 400f),
-            end = Offset(translateAnim, translateAnim)
-        )
-
         this
             .clip(shape)
-            .background(brush)
+            .drawBehind {
+                val translate = translateAnimState.value
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(baseColor, highlightColor, baseColor),
+                        start = Offset(translate - 400f, translate - 400f),
+                        end = Offset(translate, translate)
+                    )
+                )
+            }
     }
 }
 
@@ -223,41 +223,91 @@ fun ShelfSkeleton(
 }
 
 /**
- * Editorial skeleton for HomeScreen: section headers + album shelves + song list.
+ * Editorial skeleton for HomeScreen: opening greeting + Jump Back In grid +
+ * Featured Spotlight hero + horizontal shelf + track list.
  */
 @Composable
 fun HomeScreenSkeleton(
     modifier: Modifier = Modifier,
     isReducedMotion: Boolean = ArcluneTheme.isReducedMotion
 ) {
+    val horizontalPadding = ArcluneTheme.adaptiveLayout.horizontalPadding
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp)
+            .padding(vertical = 8.dp)
             .semantics { contentDescription = "Loading home feed" },
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Section 1 Header
+        // Greeting line skeleton
         Box(
             modifier = Modifier
-                .padding(horizontal = ArcluneTheme.spacing.medium)
-                .width(130.dp)
-                .height(16.dp)
-                .crimsonShimmer(isReducedMotion = isReducedMotion, shape = RoundedCornerShape(4.dp))
+                .padding(horizontal = horizontalPadding)
+                .width(190.dp)
+                .height(28.dp)
+                .crimsonShimmer(isReducedMotion = isReducedMotion, shape = RoundedCornerShape(6.dp))
         )
-        // Shelf 1
-        ShelfSkeleton(count = 4, cardWidth = 140.dp, isReducedMotion = isReducedMotion)
 
-        // Section 2 Header
+        // Jump Back In 2x2 compact grid skeleton
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            repeat(2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    repeat(2) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(60.dp)
+                                .crimsonShimmer(
+                                    isReducedMotion = isReducedMotion,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Featured Spotlight hero skeleton
         Box(
             modifier = Modifier
-                .padding(horizontal = ArcluneTheme.spacing.medium)
-                .width(110.dp)
-                .height(16.dp)
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding)
+                .height(216.dp)
+                .crimsonShimmer(isReducedMotion = isReducedMotion, shape = RoundedCornerShape(20.dp))
+        )
+
+        // Playlists / Albums shelf header + rail
+        Box(
+            modifier = Modifier
+                .padding(horizontal = horizontalPadding)
+                .width(140.dp)
+                .height(18.dp)
                 .crimsonShimmer(isReducedMotion = isReducedMotion, shape = RoundedCornerShape(4.dp))
         )
-        // Song List Skeleton
-        SongListSkeleton(count = 5, isReducedMotion = isReducedMotion)
+        ShelfSkeleton(
+            count = 4,
+            cardWidth = 144.dp,
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            isReducedMotion = isReducedMotion
+        )
+
+        // Recently Added list skeleton
+        Box(
+            modifier = Modifier
+                .padding(horizontal = horizontalPadding)
+                .width(130.dp)
+                .height(18.dp)
+                .crimsonShimmer(isReducedMotion = isReducedMotion, shape = RoundedCornerShape(4.dp))
+        )
+        SongListSkeleton(count = 4, isReducedMotion = isReducedMotion)
     }
 }
 

@@ -153,4 +153,106 @@ class JioSaavnNativeProviderTest {
         assertThat(streamUrlResult).isInstanceOf(Result.Success::class.java)
         assertThat((streamUrlResult as Result.Success).data).isEqualTo(track.streamUri)
     }
+
+    @Test
+    fun search_extractsOptionalAlbumArtistLanguageAndOrderingMetadata() = runTest {
+        val sampleResponse = """
+            {
+              "total": 1,
+              "results": [
+                {
+                  "id": "js_meta_1",
+                  "title": "Safar",
+                  "language": "hindi",
+                  "year": "2023",
+                  "image": "https://c.saavncdn.com/111/cover-150x150.jpg",
+                  "more_info": {
+                    "album": "Musafir",
+                    "album_id": "alb_9988",
+                    "duration": "240",
+                    "release_date": "2023-11-10",
+                    "track_number": "3",
+                    "genre": "Indie",
+                    "320kbps": "false",
+                    "artistMap": {
+                      "primary_artists": [
+                        { "id": "art_501", "name": "Kaavish" }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(sampleResponse))
+
+        val result = provider.search("Safar", 5) as Result.Success
+        val track = result.data.single()
+
+        assertThat(track.providerAlbumId).isEqualTo("alb_9988")
+        assertThat(track.providerArtistId).isEqualTo("art_501")
+        assertThat(track.language).isEqualTo("hindi")
+        assertThat(track.releaseDate).isEqualTo("2023-11-10")
+        assertThat(track.trackNumber).isEqualTo(3)
+        assertThat(track.genres).containsExactly("Indie")
+        assertThat(track.extra["album_id"]).isEqualTo("alb_9988")
+        assertThat(track.extra["artist_id"]).isEqualTo("art_501")
+        assertThat(track.extra["language"]).isEqualTo("hindi")
+        assertThat(track.extra["track_number"]).isEqualTo("3")
+    }
+
+    @Test
+    fun mapToProviderTrack_handlesNullAndMissingOptionalMetadataSafely() {
+        val rawJson = gson.fromJson(
+            """
+            {
+              "id": "js_sparse_1",
+              "title": "Sparse Track",
+              "language": null,
+              "year": null,
+              "more_info": {
+                "album_id": null,
+                "track_number": "abc",
+                "duration": "90",
+                "artistMap": {
+                  "primary_artists": [
+                    { "id": null, "name": "Solo Artist" }
+                  ]
+                }
+              }
+            }
+            """.trimIndent(),
+            com.google.gson.JsonObject::class.java
+        )
+
+        val track = provider.mapToProviderTrack(rawJson)!!
+        assertThat(track.providerTrackId).isEqualTo("js_sparse_1")
+        assertThat(track.artist).isEqualTo("Solo Artist")
+        assertThat(track.providerAlbumId).isNull()
+        assertThat(track.providerArtistId).isNull()
+        assertThat(track.language).isNull()
+        assertThat(track.releaseDate).isNull()
+        assertThat(track.trackNumber).isEqualTo(0)
+        assertThat(track.genres).isEmpty()
+    }
+
+    @Test
+    fun catalogBrowse_remainsExplicitlyUnsupportedUntilEndpointFixturesVerified() = runTest {
+        assertThat(
+            com.arclune.domain.catalog.CatalogCapabilitySupport.searchAlbumsOrUnsupported(
+                provider, "jiosaavn", "Safar"
+            )
+        ).isEqualTo(com.arclune.domain.catalog.CatalogResult.Unsupported("jiosaavn", "searchAlbums"))
+        assertThat(
+            com.arclune.domain.catalog.CatalogCapabilitySupport.getAlbumOrUnsupported(
+                provider, "jiosaavn", "alb_9988"
+            )
+        ).isEqualTo(com.arclune.domain.catalog.CatalogResult.Unsupported("jiosaavn", "getAlbum"))
+        assertThat(
+            com.arclune.domain.catalog.CatalogCapabilitySupport.getArtistOrUnsupported(
+                provider, "jiosaavn", "art_501"
+            )
+        ).isEqualTo(com.arclune.domain.catalog.CatalogResult.Unsupported("jiosaavn", "getArtist"))
+    }
 }

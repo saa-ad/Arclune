@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arclune.core.model.MediaId
 import com.arclune.domain.model.Playlist
+import com.arclune.domain.repository.BookmarksRepository
 import com.arclune.domain.usecase.AddSongToPlaylistUseCase
 import com.arclune.domain.usecase.CreatePlaylistUseCase
 import com.arclune.domain.usecase.DeletePlaylistUseCase
@@ -37,14 +38,49 @@ data class PlaylistsUiState(
 )
 
 @HiltViewModel
-class PlaylistsViewModel @Inject constructor(
+class PlaylistsViewModel internal constructor(
     private val getPlaylistsUseCase: GetPlaylistsUseCase,
     private val createPlaylistUseCase: CreatePlaylistUseCase,
     private val renamePlaylistUseCase: RenamePlaylistUseCase,
     private val deletePlaylistUseCase: DeletePlaylistUseCase,
     private val getPlaylistSongsUseCase: GetPlaylistSongsUseCase,
-    private val setPlaylistCoverUseCase: SetPlaylistCoverUseCase
+    private val setPlaylistCoverUseCase: SetPlaylistCoverUseCase,
+    private val bookmarksRepository: BookmarksRepository? = null,
+    @Suppress("UNUSED_PARAMETER") marker: Unit = Unit
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        getPlaylistsUseCase: GetPlaylistsUseCase,
+        createPlaylistUseCase: CreatePlaylistUseCase,
+        renamePlaylistUseCase: RenamePlaylistUseCase,
+        deletePlaylistUseCase: DeletePlaylistUseCase,
+        getPlaylistSongsUseCase: GetPlaylistSongsUseCase,
+        setPlaylistCoverUseCase: SetPlaylistCoverUseCase,
+        bookmarksRepository: BookmarksRepository
+    ) : this(
+        getPlaylistsUseCase = getPlaylistsUseCase,
+        createPlaylistUseCase = createPlaylistUseCase,
+        renamePlaylistUseCase = renamePlaylistUseCase,
+        deletePlaylistUseCase = deletePlaylistUseCase,
+        getPlaylistSongsUseCase = getPlaylistSongsUseCase,
+        setPlaylistCoverUseCase = setPlaylistCoverUseCase,
+        bookmarksRepository = bookmarksRepository as BookmarksRepository?,
+        marker = Unit
+    )
+
+    fun observeIsPlaylistBookmarked(playlistId: Long): kotlinx.coroutines.flow.Flow<Boolean> =
+        bookmarksRepository?.observeIsPlaylistBookmarked(playlistId) ?: flowOf(false)
+
+    fun toggleBookmarkPlaylist(playlist: Playlist) {
+        val repo = bookmarksRepository ?: return
+        viewModelScope.launch {
+            try {
+                val fallbackArt = covers.value[playlist.id]?.firstOrNull()?.toString()
+                repo.togglePlaylistBookmark(playlist, fallbackArtworkUrl = fallbackArt)
+            } catch (_: Exception) {}
+        }
+    }
 
     private val _uiState = MutableStateFlow(PlaylistsUiState())
     val uiState: StateFlow<PlaylistsUiState> = _uiState.asStateFlow()

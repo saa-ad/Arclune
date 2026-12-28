@@ -8,11 +8,16 @@ export interface StorageStatus {
   warning?: string;
 }
 
-export interface StoredTrack extends Track {
+/**
+ * Persistent track representation that omits ephemeral transport URIs (streamUri).
+ */
+export type PersistentTrack = Omit<Track, 'streamUri'>;
+
+export interface StoredTrack extends PersistentTrack {
   addedAt: number;
 }
 
-export interface HistoryTrack extends Track {
+export interface HistoryTrack extends PersistentTrack {
   playedAt: number;
 }
 
@@ -26,7 +31,7 @@ export interface StoredPlaylist {
   isCurated?: boolean;
   createdAt: number;
   updatedAt: number;
-  tracks: Track[];
+  tracks: PersistentTrack[];
 }
 
 export interface StoredSettings {

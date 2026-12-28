@@ -17,9 +17,6 @@ android {
         val file = rootProject.file("local.properties")
         if (file.exists()) file.inputStream().use { load(it) }
     }
-    val jamendoClientId =
-        (localProperties.getProperty("jamendoClientId")?.trim()?.takeIf { it.isNotBlank() })
-            ?: "YOUR_JAMENDO_CLIENT_ID"
     val openverseClientId =
         (localProperties.getProperty("openverseClientId")?.trim()?.takeIf { it.isNotBlank() })
             ?: ""
@@ -35,7 +32,6 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "2.0.0"
-        buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
         buildConfigField("String", "OPENVERSE_CLIENT_ID", "\"$openverseClientId\"")
         buildConfigField("String", "OPENVERSE_CLIENT_SECRET", "\"$openverseClientSecret\"")
 
@@ -172,7 +168,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material3:material3-window-size-class")
     implementation("androidx.compose.material:material-icons-extended")
 
     // Navigation
@@ -185,6 +180,7 @@ dependencies {
     val media3Version = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")

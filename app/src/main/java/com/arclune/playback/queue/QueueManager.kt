@@ -106,15 +106,20 @@ class QueueManager @Inject constructor() {
         prevSong
     }
 
-    fun getUpcomingTracks(count: Int = 3): List<Song> = synchronized(lock) {
+    fun getUpcomingTracks(count: Int = 3, repeatMode: RepeatMode = RepeatMode.OFF): List<Song> = synchronized(lock) {
         val list = shuffleCycleManager.currentQueue
         val cur = shuffleCycleManager.currentIndex
-        if (list.isEmpty() || cur < 0 || cur >= list.size) return emptyList()
+        if (list.isEmpty() || cur !in list.indices) return emptyList()
         val upcoming = mutableListOf<Song>()
         for (i in 1..count) {
             val idx = cur + i
             if (idx < list.size) {
                 upcoming.add(list[idx])
+            } else if (repeatMode == RepeatMode.REPEAT_ALL && list.size > 1) {
+                val wrappedIdx = idx % list.size
+                if (wrappedIdx != cur && upcoming.none { it.id == list[wrappedIdx].id }) {
+                    upcoming.add(list[wrappedIdx])
+                }
             }
         }
         upcoming
@@ -124,6 +129,13 @@ class QueueManager @Inject constructor() {
         synchronized(lock) {
             shuffleCycleManager.clear()
             _queueFlow.value = emptyList()
+        }
+    }
+
+    fun updateResolvedSongsInPlace(resolvedSongs: List<Song>) {
+        synchronized(lock) {
+            shuffleCycleManager.updateResolvedSongsInPlace(resolvedSongs)
+            _queueFlow.value = shuffleCycleManager.currentQueue
         }
     }
 }

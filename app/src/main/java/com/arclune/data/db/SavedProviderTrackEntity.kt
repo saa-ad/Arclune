@@ -31,5 +31,10 @@ data class SavedProviderTrackEntity(
     val releaseDate: String? = null,
     val licenseUrl: String? = null,
     val extraMetadata: String = "", // JSON map for capability resolution
-    val savedAt: Long = System.currentTimeMillis()
+    val savedAt: Long = System.currentTimeMillis(),
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val language: String? = null,
+    val providerAlbumId: String? = null,
+    val providerArtistId: String? = null
 )

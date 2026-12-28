@@ -350,6 +350,7 @@ fun AeroButton(
 
 /**
  * AeroIconButton: Glossy circular button for media controls and navigation.
+ * Delegates to theme-aware [ArcluneIconButton] with guaranteed 48dp bounds.
  */
 @Composable
 fun AeroIconButton(
@@ -363,83 +364,17 @@ fun AeroIconButton(
     isPrimary: Boolean = false,
     enabled: Boolean = true
 ) {
-    val isDark = ArcluneTheme.config.darkTheme
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.92f else 1f,
-        animationSpec = tween(durationMillis = 100),
-        label = "aeroIconBtnScale"
+    ArcluneIconButton(
+        onClick = onClick,
+        icon = icon,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        variant = if (isPrimary) IconButtonVariant.HERO_PRIMARY else IconButtonVariant.STANDARD,
+        customButtonSize = size,
+        customIconSize = iconSize,
+        tint = tint,
+        enabled = enabled
     )
-
-    val backgroundBrush = if (isPrimary) {
-        Brush.verticalGradient(listOf(AeroFreshGreen, AeroLeafGreen))
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                if (isDark) Color(0x401AA6C8) else Color(0xEEFFFFFF),
-                if (isDark) Color(0x20111822) else Color(0xD9E9FAFF)
-            )
-        )
-    }
-
-    val resolvedTint = tint ?: if (isPrimary) {
-        Color.White
-    } else {
-        if (isDark) AeroAqua else AeroDeepSky
-    }
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = if (enabled) 1f else 0.4f
-            }
-            .shadow(
-                elevation = if (isPrimary) 6.dp else 2.dp,
-                shape = CircleShape,
-                ambientColor = AeroAqua.copy(alpha = 0.3f),
-                spotColor = AeroDeepSky.copy(alpha = 0.4f)
-            )
-            .clip(CircleShape)
-            .background(backgroundBrush)
-            .border(
-                1.dp,
-                if (isPrimary) Color(0x80FFFFFF) else if (isDark) AeroDarkBorderStrong else AeroGlassBorder,
-                CircleShape
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                onClick = onClick
-            )
-            .drawWithContent {
-                drawContent()
-                // Gloss highlight
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (isPrimary) 0.5f else 0.35f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = this.size.height * 0.5f
-                    ),
-                    radius = this.size.minDimension / 2f
-                )
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = resolvedTint,
-            modifier = Modifier.size(iconSize)
-        )
-    }
 }
 
 /**
@@ -613,6 +548,7 @@ fun AeroSearchBar(
 
 /**
  * AeroSeekBar: Thin glowing seek bar (Section 4 & Section 7).
+ * Delegates to theme-aware [ArcluneSeekBar] with guaranteed 48dp bounds.
  */
 @Composable
 fun AeroSeekBar(
@@ -623,100 +559,14 @@ fun AeroSeekBar(
     modifier: Modifier = Modifier,
     contentDescriptionText: String? = null
 ) {
-    val isDark = ArcluneTheme.config.darkTheme
-    val safeFraction = fraction.coerceIn(0f, 1f)
-    var barWidthPx by remember { mutableIntStateOf(0) }
-    val thumbDiameter = 14.dp
-    val trackHeight = 4.dp
-    val density = androidx.compose.ui.platform.LocalDensity.current
-
-    val currentOnSeekStart by rememberUpdatedState(onSeekStart)
-    val currentOnSeek by rememberUpdatedState(onSeek)
-    val currentOnSeekEnd by rememberUpdatedState(onSeekEnd)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(28.dp)
-            .onSizeChanged { barWidthPx = it.width }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    val widthPx = if (size.width > 0) size.width.toFloat() else if (barWidthPx > 0) barWidthPx.toFloat() else 1f
-                    fun calcFraction(x: Float): Float = (x / widthPx).coerceIn(0f, 1f)
-
-                    var currentFraction = calcFraction(down.position.x)
-                    currentOnSeekStart()
-                    currentOnSeek(currentFraction)
-
-                    var completed = false
-                    try {
-                        val pointerId = down.id
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == pointerId }
-                            if (change == null || !change.pressed) {
-                                change?.consume()
-                                completed = true
-                                currentOnSeekEnd(currentFraction)
-                                break
-                            }
-                            change.consume()
-                            currentFraction = calcFraction(change.position.x)
-                            currentOnSeek(currentFraction)
-                        }
-                    } finally {
-                        if (!completed) {
-                            currentOnSeekEnd(currentFraction)
-                        }
-                    }
-                }
-            }
-            .semantics {
-                if (contentDescriptionText != null) contentDescription = contentDescriptionText
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        // Inactive background track
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(trackHeight)
-                .clip(RoundedCornerShape(trackHeight))
-                .background(if (isDark) Color(0x3339D6D0) else Color(0x33168DCC))
-        )
-        // Active glowing progress track (Aqua -> DeepSky -> FreshGreen)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(safeFraction)
-                .height(trackHeight)
-                .clip(RoundedCornerShape(trackHeight))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            AeroDeepSky,
-                            AeroAqua,
-                            AeroFreshGreen
-                        )
-                    )
-                )
-        )
-        // Glossy thumb
-        val thumbPx = with(density) { thumbDiameter.toPx() }
-        val travel = (barWidthPx - thumbPx).coerceAtLeast(0f)
-        val xOffset = (safeFraction * travel).roundToInt()
-
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(xOffset, 0) }
-                .size(thumbDiameter)
-                .shadow(elevation = 3.dp, shape = CircleShape, spotColor = AeroAqua)
-                .clip(CircleShape)
-                .background(Color.White)
-                .border(2.5.dp, AeroAqua, CircleShape)
-        )
-    }
+    ArcluneSeekBar(
+        fraction = fraction,
+        onSeekStart = onSeekStart,
+        onSeek = onSeek,
+        onSeekEnd = onSeekEnd,
+        modifier = modifier,
+        contentDescriptionText = contentDescriptionText
+    )
 }
 
 /**
@@ -769,9 +619,8 @@ fun AeroNavigationBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEach { item ->
-                    val isSearchOrDiscover = (item.route == Screen.Discover.route || item.route == Screen.Search.route) &&
-                            (currentRoute == Screen.Discover.route || currentRoute == Screen.Search.route)
-                    val selected = currentRoute == item.route || isSearchOrDiscover
+                    val baseCurrent = currentRoute?.substringBefore('?')
+                    val selected = baseCurrent == item.route
                     AeroNavCell(
                         item = item,
                         selected = selected,

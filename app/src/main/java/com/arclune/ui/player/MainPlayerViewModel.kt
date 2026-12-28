@@ -12,7 +12,10 @@ import com.arclune.domain.model.LyricsSourceOption
 import com.arclune.domain.model.LyricsState
 import com.arclune.domain.provider.ProviderTrack
 import com.arclune.domain.repository.LyricsRepository
+import com.arclune.domain.repository.MusicRepository
 import com.arclune.domain.repository.SettingsRepository
+import com.arclune.domain.recommendation.PlaylistRecommendationEngine
+import com.arclune.domain.recommendation.ScoredRecommendation
 import com.arclune.domain.usecase.GetLyricsUseCase
 import com.arclune.domain.usecase.ObserveIsFavoriteUseCase
 import com.arclune.domain.usecase.PersistStreamedSongUseCase
@@ -23,6 +26,8 @@ import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
 import com.arclune.ui.downloads.SongDownloadHelper
+import com.arclune.ui.library.CollectionDetailSupport
+import com.arclune.ui.library.PlayerCollectionTargets
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,11 +37,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -53,7 +61,9 @@ class MainPlayerViewModel @Inject constructor(
     private val observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
     private val settingsRepository: SettingsRepository,
     private val songDownloadHelper: SongDownloadHelper,
-    val lyricsRepository: LyricsRepository
+    val lyricsRepository: LyricsRepository,
+    val musicRepository: MusicRepository? = null,
+    val recommendationEngine: PlaylistRecommendationEngine? = null
 ) : ViewModel() {
 
     // Backward-compatible secondary constructor for existing tests
@@ -173,6 +183,112 @@ class MainPlayerViewModel @Inject constructor(
     // ── Favorite state (Phase 7) ──────────────────────────────────────────────
     private val _isCurrentFavorite = MutableStateFlow(false)
     val isCurrentFavorite: StateFlow<Boolean> = _isCurrentFavorite.asStateFlow()
+
+    // ── Contextual Library Content for Main Tab (Vertical Experience) ──────────
+    private val librarySongsFlow = musicRepository
+        ?.getSongs()
+        ?.catch { emit(emptyList()) }
+        ?.shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
+
+    private val currentSongMetadataFlow = playbackController.playbackState
+        .map { it.currentSong }
+        .distinctUntilChanged { old, new ->
+            old?.id == new?.id &&
+                old?.album == new?.album &&
+                old?.artist == new?.artist &&
+                old?.albumArtist == new?.albumArtist &&
+                old?.source == new?.source &&
+                old?.providerId == new?.providerId &&
+                old?.providerTrackId == new?.providerTrackId &&
+                old?.providerAlbumId == new?.providerAlbumId &&
+                old?.providerArtistId == new?.providerArtistId &&
+                old?.metadataProviderId == new?.metadataProviderId &&
+                old?.metadataTrackId == new?.metadataTrackId &&
+                old?.metadataAlbumId == new?.metadataAlbumId &&
+                old?.metadataArtistId == new?.metadataArtistId &&
+                old?.metadataProvenance == new?.metadataProvenance
+        }
+
+    internal val collectionNavigationTargets: StateFlow<PlayerCollectionTargets> =
+        if (librarySongsFlow == null) {
+            currentSongMetadataFlow
+                .map { song -> CollectionDetailSupport.resolvePlayerCollectionTargets(song, emptyList()) }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerCollectionTargets())
+        } else {
+            combine(currentSongMetadataFlow, librarySongsFlow) { currentSong, librarySongs ->
+                CollectionDetailSupport.resolvePlayerCollectionTargets(currentSong, librarySongs)
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerCollectionTargets())
+        }
+
+    internal fun resolveAlbumDetailId(song: Song? = playbackController.playbackState.value.currentSong): String? {
+        if (song == null) return null
+        val librarySongs = librarySongsFlow?.replayCache?.lastOrNull().orEmpty()
+        val resolved = CollectionDetailSupport.resolvePlayerCollectionTargets(song, librarySongs).albumId
+        if (!resolved.isNullOrBlank()) return resolved
+        val cached = collectionNavigationTargets.value
+        return if (cached.songId == song.id) cached.albumId else null
+    }
+
+    internal fun resolveArtistDetailId(song: Song? = playbackController.playbackState.value.currentSong): String? {
+        if (song == null) return null
+        val librarySongs = librarySongsFlow?.replayCache?.lastOrNull().orEmpty()
+        val resolved = CollectionDetailSupport.resolvePlayerCollectionTargets(song, librarySongs).artistId
+        if (!resolved.isNullOrBlank()) return resolved
+        val cached = collectionNavigationTargets.value
+        return if (cached.songId == song.id) cached.artistId else null
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val similarSongs: StateFlow<List<ScoredRecommendation>> =
+        combine(currentSongMetadataFlow, playbackController.queueFlow) { currentSong, queueSongs ->
+            currentSong to queueSongs
+        }.flatMapLatest { (currentSong, queueSongs) ->
+            if (currentSong == null || librarySongsFlow == null || recommendationEngine == null) {
+                flowOf(emptyList())
+            } else {
+                librarySongsFlow.map { allSongs ->
+                    recommendationEngine.generateSimilarRecommendations(
+                        currentSong = currentSong,
+                        playlistContextSongs = queueSongs,
+                        candidatePool = allSongs,
+                        limit = 6
+                    )
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val artistSongs: StateFlow<List<Song>> = playbackController.playbackState
+        .map { it.currentSong }
+        .distinctUntilChanged { old, new -> old?.artist == new?.artist }
+        .flatMapLatest { currentSong ->
+            val artist = currentSong?.artist
+            if (artist.isNullOrBlank() || librarySongsFlow == null) {
+                flowOf(emptyList())
+            } else {
+                librarySongsFlow.map { songs ->
+                    songs.filter { it.artist.equals(artist, ignoreCase = true) }
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val albumSongs: StateFlow<List<Song>> = playbackController.playbackState
+        .map { it.currentSong }
+        .distinctUntilChanged { old, new -> old?.album == new?.album }
+        .flatMapLatest { currentSong ->
+            val album = currentSong?.album
+            if (album.isNullOrBlank() || librarySongsFlow == null) {
+                flowOf(emptyList())
+            } else {
+                librarySongsFlow.map { songs ->
+                    songs.filter { it.album.equals(album, ignoreCase = true) }
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
         // Observe visualizer mode from settings
@@ -341,7 +457,7 @@ class MainPlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        visualizerController.release()
+        // Singleton VisualizerController lifecycle is owned by ArclunePlaybackService.
         super.onCleared()
     }
 

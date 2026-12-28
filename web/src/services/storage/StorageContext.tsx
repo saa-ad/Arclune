@@ -5,6 +5,7 @@ import { favoritesRepository, FavoritesRepository } from './FavoritesRepository'
 import { playlistsRepository, PlaylistsRepository } from './PlaylistsRepository';
 import { historyRepository, HistoryRepository } from './HistoryRepository';
 import { indexedDbClient, IndexedDbClient } from './IndexedDbClient';
+import { IndexedDbStorageScrubber } from './IndexedDbStorageScrubber';
 
 export interface StorageContextValue {
   favorites: Track[];
@@ -72,11 +73,16 @@ export const StorageProvider: React.FC<StorageProviderProps> = ({
 
   useEffect(() => {
     loadData();
+    // Non-blocking background scrubber associated with the provided dbClient
+    const scrubber = new IndexedDbStorageScrubber(dbClient);
+    scrubber.startScrubbing().catch(err => {
+      console.warn('[StorageContext] Background scrub notice:', err?.message);
+    });
     const unsubHistory = histRepo.subscribe(setHistory);
     return () => {
       unsubHistory();
     };
-  }, [loadData, histRepo]);
+  }, [loadData, histRepo, dbClient]);
 
   const isFavorite = useCallback((trackId: string): boolean => {
     return favoriteIdsSet.has(trackId);

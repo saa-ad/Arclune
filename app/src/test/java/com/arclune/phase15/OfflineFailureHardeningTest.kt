@@ -80,6 +80,8 @@ import java.io.IOException
 class OfflineFailureHardeningTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
+    private var vmCounter = 0
 
     @Before
     fun setUp() {
@@ -88,6 +90,7 @@ class OfflineFailureHardeningTest {
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
@@ -258,7 +261,7 @@ class OfflineFailureHardeningTest {
             getPlaylistsUseCase = GetPlaylistsUseCase(repo),
             songDownloadHelper = helper,
             musicRepository = repo
-        )
+        ).also { viewModelStore.put("search_${vmCounter++}", it) }
     }
 
     @Test
@@ -349,7 +352,7 @@ class OfflineFailureHardeningTest {
             createPlaylistUseCase = CreatePlaylistUseCase(repo),
             songDownloadHelper = helper,
             musicRepository = repo
-        )
+        ).also { viewModelStore.put("lib_${vmCounter++}", it) }
         advanceUntilIdle()
         // LibraryViewModel sorts off Main on Dispatchers.Default (real thread,
         // not the test dispatcher): allow the background hop to complete.

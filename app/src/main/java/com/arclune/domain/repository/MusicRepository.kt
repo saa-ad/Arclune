@@ -26,8 +26,10 @@ interface MusicRepository {
     suspend fun deletePlaylist(playlistId: Long)
     suspend fun addSongToPlaylist(playlistId: Long, songId: MediaId)
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: MediaId)
+    suspend fun reorderPlaylistSongs(playlistId: Long, orderedSongIds: List<MediaId>) {}
     suspend fun recordRecentlyPlayed(songId: MediaId)
     suspend fun clearHistory()
     suspend fun updatePlaylistCover(playlistId: Long, coverPath: String?) {}
     suspend fun deleteLocalSong(song: Song): Boolean = false
+    suspend fun getEquivalentSongIds(songId: MediaId): Set<String> = setOf(songId.value)
 }

@@ -1,5 +1,7 @@
 package com.arclune.domain.model
 
+import com.arclune.domain.provider.ProviderFormatter
+
 /**
  * Download affordance state for a song options/context menu row.
  *
@@ -29,7 +31,7 @@ fun songDownloadMenuState(song: Song, downloads: List<Download>): SongDownloadMe
     val trackId = song.providerTrackId?.takeIf { it.isNotBlank() }
     if (provider == null || trackId == null) return SongDownloadMenuState.Hidden
     val match = downloads.firstOrNull {
-        it.provider.equals(provider, ignoreCase = true) && it.providerItemId == trackId
+        ProviderFormatter.isSameProvider(it.provider, provider) && it.providerItemId == trackId
     } ?: return SongDownloadMenuState.Ready
     return when (match.status) {
         DownloadStatus.COMPLETED -> SongDownloadMenuState.Done
@@ -43,20 +45,43 @@ fun songDownloadMenuState(song: Song, downloads: List<Download>): SongDownloadMe
 
 /**
  * Converts a library [Song] with provider identity into a [DiscoveryItem] for
- * the existing download pipeline ([EnqueueDownloadUseCase]). Capability
- * resolution re-fetches the track from the provider, so only stable identity
- * plus display metadata is carried. Returns null for device-only songs.
+ * the existing download pipeline ([EnqueueDownloadUseCase]). Preserves canonical
+ * provider identity and catalogue metadata alongside any authorized remote stream URI.
+ * Returns null for device-only songs.
  */
 fun Song.toDownloadDiscoveryItem(): DiscoveryItem? {
-    val provider = providerId?.takeIf { it.isNotBlank() } ?: return null
+    val rawProvider = providerId?.takeIf { it.isNotBlank() } ?: return null
     val trackId = providerTrackId?.takeIf { it.isNotBlank() } ?: return null
+    val canonicalPid = ProviderFormatter.canonicalProviderId(rawProvider).ifBlank { rawProvider }
+    val cleanGenres = effectiveGenres()
+    val extra = buildMap {
+        providerAlbumId?.takeIf { it.isNotBlank() }?.let { put("album_id", it) }
+        providerArtistId?.takeIf { it.isNotBlank() }?.let { put("artist_id", it) }
+        if (trackNumber > 0) put("track_number", trackNumber.toString())
+        if (discNumber > 0) put("disc_number", discNumber.toString())
+        if (year > 0) put("release_date", year.toString())
+        if (cleanGenres.isNotEmpty()) put("genres", cleanGenres.joinToString(","))
+        language?.takeIf { it.isNotBlank() }?.let { put("language", it) }
+        uri.takeIf { it != android.net.Uri.EMPTY }?.toString()
+            ?.takeIf {
+                (it.startsWith("http://") || it.startsWith("https://")) &&
+                    canonicalPid != "itunes" &&
+                    !it.contains("itunes.apple.com", ignoreCase = true)
+            }
+            ?.let {
+                put("streamUri", it)
+                put("streamUrl", it)
+                put("audioUrl", it)
+            }
+    }
     return DiscoveryItem(
-        provider = provider,
+        provider = canonicalPid,
         providerItemId = trackId,
         title = title,
         artist = artist,
         album = album.takeIf { it.isNotBlank() && it != "Unknown Album" },
         artworkUrl = artworkUri?.toString(),
-        durationMs = durationMs
+        durationMs = durationMs,
+        extra = extra
     )
 }

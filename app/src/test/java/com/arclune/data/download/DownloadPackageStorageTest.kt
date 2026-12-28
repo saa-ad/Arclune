@@ -175,8 +175,9 @@ class DownloadPackageStorageTest {
 
     @Test
     fun downloadWorker_audioOnly_doesNotCreateFakeLrcOrJson() = runTest {
-        val audioBytes = "audio data only".toByteArray()
-        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        val audioBytes = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 0) +
+            "audio data only".toByteArray()
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(audioBytes)).setResponseCode(200))
 
         val audioUrl = server.url("/stream.mp3").toString()
         val pkgDir = File(context.filesDir, "downloads/Artist - Song").apply { mkdirs() }
@@ -212,11 +213,11 @@ class DownloadPackageStorageTest {
 
     @Test
     fun downloadWorker_audioWithLrcAndJson_persistsSidecarsBesideAudio() = runTest {
-        val audioBytes = "audio stream".toByteArray()
+        val audioBytes = byteArrayOf(0, 0, 0, 0x18) + "ftypM4A ".toByteArray() + "audio stream".toByteArray()
         val lrcContent = "[00:10.00]Line 1\n[00:20.00]Line 2"
         val jsonContent = "{\"title\":\"Song\",\"lines\":[]}"
 
-        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(audioBytes)).setResponseCode(200))
         val audioUrl = server.url("/stream.mp4").toString()
 
         val pkgDir = File(context.filesDir, "downloads/Artist - Full").apply { mkdirs() }
@@ -312,8 +313,9 @@ class DownloadPackageStorageTest {
 
     @Test
     fun downloadWorker_failedLyricsDownload_doesNotFailAudioPersistence() = runTest {
-        val audioBytes = "audio data".toByteArray()
-        server.enqueue(MockResponse().setBody(String(audioBytes)).setResponseCode(200))
+        val audioBytes = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 0) +
+            "audio data".toByteArray()
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(audioBytes)).setResponseCode(200))
         server.enqueue(MockResponse().setResponseCode(500).setBody("Server error for lyrics"))
 
         val audioUrl = server.url("/audio.mp3").toString()
@@ -402,9 +404,27 @@ class DownloadPackageStorageTest {
     @Test
     fun jiosaavnDownload_withBundledLyrics_persistsAudioAndLrcAndJsonInPackage() = runTest {
         val resolver = com.arclune.data.lyrics.BundledLyricsResolver(context)
+        val streamUrl = server.url("/stream.mp4").toString()
         val mockProvider = Mockito.mock(com.arclune.domain.provider.MusicProvider::class.java)
         whenever(mockProvider.providerId).thenReturn("jiosaavn")
         whenever(mockProvider.providerName).thenReturn("JioSaavn")
+        whenever(mockProvider.getTrack(org.mockito.kotlin.any())).thenReturn(
+            com.arclune.core.common.Result.Success(
+                com.arclune.domain.provider.ProviderTrack(
+                    providerId = "jiosaavn",
+                    providerTrackId = "b--Duq8D",
+                    title = "Barsaat",
+                    artist = "Banjaare & Roni",
+                    durationMs = 185000L
+                )
+            )
+        )
+        whenever(mockProvider.getDownloadCapability(org.mockito.kotlin.any())).thenReturn(
+            DownloadCapability.Downloadable(
+                sourceUrl = streamUrl,
+                fileName = "Banjaare & Roni - Barsaat.mp4"
+            )
+        )
         val providerSource = ProviderDownloadSource(
             providers = listOf(mockProvider),
             bundledLyricsResolver = resolver
@@ -417,7 +437,8 @@ class DownloadPackageStorageTest {
             ioDispatcher = Dispatchers.Unconfined
         )
 
-        server.enqueue(MockResponse().setResponseCode(200).setBody("audio-data-barsaat"))
+        val mp4Audio = byteArrayOf(0, 0, 0, 0x18) + "ftypM4A ".toByteArray() + "audio-data-barsaat".toByteArray()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(okio.Buffer().write(mp4Audio)))
 
         val barsaatItem = DiscoveryItem(
             provider = "jiosaavn",

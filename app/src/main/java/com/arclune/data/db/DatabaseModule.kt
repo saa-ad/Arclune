@@ -32,9 +32,13 @@ object DatabaseModule {
                 ArcluneDatabase.MIGRATION_5_6,
                 ArcluneDatabase.MIGRATION_6_7,
                 ArcluneDatabase.MIGRATION_7_8,
-                ArcluneDatabase.MIGRATION_8_9
+                ArcluneDatabase.MIGRATION_8_9,
+                ArcluneDatabase.MIGRATION_9_10,
+                ArcluneDatabase.MIGRATION_10_11,
+                ArcluneDatabase.MIGRATION_11_12,
+                ArcluneDatabase.MIGRATION_12_13,
+                ArcluneDatabase.MIGRATION_13_14
             )
-            .fallbackToDestructiveMigration()
             .build()
     }
 
@@ -65,6 +69,18 @@ object DatabaseModule {
 
     @Provides
     fun provideAppUsageSessionDao(db: ArcluneDatabase): AppUsageSessionDao = db.appUsageSessionDao()
+
+    @Provides
+    fun provideSavedAlbumDao(db: ArcluneDatabase): SavedAlbumDao = db.savedAlbumDao()
+
+    @Provides
+    fun provideFollowedArtistDao(db: ArcluneDatabase): FollowedArtistDao = db.followedArtistDao()
+
+    @Provides
+    fun provideSearchHistoryDao(db: ArcluneDatabase): SearchHistoryDao = db.searchHistoryDao()
+
+    @Provides
+    fun provideBookmarkDao(db: ArcluneDatabase): BookmarkDao = db.bookmarkDao()
 
     @Provides
     @Singleton

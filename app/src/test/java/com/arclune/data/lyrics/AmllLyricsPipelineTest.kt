@@ -132,7 +132,6 @@ class AmllLyricsPipelineTest {
         youTubeMusicSearchLyricsProvider = null,
         ovhLyricsProvider = null,
         jioSaavnLyricsProvider = null,
-        jamendoLyricsProvider = null,
         qqMusicLyricsProvider = null,
         kuGouLyricsProvider = null,
         amllLyricsProvider = amll,

@@ -116,4 +116,63 @@ describe('FavoritesRepository', () => {
     expect(saved.artist).toBe('Aero Synth');
     expect(saved.provider).toBe('jiosaavn');
   });
+
+  describe('Storage Ingress & Egress Sanitization (Slice 1.3A)', () => {
+    it('omits streamUri on write to persistent storage', async () => {
+      expect(mockTrack1.streamUri).toBe('https://example.com/stream.mp4');
+      await repo.add(mockTrack1);
+
+      // Inspect underlying raw record in IndexedDB client
+      const raw = await client.get<any>('favorites', mockTrack1.id);
+      expect(raw).not.toBeNull();
+      expect(raw.streamUri).toBeUndefined();
+      expect('streamUri' in raw).toBe(false);
+      expect(raw.id).toBe(mockTrack1.id);
+      expect(raw.title).toBe(mockTrack1.title);
+      expect(raw.isLiked).toBe(true);
+      expect(typeof raw.addedAt).toBe('number');
+    });
+
+    it('removes legacy streamUri from records on read (egress sanitization)', async () => {
+      // Directly seed a legacy record containing an expired CDN streamUri
+      const legacyRecord = {
+        id: 'jiosaavn:legacy_999',
+        title: 'Legacy Song',
+        artist: 'Old Artist',
+        album: 'Old Album',
+        durationMs: 200000,
+        provider: 'jiosaavn',
+        providerTrackId: 'legacy_999',
+        streamUri: 'https://aac.saavncdn.com/legacy_expired_url.mp4',
+        previewUrl: 'https://apple.com/preview.m4a',
+        addedAt: Date.now() - 100000,
+        isLiked: true
+      };
+      await client.put('favorites', legacyRecord);
+
+      const all = await repo.getAll();
+      const fetched = all.find(t => t.id === 'jiosaavn:legacy_999');
+      expect(fetched).toBeDefined();
+      expect(fetched!.streamUri).toBeUndefined();
+      expect('streamUri' in fetched!).toBe(false);
+      // Essential metadata and previewUrl remain intact
+      expect(fetched!.title).toBe('Legacy Song');
+      expect(fetched!.previewUrl).toBe('https://apple.com/preview.m4a');
+      expect(fetched!.isLiked).toBe(true);
+    });
+
+    it('does not mutate the input track passed to add()', async () => {
+      const originalTrack: Track = {
+        id: 'jiosaavn:no_mutate',
+        title: 'Unmutated Track',
+        artist: 'Artist',
+        album: 'Album',
+        durationMs: 120000,
+        streamUri: 'https://saavn.com/active.mp4'
+      };
+
+      await repo.add(originalTrack);
+      expect(originalTrack.streamUri).toBe('https://saavn.com/active.mp4');
+    });
+  });
 });

@@ -1,22 +1,35 @@
 package com.arclune.data.repository
 
 import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
+import com.arclune.data.download.DownloadIntegrity
 import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
 import com.arclune.data.db.DownloadDao
 import com.arclune.data.db.DownloadEntity
+import com.arclune.data.db.findByCanonicalProviderItem
 import com.arclune.data.download.AuthorizedDownloadSource
+import com.arclune.data.download.DetailedAuthorizedDownloadSource
+import com.arclune.data.download.DownloadCapabilityResolution
 import com.arclune.data.download.DownloadPackage
+import com.arclune.data.download.DownloadSourceMetadata
 import com.arclune.data.download.DownloadWorker
+import com.arclune.domain.catalog.extractCatalogMetadata
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.Download
 import com.arclune.domain.model.DownloadCapability
 import com.arclune.domain.model.DownloadStatus
+import com.arclune.domain.model.DownloadUnavailableException
+import com.arclune.domain.provider.ProviderFormatter
 import com.arclune.domain.repository.DownloadRepository
+import com.google.gson.Gson
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -74,21 +87,57 @@ class DownloadRepositoryImpl @Inject constructor(
         }
 
     override suspend fun enqueue(item: DiscoveryItem): Long = withContext(ioDispatcher) {
-        val capability = authorizedDownloadSource.getCapability(item)
+        val resolution = if (authorizedDownloadSource is DetailedAuthorizedDownloadSource) {
+            authorizedDownloadSource.resolveCapabilityWithDetails(item)
+        } else {
+            DownloadCapabilityResolution(capability = authorizedDownloadSource.getCapability(item))
+        }
+        val capability = resolution.capability
         if (capability !is DownloadCapability.Downloadable) {
-            throw IllegalArgumentException("Item not downloadable: ${item.title}")
+            val message = resolution.userMessage
+                ?: "Item not downloadable: ${item.title}"
+            throw DownloadUnavailableException(message)
         }
 
-        // Duplicate prevention: one record per provider+item
-        val existing = downloadDao.findByProviderItem(item.provider, item.providerItemId)
+        val canonicalProvider = ProviderFormatter.canonicalProviderId(item.provider)
+            .ifBlank { item.provider.trim().lowercase() }
+        val metadata = item.extractCatalogMetadata()
+        val encodedGenres = if (metadata.genres.isNotEmpty()) sharedGson.toJson(metadata.genres) else ""
+
+        // Duplicate prevention: one record per canonical provider+item (including legacy aliases)
+        val existing = downloadDao.findByCanonicalProviderItem(canonicalProvider, item.providerItemId)
         if (existing != null) {
+            val isRestarting = existing.status == DownloadStatus.FAILED.name ||
+                existing.status == DownloadStatus.CANCELLED.name
+            val backfilled = mergeMissingDownloadMetadata(
+                existing = existing,
+                item = item,
+                metadata = metadata,
+                encodedGenres = encodedGenres,
+                resolvedSourceUrl = capability.sourceUrl,
+                replaceSourceUrl = isRestarting && capability.isFallback
+            )
+            if (backfilled != null) {
+                downloadDao.upsert(backfilled)
+            }
+            if (isRestarting && capability.isFallback) {
+                val existingAudioFile = com.arclune.core.util.FileUtils.resolveToFile(existing.destinationPath)
+                    ?: com.arclune.core.util.FileUtils.resolveToFile(existing.localAudioUri)
+                if (existingAudioFile != null) {
+                    val pkg = DownloadPackage.fromAudioFile(existingAudioFile)
+                    writeFallbackSourceMetaIfNeeded(pkg, canonicalProvider, item.providerItemId, capability, resolution)
+                }
+            }
             // If already completed/queued/downloading, return existing id
             // If failed/cancelled, retry it
             when (existing.status) {
                 DownloadStatus.FAILED.name, DownloadStatus.CANCELLED.name -> {
                     // Reset to queued and re-enqueue
                     downloadDao.updateStatus(existing.id, DownloadStatus.QUEUED.name, System.currentTimeMillis())
-                    enqueueWork(existing.id)
+                    enqueueWork(
+                        id = existing.id,
+                        requestHeaders = capability.requestHeaders
+                    )
                     return@withContext existing.id
                 }
                 else -> return@withContext existing.id
@@ -107,7 +156,7 @@ class DownloadRepositoryImpl @Inject constructor(
 
         // Avoid overwriting: if file exists and belongs to a different track, disambiguate
         if (pkg.audioFile.exists()) {
-            val isSameTrack = downloadDao.findByProviderItem(item.provider, item.providerItemId) != null
+            val isSameTrack = downloadDao.findByCanonicalProviderItem(canonicalProvider, item.providerItemId) != null
             if (!isSameTrack) {
                 val disambiguatedDirName = "${packageDirName}_${item.providerItemId}"
                 pkg = DownloadPackage.create(
@@ -120,8 +169,11 @@ class DownloadRepositoryImpl @Inject constructor(
         pkg.packageDir.mkdirs()
         val destFile = pkg.audioFile
 
+        // Persist fallback provenance sidecar without changing Room schema or canonical song identity.
+        writeFallbackSourceMetaIfNeeded(pkg, canonicalProvider, item.providerItemId, capability, resolution)
+
         val entity = DownloadEntity(
-            provider = item.provider,
+            provider = canonicalProvider,
             providerItemId = item.providerItemId,
             title = item.title,
             artist = item.artist,
@@ -138,7 +190,14 @@ class DownloadRepositoryImpl @Inject constructor(
             totalBytes = capability.totalBytes,
             downloadedBytes = 0L,
             createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            providerAlbumId = metadata.providerAlbumId,
+            providerArtistId = metadata.providerArtistId,
+            trackNumber = metadata.trackNumber,
+            discNumber = metadata.discNumber,
+            year = metadata.year,
+            genres = encodedGenres,
+            language = metadata.language
         )
         // Phase 1.3: the pre-check above races a concurrent enqueue for the
         // same provider item (double-tap): both see no row, then the unique
@@ -147,7 +206,7 @@ class DownloadRepositoryImpl @Inject constructor(
         val id = try {
             downloadDao.insert(entity)
         } catch (e: android.database.sqlite.SQLiteConstraintException) {
-            downloadDao.findByProviderItem(item.provider, item.providerItemId)?.id
+            downloadDao.findByCanonicalProviderItem(canonicalProvider, item.providerItemId)?.id
                 ?: throw e
         }
 
@@ -179,7 +238,8 @@ class DownloadRepositoryImpl @Inject constructor(
             lrcContent = lrcContent,
             jsonContent = jsonContent,
             lrcPath = lrcPath,
-            jsonPath = jsonPath
+            jsonPath = jsonPath,
+            requestHeaders = capability.requestHeaders
         )
         id
     }
@@ -202,11 +262,9 @@ class DownloadRepositoryImpl @Inject constructor(
             entity.status != DownloadStatus.QUEUED.name
         ) return@withContext
 
+        // Mark PAUSED before cancelling work so DownloadWorker preserves the partial .tmp file.
         downloadDao.updateStatus(id, DownloadStatus.PAUSED.name, System.currentTimeMillis())
         workManager.cancelUniqueWork(workName(id))
-        val file = com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
-            ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri)
-        file?.let { File("${it.absolutePath}.tmp").delete() }
         Unit
     }
 
@@ -218,14 +276,21 @@ class DownloadRepositoryImpl @Inject constructor(
         downloadDao.updateStatus(id, DownloadStatus.QUEUED.name, System.currentTimeMillis())
         // Clear error
         downloadDao.updateFailed(id, DownloadStatus.QUEUED.name, null, System.currentTimeMillis())
-        // Phase 1.3: restart counters too — the worker re-downloads from byte
-        // zero (no range resume), so stale progress/bytes from the failed
-        // attempt must not linger on the fresh attempt.
+        val existingTemp = (com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
+            ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri))
+            ?.let { File("${it.absolutePath}.tmp") }
+        val preservedBytes = existingTemp?.takeIf { it.exists() && it.isFile && it.length() > 0L }?.length() ?: 0L
+        val preservedProgress = if (preservedBytes > 0L && entity.totalBytes != null && entity.totalBytes > 0L) {
+            ((preservedBytes * 100) / entity.totalBytes).toInt().coerceIn(0, 99)
+        } else {
+            0
+        }
+        // Keep partial progress synchronized with any preserved .tmp file so resume continues smoothly.
         downloadDao.updateProgress(
             id,
             DownloadStatus.QUEUED.name,
-            0,
-            0L,
+            preservedProgress,
+            preservedBytes,
             entity.totalBytes,
             System.currentTimeMillis()
         )
@@ -244,6 +309,7 @@ class DownloadRepositoryImpl @Inject constructor(
             File("${pkg.audioFile.absolutePath}.tmp").delete()
             pkg.lrcFile.delete()
             pkg.jsonFile.delete()
+            pkg.sourceMetaFile.delete()
             if (pkg.packageDir.name != "downloads" && pkg.packageDir.parentFile?.name == "downloads") {
                 val remaining = pkg.packageDir.listFiles()
                 if (remaining.isNullOrEmpty()) {
@@ -251,13 +317,19 @@ class DownloadRepositoryImpl @Inject constructor(
                 }
             }
         }
-        val coverFile = File(context.filesDir, "covers/${entity.providerItemId}.jpg")
-        if (coverFile.exists()) coverFile.delete()
+        val coversDir = File(context.filesDir, "covers")
+        val namespacedCover = File(coversDir, DownloadIntegrity.namespacedCoverFileName(entity.provider, entity.providerItemId))
+        if (namespacedCover.exists()) namespacedCover.delete()
+        val legacyCover = File(coversDir, "${entity.providerItemId}.jpg")
+        if (legacyCover.exists() && entity.localArtworkUri?.endsWith("/${legacyCover.name}") == true) {
+            legacyCover.delete()
+        }
         downloadDao.delete(id)
     }
 
     override suspend fun clearCompleted() = withContext(ioDispatcher) {
         val all = downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name))
+        val coversDir = File(context.filesDir, "covers")
         for (entity in all) {
             val file = com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
                 ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri)
@@ -274,8 +346,12 @@ class DownloadRepositoryImpl @Inject constructor(
                     }
                 }
             }
-            val coverFile = File(context.filesDir, "covers/${entity.providerItemId}.jpg")
-            if (coverFile.exists()) coverFile.delete()
+            val namespacedCover = File(coversDir, DownloadIntegrity.namespacedCoverFileName(entity.provider, entity.providerItemId))
+            if (namespacedCover.exists()) namespacedCover.delete()
+            val legacyCover = File(coversDir, "${entity.providerItemId}.jpg")
+            if (legacyCover.exists() && entity.localArtworkUri?.endsWith("/${legacyCover.name}") == true) {
+                legacyCover.delete()
+            }
             downloadDao.delete(entity.id)
         }
     }
@@ -287,7 +363,8 @@ class DownloadRepositoryImpl @Inject constructor(
         lrcContent: String? = null,
         jsonContent: String? = null,
         lrcPath: String? = null,
-        jsonPath: String? = null
+        jsonPath: String? = null,
+        requestHeaders: Map<String, String> = emptyMap()
     ) {
         val dataBuilder = Data.Builder().putLong(DownloadWorker.KEY_DOWNLOAD_ID, id)
         lrcUrl?.let { dataBuilder.putString(DownloadWorker.KEY_LRC_URL, it) }
@@ -296,8 +373,18 @@ class DownloadRepositoryImpl @Inject constructor(
         jsonContent?.let { dataBuilder.putString(DownloadWorker.KEY_JSON_CONTENT, it) }
         lrcPath?.let { dataBuilder.putString(DownloadWorker.KEY_LRC_SOURCE_PATH, it) }
         jsonPath?.let { dataBuilder.putString(DownloadWorker.KEY_JSON_SOURCE_PATH, it) }
+        val sanitizedHeaders = DownloadIntegrity.sanitizeRequestHeaders(requestHeaders)
+        if (sanitizedHeaders.isNotEmpty()) {
+            dataBuilder.putString(DownloadWorker.KEY_REQUEST_HEADERS_JSON, sharedGson.toJson(sanitizedHeaders))
+        }
+
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
 
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
             .setInputData(dataBuilder.build())
             .addTag("download_$id")
             .build()
@@ -341,16 +428,20 @@ class DownloadRepositoryImpl @Inject constructor(
 
         val artUri = localArtworkUri
             ?: run {
-                val cover = File(context.filesDir, "covers/${providerItemId}.jpg")
-                if (cover.exists() && cover.isFile && cover.length() > 0) "file://${cover.absolutePath}" else null
+                val coversDir = File(context.filesDir, "covers")
+                DownloadIntegrity.resolveExistingCoverFile(coversDir, provider, providerItemId)
+                    ?.let { "file://${it.absolutePath}" }
             }
             ?: artworkUrl
 
         val canonicalAudioUri = localAudioUri ?: file?.let { "file://${it.absolutePath}" } ?: destinationPath?.let { "file://$it" }
+        val canonicalProvider = ProviderFormatter.canonicalProviderId(provider)
+            .ifBlank { provider }
+        val sourceMeta = file?.let { DownloadPackage.readSourceMetadata(DownloadPackage.fromAudioFile(it).sourceMetaFile) }
 
         return Download(
             id = id,
-            provider = provider,
+            provider = canonicalProvider,
             providerItemId = providerItemId,
             title = title,
             artist = artist,
@@ -368,7 +459,105 @@ class DownloadRepositoryImpl @Inject constructor(
             downloadedBytes = downloadedBytes,
             createdAt = createdAt,
             updatedAt = updatedAt,
-            errorMessage = effectiveError
+            errorMessage = effectiveError,
+            providerAlbumId = providerAlbumId?.takeIf { it.isNotBlank() },
+            providerArtistId = providerArtistId?.takeIf { it.isNotBlank() },
+            trackNumber = trackNumber,
+            discNumber = discNumber,
+            year = year,
+            genres = parseGenres(genres),
+            language = language?.takeIf { it.isNotBlank() },
+            sourceProvider = sourceMeta?.sourceProvider?.let { ProviderFormatter.canonicalProviderId(it).ifBlank { it } },
+            sourceTrackId = sourceMeta?.sourceTrackId
         )
+    }
+
+    private fun writeFallbackSourceMetaIfNeeded(
+        pkg: DownloadPackage,
+        requestedProvider: String,
+        requestedItemId: String,
+        capability: DownloadCapability.Downloadable,
+        resolution: com.arclune.data.download.DownloadCapabilityResolution
+    ) {
+        val actualSourceProvider = capability.sourceProvider ?: resolution.fallbackSourceProvider
+        val actualSourceTrackId = capability.sourceTrackId ?: resolution.fallbackSourceTrackId
+        if (!capability.isFallback || actualSourceProvider.isNullOrBlank() || actualSourceTrackId.isNullOrBlank()) {
+            return
+        }
+        DownloadPackage.writeSourceMetadata(
+            pkg.sourceMetaFile,
+            DownloadSourceMetadata(
+                requestedProvider = requestedProvider,
+                requestedItemId = requestedItemId,
+                sourceProvider = actualSourceProvider,
+                sourceTrackId = actualSourceTrackId,
+                confidence = capability.matchConfidence ?: resolution.matchConfidence,
+                isrcMatched = resolution.isrcMatched,
+                fallbackUsed = true
+            )
+        )
+    }
+
+    private fun mergeMissingDownloadMetadata(
+        existing: DownloadEntity,
+        item: DiscoveryItem,
+        metadata: com.arclune.domain.catalog.ExtractedCatalogMetadata,
+        encodedGenres: String,
+        resolvedSourceUrl: String? = null,
+        replaceSourceUrl: Boolean = false
+    ): DownloadEntity? {
+        val nextSourceUrl = if (replaceSourceUrl && !resolvedSourceUrl.isNullOrBlank()) {
+            resolvedSourceUrl
+        } else {
+            existing.sourceUrl?.takeIf { it.isNotBlank() } ?: resolvedSourceUrl?.takeIf { it.isNotBlank() }
+        }
+        val nextAlbum = existing.album?.takeIf { it.isNotBlank() } ?: item.album?.takeIf { it.isNotBlank() }
+        val nextArtwork = existing.artworkUrl?.takeIf { it.isNotBlank() } ?: item.artworkUrl?.takeIf { it.isNotBlank() }
+        val nextDuration = if (existing.durationMs > 0L) existing.durationMs else item.durationMs.coerceAtLeast(0L)
+        val nextAlbumId = existing.providerAlbumId?.takeIf { it.isNotBlank() } ?: metadata.providerAlbumId
+        val nextArtistId = existing.providerArtistId?.takeIf { it.isNotBlank() } ?: metadata.providerArtistId
+        val nextTrackNum = if (existing.trackNumber > 0) existing.trackNumber else metadata.trackNumber
+        val nextDiscNum = if (existing.discNumber > 0) existing.discNumber else metadata.discNumber
+        val nextYear = if (existing.year > 0) existing.year else metadata.year
+        val nextGenres = if (existing.genres.isNotBlank() && existing.genres != "[]") existing.genres else encodedGenres
+        val nextLanguage = existing.language?.takeIf { it.isNotBlank() } ?: metadata.language
+
+        val updated = existing.copy(
+            sourceUrl = nextSourceUrl,
+            album = nextAlbum,
+            artworkUrl = nextArtwork,
+            durationMs = nextDuration,
+            providerAlbumId = nextAlbumId,
+            providerArtistId = nextArtistId,
+            trackNumber = nextTrackNum,
+            discNumber = nextDiscNum,
+            year = nextYear,
+            genres = nextGenres,
+            language = nextLanguage
+        )
+        return if (updated != existing) updated else null
+    }
+
+    private companion object {
+        val sharedGson = Gson()
+
+        fun parseGenres(raw: String): List<String> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            if (trimmed.startsWith("[")) {
+                try {
+                    val parsed = sharedGson.fromJson(trimmed, Array<String>::class.java)
+                    if (parsed != null) {
+                        return parsed.mapNotNull { it.trim().takeIf { g -> g.isNotBlank() } }
+                            .distinctBy { it.lowercase() }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            return trimmed.split(",", ";", "/", "|")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+        }
     }
 }

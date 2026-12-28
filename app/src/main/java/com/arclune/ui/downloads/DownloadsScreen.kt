@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -73,10 +74,11 @@ fun DownloadsScreen(
         // Transparent: shared atmospheric background (NavGraph root) shows through.
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
-            // Compact centered DOWNLOADS header (Crimson density)
+            // Compact centered DOWNLOADS header (Crimson density) with status-bar inset protection
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .height(48.dp)
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
@@ -95,51 +97,59 @@ fun DownloadsScreen(
             }
         }
     ) { innerPadding ->
-        when {
-            uiState.isLoading -> {
-                SongListSkeleton(
-                    count = 5,
-                    modifier = Modifier.padding(innerPadding).padding(top = 16.dp)
-                )
-            }
-            uiState.errorMessage != null -> {
-                Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-                    Text(uiState.errorMessage ?: "Error", color = ArcluneTheme.colors.textMuted)
-                }
-            }
-            uiState.downloads.isEmpty() -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    EmptyState(
-                        icon = Icons.Outlined.CloudDownload,
-                        title = "No downloads",
-                        description = "Authorized downloads from the Discover catalog will appear here. Your local library remains fully offline."
+        com.arclune.ui.components.ArclunePullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = viewModel::refresh,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                uiState.isLoading -> {
+                    SongListSkeleton(
+                        count = 5,
+                        modifier = Modifier.padding(top = 16.dp)
                     )
                 }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(items = uiState.downloads, key = { it.id }) { download ->
-                        DownloadItemCard(
-                            download = download,
-                            onPlay = { viewModel.playDownload(download.id) },
-                            onPause = { viewModel.pause(download.id) },
-                            onCancel = { viewModel.cancel(download.id) },
-                            onRetry = { viewModel.retry(download.id) },
-                            onRemove = { viewModel.remove(download.id) }
+                uiState.errorMessage != null -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(uiState.errorMessage ?: "Error", color = ArcluneTheme.colors.textMuted)
+                    }
+                }
+                uiState.downloads.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        EmptyState(
+                            icon = Icons.Outlined.CloudDownload,
+                            title = "No downloads",
+                            description = "Authorized downloads from the Discover catalog will appear here. Your local library remains fully offline."
                         )
                     }
                 }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(items = uiState.downloads, key = { it.id }) { download ->
+                            DownloadItemCard(
+                                download = download,
+                                onPlay = { viewModel.playDownload(download.id) },
+                                onPause = { viewModel.pause(download.id) },
+                                onCancel = { viewModel.cancel(download.id) },
+                                onRetry = { viewModel.retry(download.id) },
+                                onRemove = { viewModel.remove(download.id) }
+                            )
+                        }
+                    }
+                }
             }
+            com.arclune.ui.components.TopEdgeFadeScrim(
+                modifier = Modifier.align(Alignment.TopCenter),
+                height = 16.dp
+            )
         }
     }
 }
@@ -168,14 +178,16 @@ private fun DownloadItemCard(
             // progress-tick recomposition.
             val artworkUri = remember(
                 download.localArtworkUri,
+                download.provider,
                 download.providerItemId,
                 download.artworkUrl
             ) {
                 download.localArtworkUri?.let { Uri.parse(it) }
-                    ?: run {
-                        val file = File(context.filesDir, "covers/${download.providerItemId}.jpg")
-                        if (file.exists() && file.isFile && file.length() > 0) Uri.fromFile(file) else null
-                    }
+                    ?: com.arclune.data.download.DownloadIntegrity.resolveExistingCoverFile(
+                        coversDir = File(context.filesDir, "covers"),
+                        providerId = download.provider,
+                        providerItemId = download.providerItemId
+                    )?.let { Uri.fromFile(it) }
                     ?: download.artworkUrl?.let { Uri.parse(it) }
             }
 
@@ -223,15 +235,21 @@ private fun DownloadItemCard(
                         modifier = Modifier.size(12.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
+                    val baseStatus = when (download.status) {
+                        DownloadStatus.QUEUED -> "Queued"
+                        DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}%" else "Downloading"
+                        DownloadStatus.PAUSED -> "Paused"
+                        DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
+                        DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
+                        DownloadStatus.CANCELLED -> "Cancelled"
+                    }
+                    val sourceSuffix = if (download.isFallbackSource) {
+                        " • via ${com.arclune.domain.provider.ProviderFormatter.format(download.sourceProvider)}"
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = when (download.status) {
-                            DownloadStatus.QUEUED -> "Queued"
-                            DownloadStatus.DOWNLOADING -> if (download.progress >= 0) "Downloading ${download.progress}%" else "Downloading"
-                            DownloadStatus.PAUSED -> "Paused"
-                            DownloadStatus.COMPLETED -> "ARCLUNE DOWNLOAD"
-                            DownloadStatus.FAILED -> "Failed: ${download.errorMessage ?: "Unknown"}"
-                            DownloadStatus.CANCELLED -> "Cancelled"
-                        },
+                        text = baseStatus + sourceSuffix,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = ArcluneTheme.colors.textMuted,
                         maxLines = 1,

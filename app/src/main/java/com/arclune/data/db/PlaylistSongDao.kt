@@ -35,6 +35,16 @@ interface PlaylistSongDao {
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun delete(playlistId: Long, songId: String): Int
 
+    @Query("UPDATE playlist_songs SET position = :position WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun updatePosition(playlistId: Long, songId: String, position: Int): Int
+
+    @Transaction
+    suspend fun reorderSongs(playlistId: Long, orderedSongIds: List<String>) {
+        orderedSongIds.forEachIndexed { index, songId ->
+            updatePosition(playlistId, songId, index)
+        }
+    }
+
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun deleteAllForPlaylist(playlistId: Long)
 

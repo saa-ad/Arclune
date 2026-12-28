@@ -124,6 +124,50 @@ describe('Phase 8.8 — Recently Played, Data Isolation & Personal Library Audit
       await historyRepo.clear();
       expect((await historyRepo.getAll()).length).toBe(0);
     });
+
+    it('omits streamUri on write to history (ingress sanitization)', async () => {
+      const trackWithStream = createMockTrack('jiosaavn:hist_1', 'Streamed Song');
+      trackWithStream.streamUri = 'https://aac.saavncdn.com/streamed_hist.mp4';
+      trackWithStream.previewUrl = 'https://apple.com/preview.m4a';
+
+      await historyRepo.record(trackWithStream);
+
+      // Verify raw record stored in IndexedDbClient
+      const rawStored = await dbClient.get<any>('history', 'jiosaavn:hist_1');
+      expect(rawStored).not.toBeNull();
+      expect(rawStored.streamUri).toBeUndefined();
+      expect('streamUri' in rawStored).toBe(false);
+      expect(rawStored.previewUrl).toBe('https://apple.com/preview.m4a');
+      expect(rawStored.title).toBe('Streamed Song');
+      expect(typeof rawStored.playedAt).toBe('number');
+
+      // Verify original track was not mutated
+      expect(trackWithStream.streamUri).toBe('https://aac.saavncdn.com/streamed_hist.mp4');
+    });
+
+    it('removes legacy streamUri from history records on read (egress sanitization)', async () => {
+      // Seed a legacy history record containing an expired streamUri
+      await dbClient.put('history', {
+        id: 'jiosaavn:legacy_hist',
+        title: 'Legacy Played Song',
+        artist: 'Legacy Artist',
+        album: 'Legacy Album',
+        durationMs: 150000,
+        provider: 'jiosaavn',
+        providerTrackId: 'legacy_hist',
+        streamUri: 'https://aac.saavncdn.com/expired_history.mp4',
+        previewUrl: 'https://apple.com/preview.m4a',
+        playedAt: Date.now() - 50000
+      });
+
+      const all = await historyRepo.getAll();
+      const found = all.find(t => t.id === 'jiosaavn:legacy_hist');
+      expect(found).toBeDefined();
+      expect((found as any).streamUri).toBeUndefined();
+      expect('streamUri' in found!).toBe(false);
+      expect(found!.previewUrl).toBe('https://apple.com/preview.m4a');
+      expect(found!.playedAt).toBeGreaterThan(0);
+    });
   });
 
   // ── 2. PlaybackController Integration with History ────────────────────

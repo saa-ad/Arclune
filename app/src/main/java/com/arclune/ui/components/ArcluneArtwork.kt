@@ -16,6 +16,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,12 +28,56 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.arclune.ui.theme.ArcluneTheme
 import com.arclune.ui.theme.ArcluneThemeVariant
 import com.arclune.ui.theme.SketchPlayerHeroFrame
 import com.arclune.ui.theme.SketchStroke
+
+/** Standard mini-player and list item thumbnail size in pixels. */
+const val ARTWORK_THUMBNAIL_SIZE_PX: Int = 240
+
+/** Standard atmospheric background artwork target size in pixels. */
+const val ARTWORK_BACKGROUND_SIZE_PX: Int = 480
+
+/** Dedicated Coverflow visual roulette carousel target size in pixels (512x512). */
+const val ARTWORK_CAROUSEL_SIZE_PX: Int = 512
+
+/** Standard full-player hero presentation target size in pixels. */
+const val ARTWORK_HERO_SIZE_PX: Int = 1024
+
+/**
+ * Computes a deterministic resolution-aware memory cache key for artwork.
+ * Prevents low-resolution thumbnail requests (e.g. 240px) from colliding with
+ * or satisfying high-resolution hero requests (e.g. 1024px) in Coil's MemoryCache.
+ */
+fun artworkMemoryCacheKey(artworkUri: Uri, targetSize: Int?): String {
+    return if (targetSize != null) {
+        "${artworkUri}_size_${targetSize}"
+    } else {
+        "${artworkUri}_size_orig"
+    }
+}
+
+/**
+ * Computes the memory cache key of a lower-resolution thumbnail that can serve as an
+ * instant placeholder while a high-resolution hero image decodes.
+ * Returns null if the request itself is already at or below thumbnail resolution, avoiding
+ * redundant or self-referential placeholder lookups.
+ */
+fun artworkPlaceholderMemoryCacheKey(
+    artworkUri: Uri,
+    targetSize: Int?,
+    fallbackSizeOverride: Int? = null
+): String? {
+    val candidate = fallbackSizeOverride ?: ARTWORK_THUMBNAIL_SIZE_PX
+    return if (targetSize != null && targetSize > candidate) {
+        "${artworkUri}_size_$candidate"
+    } else {
+        null
+    }
+}
 
 @Composable
 fun ArcluneArtwork(
@@ -38,8 +86,9 @@ fun ArcluneArtwork(
     modifier: Modifier = Modifier,
     shape: Shape = ArcluneTheme.shapes.small,
     iconSize: Dp = ArcluneTheme.dimensions.iconMedium,
-    targetSize: Int? = 240,
-    variant: ArtworkVariant = ArtworkVariant.STANDARD
+    targetSize: Int? = ARTWORK_THUMBNAIL_SIZE_PX,
+    variant: ArtworkVariant = ArtworkVariant.STANDARD,
+    placeholderTargetSize: Int? = null
 ) {
     val isSketch = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
     val effectiveShape: Shape = when {
@@ -52,31 +101,52 @@ fun ArcluneArtwork(
     val baseModifier = modifier.clip(effectiveShape)
 
     if (artworkUri != null) {
-        SubcomposeAsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
+        val context = LocalContext.current
+        val isReducedMotion = ArcluneTheme.isReducedMotion
+        val request = remember(context, artworkUri, targetSize, placeholderTargetSize, isReducedMotion) {
+            val cacheKey = artworkMemoryCacheKey(artworkUri, targetSize)
+            val placeholderKey = artworkPlaceholderMemoryCacheKey(artworkUri, targetSize, placeholderTargetSize)
+            ImageRequest.Builder(context)
                 .data(artworkUri)
-                .crossfade(200)
+                .memoryCacheKey(cacheKey)
                 .apply {
+                    if (placeholderKey != null) {
+                        placeholderMemoryCacheKey(placeholderKey)
+                    }
                     if (targetSize != null) {
                         size(targetSize)
                     }
                 }
-                .build(),
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
+                .crossfade(if (isReducedMotion) 0 else 150)
+                .build()
+        }
+        var showFallback by remember(artworkUri, targetSize) { mutableStateOf(true) }
+
+        Box(
             modifier = baseModifier
                 .then(
                     if (isSketch && variant != ArtworkVariant.PLAYER_LARGE)
                         SketchStroke(color = ArcluneTheme.colors.ink.copy(alpha = 0.6f))
                     else Modifier
-                ),
-            loading = {
-                ArtworkFallback(modifier = Modifier.matchParentSize(), shape = effectiveShape, iconSize = iconSize, variant = variant)
-            },
-            error = {
-                ArtworkFallback(modifier = Modifier.matchParentSize(), shape = effectiveShape, iconSize = iconSize, variant = variant)
+                )
+        ) {
+            if (showFallback) {
+                ArtworkFallback(
+                    modifier = Modifier.matchParentSize(),
+                    shape = effectiveShape,
+                    iconSize = iconSize,
+                    variant = variant
+                )
             }
-        )
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                onSuccess = { showFallback = false },
+                onError = { showFallback = true },
+                modifier = Modifier.matchParentSize()
+            )
+        }
     } else {
         ArtworkFallback(modifier = baseModifier, shape = effectiveShape, iconSize = iconSize, variant = variant)
     }

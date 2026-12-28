@@ -345,4 +345,55 @@ class NetEaseMusicProviderTest {
         val decrypted = String(decryptedBytes, StandardCharsets.UTF_8)
         assertThat(decrypted).isEqualTo(original)
     }
+
+    @Test
+    fun searchAndGetTrack_propagateProviderAlbumAndArtistIdsWithoutFabrication() = runTest {
+        val searchJson = """
+            {
+              "result": {
+                "songs": [
+                  {
+                    "id": 4444,
+                    "name": "Track NE",
+                    "artists": [{ "id": 888, "name": "Artist NE" }],
+                    "album": { "id": 777, "name": "Album NE" },
+                    "duration": 180000,
+                    "fee": 0
+                  }
+                ]
+              },
+              "code": 200
+            }
+        """.trimIndent()
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(searchJson))
+        val searched = (provider.search("Track NE", 10) as Result.Success).data.single()
+        assertThat(searched.providerAlbumId).isEqualTo("777")
+        assertThat(searched.providerArtistId).isEqualTo("888")
+        assertThat(searched.extra["albumId"]).isEqualTo("777")
+        assertThat(searched.extra["album_id"]).isEqualTo("777")
+        assertThat(searched.extra["artist_id"]).isEqualTo("888")
+
+        val detailJson = """
+            {
+              "songs": [
+                {
+                  "id": 4444,
+                  "name": "Track NE",
+                  "artists": [{ "id": 888, "name": "Artist NE" }],
+                  "album": { "id": 777, "name": "Album NE" },
+                  "duration": 180000,
+                  "fee": 0
+                }
+              ],
+              "code": 200
+            }
+        """.trimIndent()
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(detailJson))
+        mockWebServer.enqueue(MockResponse().setResponseCode(500))
+        val detailed = (provider.getTrack("4444") as Result.Success).data!!
+        assertThat(detailed.providerAlbumId).isEqualTo("777")
+        assertThat(detailed.providerArtistId).isEqualTo("888")
+        assertThat(detailed.extra["album_id"]).isEqualTo("777")
+        assertThat(detailed.extra["artist_id"]).isEqualTo("888")
+    }
 }

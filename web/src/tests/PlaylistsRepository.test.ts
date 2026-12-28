@@ -270,4 +270,112 @@ describe('PlaylistsRepository', () => {
       expect(pass2!.tracks.map(t => t.id)).toEqual([trackA.id, trackB.id]);
     });
   });
+
+  describe('Storage Ingress & Egress Sanitization (Slice 1.3A)', () => {
+    it('omits streamUri from playlist tracks on write (ingress sanitization)', async () => {
+      const pl = await repo.create('Ingress Test Playlist');
+      const trackWithStream: Track = {
+        ...trackA,
+        streamUri: 'https://aac.saavncdn.com/ingress_test.mp4',
+        previewUrl: 'https://apple.com/preview.m4a'
+      };
+
+      await repo.addTrack(pl.id, trackWithStream);
+
+      // Verify raw stored playlist in IndexedDbClient
+      const rawStored = await client.get<any>('playlists', pl.id);
+      expect(rawStored).not.toBeNull();
+      expect(rawStored.tracks.length).toBe(1);
+      expect(rawStored.tracks[0].streamUri).toBeUndefined();
+      expect('streamUri' in rawStored.tracks[0]).toBe(false);
+      expect(rawStored.tracks[0].previewUrl).toBe('https://apple.com/preview.m4a');
+      expect(rawStored.tracks[0].title).toBe('Track Alpha');
+
+      // Verify original track object was not mutated
+      expect(trackWithStream.streamUri).toBe('https://aac.saavncdn.com/ingress_test.mp4');
+    });
+
+    it('removes legacy streamUri from every track on read (egress sanitization)', async () => {
+      // Seed a playlist with multiple tracks containing legacy streamUri
+      await client.put('playlists', {
+        id: 'pl-legacy-test',
+        title: 'Legacy Playlist',
+        description: 'Contains expired streams',
+        isPinned: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        tracks: [
+          { ...trackA, streamUri: 'https://aac.saavncdn.com/old_a.mp4' },
+          { ...trackB, streamUri: 'https://audius.co/stream/old_b.mp4', previewUrl: 'https://preview.com/b.mp3' }
+        ]
+      });
+
+      // getById
+      const fetched = await repo.getById('pl-legacy-test');
+      expect(fetched).not.toBeNull();
+      expect(fetched!.tracks[0].streamUri).toBeUndefined();
+      expect('streamUri' in fetched!.tracks[0]).toBe(false);
+      expect(fetched!.tracks[1].streamUri).toBeUndefined();
+      expect('streamUri' in fetched!.tracks[1]).toBe(false);
+      expect(fetched!.tracks[1].previewUrl).toBe('https://preview.com/b.mp3');
+
+      // getAll
+      const all = await repo.getAll();
+      const inAll = all.find(p => p.id === 'pl-legacy-test');
+      expect(inAll).toBeDefined();
+      expect(inAll!.tracks[0].streamUri).toBeUndefined();
+      expect(inAll!.tracks[1].streamUri).toBeUndefined();
+    });
+
+    it('unrelated playlist updates do not reintroduce legacy URLs', async () => {
+      // Seed a playlist with a legacy track containing streamUri
+      await client.put('playlists', {
+        id: 'pl-update-scrub',
+        title: 'Initial Title',
+        description: 'Initial Desc',
+        isPinned: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        tracks: [
+          { ...trackA, streamUri: 'https://aac.saavncdn.com/legacy_persist.mp4' }
+        ]
+      });
+
+      // Perform an unrelated metadata update
+      await repo.update('pl-update-scrub', { title: 'Updated Title' });
+
+      // Directly inspect raw stored record on disk
+      const rawOnDisk = await client.get<any>('playlists', 'pl-update-scrub');
+      expect(rawOnDisk.title).toBe('Updated Title');
+      expect(rawOnDisk.tracks[0].streamUri).toBeUndefined();
+      expect('streamUri' in rawOnDisk.tracks[0]).toBe(false);
+    });
+
+    it('reorderTracks and removeTrack sanitize residual legacy URLs', async () => {
+      await client.put('playlists', {
+        id: 'pl-reorder-scrub',
+        title: 'Reorder Test',
+        description: 'Testing',
+        isPinned: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        tracks: [
+          { ...trackA, streamUri: 'https://old.com/a.mp4' },
+          { ...trackB, streamUri: 'https://old.com/b.mp4' },
+          { ...trackC, streamUri: 'https://old.com/c.mp4' }
+        ]
+      });
+
+      // Reorder
+      await repo.reorderTracks('pl-reorder-scrub', 0, 1);
+      const rawAfterReorder = await client.get<any>('playlists', 'pl-reorder-scrub');
+      expect(rawAfterReorder.tracks[0].streamUri).toBeUndefined();
+      expect(rawAfterReorder.tracks[1].streamUri).toBeUndefined();
+
+      // Remove
+      await repo.removeTrack('pl-reorder-scrub', 0);
+      const rawAfterRemove = await client.get<any>('playlists', 'pl-reorder-scrub');
+      expect(rawAfterRemove.tracks[0].streamUri).toBeUndefined();
+    });
+  });
 });

@@ -37,7 +37,10 @@ lines:
 
   beforeEach(() => {
     client = new LrcLibClient({ timeoutMs: 1000 });
-    service = new LyricsService(client, 50);
+    const mockFallback = {
+      getLyrics: vi.fn().mockResolvedValue(null)
+    };
+    service = new LyricsService(client, 50, mockFallback);
   });
 
   // 1. Self Aware first lookup fails transiently, second lookup succeeds

@@ -30,7 +30,13 @@ class ItunesDiscoveryDataSourceTest {
         collectionName: String? = "Album",
         artworkUrl100: String? = "https://example.com/100x100bb.jpg",
         trackTimeMillis: Long? = 200000,
-        previewUrl: String? = "https://example.com/preview.m4a"
+        previewUrl: String? = "https://example.com/preview.m4a",
+        collectionId: Long? = null,
+        artistId: Long? = null,
+        trackNumber: Int? = null,
+        discNumber: Int? = null,
+        primaryGenreName: String? = null,
+        releaseDate: String? = null
     ) = ItunesTrackDto(
         trackId = trackId,
         trackName = trackName,
@@ -38,7 +44,13 @@ class ItunesDiscoveryDataSourceTest {
         collectionName = collectionName,
         artworkUrl100 = artworkUrl100,
         trackTimeMillis = trackTimeMillis,
-        previewUrl = previewUrl
+        previewUrl = previewUrl,
+        collectionId = collectionId,
+        artistId = artistId,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        primaryGenreName = primaryGenreName,
+        releaseDate = releaseDate
     )
 
     @Test
@@ -54,7 +66,7 @@ class ItunesDiscoveryDataSourceTest {
 
         assertThat(items).hasSize(1)
         val item = items.first()
-        assertThat(item.provider).isEqualTo("iTunes")
+        assertThat(item.provider).isEqualTo("itunes")
         assertThat(item.providerItemId).isEqualTo("123")
         assertThat(item.title).isEqualTo("Title")
         assertThat(item.artist).isEqualTo("Artist")
@@ -180,5 +192,60 @@ class ItunesDiscoveryDataSourceTest {
             threw = true
         }
         assertThat(threw).isTrue()
+    }
+
+    @Test
+    fun search_preservesOptionalIdsOrderingGenreAndReleaseDateInExtraNonDestructively() = runTest {
+        whenever(api.search("enriched", limit = 25)).thenReturn(
+            ItunesSearchResponse(
+                resultCount = 1,
+                results = listOf(
+                    trackDto(
+                        collectionId = 9001L,
+                        artistId = 5001L,
+                        trackNumber = 3,
+                        discNumber = 2,
+                        primaryGenreName = "Alternative",
+                        releaseDate = "2024-02-01T08:00:00Z"
+                    )
+                )
+            )
+        )
+
+        val item = dataSource.search("enriched").single()
+        assertThat(item.extra["album_id"]).isEqualTo("9001")
+        assertThat(item.extra["artist_id"]).isEqualTo("5001")
+        assertThat(item.extra["track_number"]).isEqualTo("3")
+        assertThat(item.extra["disc_number"]).isEqualTo("2")
+        assertThat(item.extra["genre"]).isEqualTo("Alternative")
+        assertThat(item.extra["genres"]).isEqualTo("Alternative")
+        assertThat(item.extra["release_date"]).isEqualTo("2024-02-01T08:00:00Z")
+    }
+
+    @Test
+    fun searchPage_passesOffsetOnSubsequentPagesViaSearchCatalog() = runTest {
+        whenever(api.search(term = "acoustic", limit = 2)).thenReturn(
+            ItunesSearchResponse(
+                resultCount = 2,
+                results = listOf(trackDto(trackId = 10, trackName = "First"), trackDto(trackId = 11, trackName = "Second"))
+            )
+        )
+        whenever(api.searchCatalog(term = "acoustic", media = "music", entity = "song", limit = 2, offset = 2)).thenReturn(
+            ItunesSearchResponse(
+                resultCount = 1,
+                results = listOf(trackDto(trackId = 12, trackName = "Third"))
+            )
+        )
+
+        val p1 = (dataSource.searchPage("acoustic", limit = 2, cursor = null)
+            as com.arclune.domain.catalog.CatalogResult.Success).data
+        assertThat(p1.items.map { it.providerItemId }).containsExactly("10", "11").inOrder()
+        assertThat(p1.hasMore).isTrue()
+        assertThat(p1.nextCursor).isEqualTo(com.arclune.domain.catalog.CatalogCursor.Offset(2))
+
+        val p2 = (dataSource.searchPage("acoustic", limit = 2, cursor = p1.nextCursor)
+            as com.arclune.domain.catalog.CatalogResult.Success).data
+        assertThat(p2.items.map { it.providerItemId }).containsExactly("12")
+        assertThat(p2.hasMore).isFalse()
     }
 }

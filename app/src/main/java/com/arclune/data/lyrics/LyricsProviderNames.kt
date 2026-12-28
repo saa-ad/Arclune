@@ -14,7 +14,6 @@ object LyricsProviderNames {
         QqMusicLyricsProvider.ID -> "QQ Music"
         KuGouLyricsProvider.ID -> "KuGou"
         JioSaavnLyricsProvider.ID -> "JioSaavn"
-        JamendoLyricsProvider.ID -> "Jamendo"
         OvhLyricsProvider.ID -> "Lyrics.ovh"
         YouTubeMusicSearchLyricsProvider.ID -> "YouTube Music"
         "local" -> "Device"

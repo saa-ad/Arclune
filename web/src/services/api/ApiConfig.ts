@@ -36,5 +36,11 @@ export const API_CONFIG = {
   get archiveOrgBaseUrl(): string {
     return (import.meta.env.VITE_ARCHIVE_ORG_BASE_URL as string) || 'https://archive.org';
   },
-  defaultTimeoutMs: 10000
+  defaultTimeoutMs: 10000,
+  jiosaavnSearchTimeoutMs: 18000,
+  jiosaavnTrackTimeoutMs: 15000,
+  jiosaavnTimeouts: {
+    searchMs: 18000,
+    trackMs: 15000
+  }
 };

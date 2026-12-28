@@ -20,13 +20,13 @@ class ProviderTransparencyTest {
         val ids = ProviderTransparency.services.map { it.id }
         assertThat(ids).containsAtLeast(
             "jiosaavn",
-            "jamendo",
             "itunes",
-            "internet_archive",
             "musopen",
             "ccmixter",
             "openverse"
         )
+        assertThat(ids).doesNotContain("jamendo")
+        assertThat(ids).doesNotContain("internet_archive")
     }
 
     @Test

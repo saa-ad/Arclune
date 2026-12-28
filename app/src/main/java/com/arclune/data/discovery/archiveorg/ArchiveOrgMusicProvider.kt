@@ -7,7 +7,9 @@ import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderTrack
 import com.google.gson.JsonArray
 import com.google.gson.JsonPrimitive
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import java.util.Collections
+import java.util.LinkedHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,19 +18,9 @@ import javax.inject.Singleton
  *
  * Playback/download capability is resolved lazily via the per-item `metadata/<id>`
  * endpoint (which lists the item's files), then selecting the best playable audio
- * file. Resolved metadata is cached per session so repeated capability queries
- * for the same item do not re-hit the network.
+ * file. Resolved metadata is cached in a bounded LRU map so repeated capability
+ * queries for the same item do not re-hit the network (errors are never cached).
  */
-@Singleton
-class ArchiveOrgMusicProvider @Inject constructor(
-    api: ArchiveOrgApiService
-) : AbstractArchiveOrgMusicProvider(
-    api = api,
-    providerId = "internet_archive",
-    providerName = "Internet Archive",
-    collectionFilter = null
-)
-
 open class AbstractArchiveOrgMusicProvider internal constructor(
     internal val api: ArchiveOrgApiService,
     override val providerId: String,
@@ -36,7 +28,12 @@ open class AbstractArchiveOrgMusicProvider internal constructor(
     internal val collectionFilter: String?
 ) : MusicProvider {
 
-    private val trackCache = ConcurrentHashMap<String, Result<ProviderTrack?>>()
+    private val trackCache: MutableMap<String, ProviderTrack?> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, ProviderTrack?>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ProviderTrack?>?): Boolean =
+                size > MAX_TRACK_CACHE_ENTRIES
+        }
+    )
 
     override suspend fun search(query: String, limit: Int): Result<List<ProviderTrack>> {
         return try {
@@ -51,6 +48,8 @@ open class AbstractArchiveOrgMusicProvider internal constructor(
                 ?.mapNotNull { mapSearchDoc(it) }
                 ?: emptyList()
             Result.Success(tracks)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.Error(e)
         }
@@ -73,22 +72,30 @@ open class AbstractArchiveOrgMusicProvider internal constructor(
                 ?.mapNotNull { mapSearchDoc(it) }
                 ?: emptyList()
             Result.Success(tracks)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.Error(e)
         }
     }
 
     override suspend fun getTrack(providerTrackId: String): Result<ProviderTrack?> {
-        trackCache[providerTrackId]?.let { return it }
+        if (trackCache.containsKey(providerTrackId)) {
+            return Result.Success(trackCache[providerTrackId])
+        }
 
-        val resolved = try {
+        return try {
             val response = api.getMetadata(providerTrackId)
-            mapMetadataToTrack(providerTrackId, response)
+            val result = mapMetadataToTrack(providerTrackId, response)
+            if (result is Result.Success) {
+                trackCache[providerTrackId] = result.data
+            }
+            result
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.Error(e)
         }
-        trackCache[providerTrackId] = resolved
-        return resolved
     }
 
     override suspend fun getPlaybackCapability(track: ProviderTrack): PlaybackCapability {
@@ -268,6 +275,7 @@ open class AbstractArchiveOrgMusicProvider internal constructor(
     }
 
     companion object {
+        private const val MAX_TRACK_CACHE_ENTRIES = 256
         const val EXTRA_AUDIO_URL = "audioUrl"
         const val EXTRA_FORMAT = "format"
         const val EXTRA_FILE_SIZE = "fileSizeBytes"

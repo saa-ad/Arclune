@@ -98,4 +98,79 @@ class DiscoveryRepositoryTest {
         assertThat(result.data[0].provider).isEqualTo("iTunes")
         assertThat(result.data[1].providerItemId).isEqualTo("2")
     }
+
+    @Test
+    fun compositeDiscovery_excludedInternetArchive_skipsArchiveWithoutDisablingNormalSearch() = runTest {
+        val itunes = Mockito.mock(com.arclune.data.discovery.itunes.ItunesDiscoveryDataSource::class.java)
+        whenever(itunes.search("ambient", 25)).thenReturn(emptyList())
+
+        var archiveSearchCount = 0
+        fun fakeProvider(
+            id: String,
+            name: String,
+            onSearch: suspend (String, Int) -> Result<List<com.arclune.domain.provider.ProviderTrack>>
+        ) = object : com.arclune.domain.provider.MusicProvider {
+            override val providerId = id
+            override val providerName = name
+            override suspend fun search(query: String, limit: Int) = onSearch(query, limit)
+            override suspend fun getTrack(providerTrackId: String): Result<com.arclune.domain.provider.ProviderTrack?> =
+                Result.Success(null)
+            override suspend fun getPlaybackCapability(track: com.arclune.domain.provider.ProviderTrack) =
+                com.arclune.domain.model.PlaybackCapability.NotPlayable
+            override suspend fun getDownloadCapability(track: com.arclune.domain.provider.ProviderTrack) =
+                com.arclune.domain.model.DownloadCapability.NotDownloadable
+            override suspend fun getStreamUrl(track: com.arclune.domain.provider.ProviderTrack): Result<String?> =
+                Result.Success(null)
+            override suspend fun getDownloadInfo(track: com.arclune.domain.provider.ProviderTrack): Result<com.arclune.domain.provider.DownloadInfo?> =
+                Result.Success(null)
+        }
+
+        val archiveProvider = fakeProvider("internet_archive", "Internet Archive") { _, _ ->
+            archiveSearchCount++
+            Result.Success(
+                listOf(
+                    com.arclune.domain.provider.ProviderTrack(
+                        providerId = "internet_archive",
+                        providerTrackId = "ia-1",
+                        title = "Spoken Archive",
+                        artist = "Archivist",
+                        album = "Logs"
+                    )
+                )
+            )
+        }
+        val audiusProvider = fakeProvider("audius", "Audius") { _, _ ->
+            Result.Success(
+                listOf(
+                    com.arclune.domain.provider.ProviderTrack(
+                        providerId = "audius",
+                        providerTrackId = "au-1",
+                        title = "Ambient Pulse",
+                        artist = "Producer",
+                        album = "Pulse"
+                    )
+                )
+            )
+        }
+
+        val composite = com.arclune.data.discovery.CompositeDiscoveryDataSource(
+            itunes = itunes,
+            providers = listOf(archiveProvider, audiusProvider)
+        )
+        val compositeRepo = DiscoveryRepositoryImpl(composite)
+
+        // Home-style excluded call skips Internet Archive completely (separate cache key)
+        val excluded = compositeRepo.search(
+            query = "ambient",
+            providerFilter = null,
+            excludedProviders = setOf("internet_archive")
+        ) as Result.Success
+        assertThat(excluded.data.map { it.provider }).containsExactly("audius")
+        assertThat(archiveSearchCount).isEqualTo(0)
+
+        // Normal Search / Discover call still returns Internet Archive cleanly
+        val unfiltered = compositeRepo.search("ambient") as Result.Success
+        assertThat(unfiltered.data.map { it.provider }).containsExactly("internet_archive", "audius")
+        assertThat(archiveSearchCount).isEqualTo(1)
+    }
 }

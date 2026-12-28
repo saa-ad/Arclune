@@ -1,6 +1,7 @@
 import { Playlist, Track } from '../../types';
 import { IPlaylistsRepository, StoredPlaylist } from './StorageTypes';
 import { IndexedDbClient, indexedDbClient } from './IndexedDbClient';
+import { sanitizeTrackForStorage, sanitizeTracksForStorage } from './TrackStorageSanitizer';
 import {
   DEV_GIFT_PLAYLIST_1_ID,
   DEV_GIFT_PLAYLIST_2_ID,
@@ -35,7 +36,11 @@ export class PlaylistsRepository implements IPlaylistsRepository {
         ]);
 
         if (!existing1) {
-          await this.client.put<StoredPlaylist>('playlists', INITIAL_DEVELOPER_GIFT_PLAYLIST_1);
+          const initial1: StoredPlaylist = {
+            ...INITIAL_DEVELOPER_GIFT_PLAYLIST_1,
+            tracks: sanitizeTracksForStorage(INITIAL_DEVELOPER_GIFT_PLAYLIST_1.tracks)
+          };
+          await this.client.put<StoredPlaylist>('playlists', initial1);
         } else {
           // Phase 10F Safe Reconciliation: Prune excluded tracks from existing Dil Se playlist
           const excludedIds = new Set(['dev:bairagi-ashman', 'jiosaavn:fBTGFtki']);
@@ -53,7 +58,7 @@ export class PlaylistsRepository implements IPlaylistsRepository {
             );
             const reconciled: StoredPlaylist = {
               ...existing1,
-              tracks: prunedTracks,
+              tracks: sanitizeTracksForStorage(prunedTracks),
               updatedAt: Date.now()
             };
             await this.client.put<StoredPlaylist>('playlists', reconciled);
@@ -62,7 +67,11 @@ export class PlaylistsRepository implements IPlaylistsRepository {
         }
 
         if (!existing2) {
-          await this.client.put<StoredPlaylist>('playlists', INITIAL_DEVELOPER_GIFT_PLAYLIST_2);
+          const initial2: StoredPlaylist = {
+            ...INITIAL_DEVELOPER_GIFT_PLAYLIST_2,
+            tracks: sanitizeTracksForStorage(INITIAL_DEVELOPER_GIFT_PLAYLIST_2.tracks)
+          };
+          await this.client.put<StoredPlaylist>('playlists', initial2);
         }
       } catch (err: any) {
         console.warn('[PlaylistsRepository] Seeding developer gift playlists failed:', err.message);
@@ -158,6 +167,7 @@ export class PlaylistsRepository implements IPlaylistsRepository {
       title: updates.title !== undefined ? updates.title.trim() : existing.title,
       description: updates.description !== undefined ? updates.description.trim() : existing.description,
       coverUrl: updates.coverUrl !== undefined ? updates.coverUrl : existing.coverUrl,
+      tracks: sanitizeTracksForStorage(existing.tracks || []),
       updatedAt: Date.now()
     };
 
@@ -186,6 +196,7 @@ export class PlaylistsRepository implements IPlaylistsRepository {
 
   /**
    * Appends a track to the playlist.
+   * Sanitizes input track and cleans existing tracks before saving.
    */
   async addTrack(playlistId: string, track: Track): Promise<Playlist> {
     const existing = await this.client.get<StoredPlaylist>('playlists', playlistId);
@@ -193,16 +204,18 @@ export class PlaylistsRepository implements IPlaylistsRepository {
       throw new Error(`Playlist with ID "${playlistId}" does not exist.`);
     }
 
+    const sanitizedTrack = sanitizeTrackForStorage(track);
+
     // Duplicate prevention: if track is already in playlist, return existing
-    if (existing.tracks.some(t => t.id === track.id)) {
+    if (existing.tracks.some(t => t.id === sanitizedTrack.id)) {
       return this.toPlaylistModel(existing);
     }
 
-    const newTracks = [...existing.tracks, track];
+    const newTracks = [...sanitizeTracksForStorage(existing.tracks || []), sanitizedTrack];
     const updated: StoredPlaylist = {
       ...existing,
       tracks: newTracks,
-      coverUrl: existing.coverUrl || track.artworkUrl,
+      coverUrl: existing.coverUrl || sanitizedTrack.artworkUrl,
       updatedAt: Date.now()
     };
 
@@ -212,6 +225,7 @@ export class PlaylistsRepository implements IPlaylistsRepository {
 
   /**
    * Removes a track from the playlist at specified index.
+   * Cleans residual streamUri from remaining tracks on write.
    */
   async removeTrack(playlistId: string, trackIndex: number): Promise<Playlist> {
     const existing = await this.client.get<StoredPlaylist>('playlists', playlistId);
@@ -223,7 +237,7 @@ export class PlaylistsRepository implements IPlaylistsRepository {
       return this.toPlaylistModel(existing);
     }
 
-    const newTracks = [...existing.tracks];
+    const newTracks = [...sanitizeTracksForStorage(existing.tracks || [])];
     newTracks.splice(trackIndex, 1);
 
     const updated: StoredPlaylist = {
@@ -238,6 +252,7 @@ export class PlaylistsRepository implements IPlaylistsRepository {
 
   /**
    * Reorders a track within a playlist.
+   * Cleans residual streamUri from tracks on write.
    */
   async reorderTracks(playlistId: string, fromIndex: number, toIndex: number): Promise<Playlist> {
     const existing = await this.client.get<StoredPlaylist>('playlists', playlistId);
@@ -255,7 +270,7 @@ export class PlaylistsRepository implements IPlaylistsRepository {
       return this.toPlaylistModel(existing);
     }
 
-    const newTracks = [...existing.tracks];
+    const newTracks = [...sanitizeTracksForStorage(existing.tracks || [])];
     const [moved] = newTracks.splice(fromIndex, 1);
     newTracks.splice(toIndex, 0, moved);
 
@@ -270,7 +285,8 @@ export class PlaylistsRepository implements IPlaylistsRepository {
   }
 
   private toPlaylistModel(stored: StoredPlaylist): Playlist {
-    const tracks = stored.tracks || [];
+    const rawTracks = stored.tracks || [];
+    const tracks = sanitizeTracksForStorage(rawTracks);
     const durationMs = tracks.reduce((sum, t) => sum + (t.durationMs || 0), 0);
     return {
       id: stored.id,

@@ -50,6 +50,36 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".ui.widget.ArcluneCompactWidgetProvider"
+            android:label="Arclune Compact"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.arclune.widget.ACTION_PLAY_PAUSE" />
+                <action android:name="com.arclune.widget.ACTION_NEXT" />
+                <action android:name="com.arclune.widget.ACTION_PREVIOUS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/arclune_widget_info_compact" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.ArcluneStandardWidgetProvider"
+            android:label="Arclune Standard"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.arclune.widget.ACTION_PLAY_PAUSE" />
+                <action android:name="com.arclune.widget.ACTION_NEXT" />
+                <action android:name="com.arclune.widget.ACTION_PREVIOUS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/arclune_widget_info_standard" />
+        </receiver>
+
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

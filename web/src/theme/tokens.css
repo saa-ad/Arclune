@@ -1,6 +1,28 @@
 /* Arclune Web — Authoritative Design Tokens */
 :root {
-  /* Surfaces & Foundation */
+  /* Surfaces & Foundation (RGB Channels for Tailwind opacity support) */
+  --color-bg-rgb: 18 17 19;
+  --color-bg-secondary-rgb: 24 23 26;
+  --color-surface-rgb: 32 30 34;
+  --color-card-rgb: 40 38 43;
+  --color-card-hover-rgb: 50 48 54;
+
+  /* Classic Crimson Accent & Atmosphere (RGB Channels) */
+  --color-crimson-rgb: 194 24 58;
+  --color-crimson-bright-rgb: 216 34 70;
+  --color-crimson-deep-rgb: 74 11 23;
+  --color-crimson-peak-rgb: 255 117 143;
+
+  /* Typography Colors (RGB Channels) */
+  --color-text-primary-rgb: 247 242 243;
+  --color-text-secondary-rgb: 189 178 180;
+  --color-text-muted-rgb: 142 130 133;
+
+  /* Hairline Borders & Dividers (RGB Channels) */
+  --color-border-rgb: 58 34 40;
+  --color-border-strong-rgb: 45 43 48;
+
+  /* Standard Hex & Color Aliases (for direct CSS/Canvas consumption) */
   --color-bg: #121113;
   --color-bg-secondary: #18171A;
   --color-surface: #201E22;
@@ -30,6 +52,35 @@
   --color-border-strong: #2D2B30;
   --color-frosted-glass: rgba(24, 23, 26, 0.85);
   --color-frosted-border: rgba(194, 24, 58, 0.22);
+  --color-glass-hover: rgba(40, 38, 43, 0.95);
+
+  /* Semantic Aliases (for future multi-theme parity) */
+  --color-brand-primary: var(--color-crimson);
+  --color-brand-accent: var(--color-crimson-bright);
+  --color-brand-container: var(--color-crimson-deep);
+  --color-brand-peak: var(--color-crimson-peak);
+  --color-brand-glow: var(--color-crimson-glow);
+
+  --color-surface-base: var(--color-bg);
+  --color-surface-secondary: var(--color-bg-secondary);
+  --color-surface-elevated: var(--color-surface);
+  --color-surface-card: var(--color-card);
+  --color-surface-glass: var(--color-frosted-glass);
+
+  --color-border-hairline: var(--color-border);
+  --color-border-structural: var(--color-border-strong);
+  --color-border-strong-structural: var(--color-border-strong); /* Backwards-compatible alias */
+  --color-border-glass: var(--color-frosted-border);
+
+  --color-content-primary: var(--color-text-primary);
+  --color-content-secondary: var(--color-text-secondary);
+  --color-content-muted: var(--color-text-muted);
+
+  /* Note: Tailwind directly consumes the 14 base RGB channel variables above
+     (--color-*-rgb) via rgb(var(--color-...-rgb) / <alpha-value>).
+     Alternate theme stylesheets (e.g. [data-theme="aero"]) must override those
+     base RGB channel variables alongside the base color variables to re-theme
+     Tailwind opacity utilities without an intermediate layer. */
 
   /* Motion & Easing */
   --motion-fast: 120ms;

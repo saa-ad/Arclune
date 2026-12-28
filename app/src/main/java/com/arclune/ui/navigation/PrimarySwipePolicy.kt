@@ -65,7 +65,8 @@ object PrimarySwipePolicy {
         currentRoute: String?,
         direction: PrimarySwipeDirection
     ): String? {
-        val index = ORDERED_ROUTES.indexOf(currentRoute)
+        val baseRoute = currentRoute?.substringBefore('?')
+        val index = ORDERED_ROUTES.indexOf(baseRoute)
         if (index == -1) return null
         val target = when (direction) {
             PrimarySwipeDirection.RIGHT -> index + 1

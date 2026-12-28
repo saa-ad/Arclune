@@ -106,9 +106,10 @@ class DownloadLifecycleHardeningTest {
         val server = MockWebServer()
         server.start()
         try {
-            val audio = "audio-bytes".toByteArray()
+            val audio = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 0) +
+                "audio-bytes".toByteArray()
             server.enqueue(
-                MockResponse().setBody(String(audio)).setResponseCode(200)
+                MockResponse().setBody(okio.Buffer().write(audio)).setResponseCode(200)
                     .addHeader("Content-Length", audio.size.toString())
             )
             val dest = File(context.filesDir, "downloads/race/track.mp3")

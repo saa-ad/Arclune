@@ -1,8 +1,12 @@
 package com.arclune.data.repository
 
 import android.net.Uri
+import com.arclune.core.common.ArcluneDispatchers
+import com.arclune.core.common.Dispatcher
 import com.arclune.core.model.MediaId
 import com.arclune.data.curated.CuratedPlaylistDataSource
+import com.arclune.data.db.BookmarkDao
+import com.arclune.data.db.BookmarkEntity
 import com.arclune.data.db.DownloadEntity
 import com.arclune.data.db.FavoriteDao
 import com.arclune.data.db.FavoriteEntity
@@ -16,21 +20,28 @@ import com.arclune.data.sources.LocalMusicSource
 import com.arclune.data.sources.SavedProviderTrackDataSource
 import com.arclune.domain.model.Album
 import com.arclune.domain.model.Artist
+import com.arclune.domain.model.BookmarkKeyResolver
+import com.arclune.domain.model.BookmarkType
 import com.arclune.domain.model.Playlist
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
+import com.arclune.domain.provider.ProviderFormatter
 import com.arclune.domain.repository.MusicRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import javax.inject.Inject
-import javax.inject.Singleton
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Unified music repository.
@@ -48,7 +59,7 @@ import java.io.File
  * Songs are never duplicated between sources: each source owns its identity space.
  */
 @Singleton
-class MusicRepositoryImpl @Inject constructor(
+class MusicRepositoryImpl internal constructor(
     private val localMusicSource: LocalMusicSource,
     private val downloadedMediaDataSource: DownloadedMediaDataSource,
     private val savedProviderTrackDataSource: SavedProviderTrackDataSource,
@@ -56,8 +67,90 @@ class MusicRepositoryImpl @Inject constructor(
     private val playlistDao: PlaylistDao,
     private val playlistSongDao: PlaylistSongDao,
     private val historyDao: HistoryDao,
-    private val curatedSource: CuratedPlaylistDataSource
+    private val curatedSource: CuratedPlaylistDataSource,
+    private val bookmarkDao: BookmarkDao?,
+    @Dispatcher(ArcluneDispatchers.Default) private val defaultDispatcher: CoroutineDispatcher,
+    @Dispatcher(ArcluneDispatchers.IO) private val ioDispatcher: CoroutineDispatcher,
+    @Suppress("UNUSED_PARAMETER") marker: Unit
 ) : MusicRepository {
+
+    @Inject
+    constructor(
+        localMusicSource: LocalMusicSource,
+        downloadedMediaDataSource: DownloadedMediaDataSource,
+        savedProviderTrackDataSource: SavedProviderTrackDataSource,
+        favoriteDao: FavoriteDao,
+        playlistDao: PlaylistDao,
+        playlistSongDao: PlaylistSongDao,
+        historyDao: HistoryDao,
+        curatedSource: CuratedPlaylistDataSource,
+        bookmarkDao: BookmarkDao,
+        @Dispatcher(ArcluneDispatchers.Default) defaultDispatcher: CoroutineDispatcher,
+        @Dispatcher(ArcluneDispatchers.IO) ioDispatcher: CoroutineDispatcher
+    ) : this(
+        localMusicSource = localMusicSource,
+        downloadedMediaDataSource = downloadedMediaDataSource,
+        savedProviderTrackDataSource = savedProviderTrackDataSource,
+        favoriteDao = favoriteDao,
+        playlistDao = playlistDao,
+        playlistSongDao = playlistSongDao,
+        historyDao = historyDao,
+        curatedSource = curatedSource,
+        bookmarkDao = bookmarkDao as BookmarkDao?,
+        defaultDispatcher = defaultDispatcher,
+        ioDispatcher = ioDispatcher,
+        marker = Unit
+    )
+
+    constructor(
+        localMusicSource: LocalMusicSource,
+        downloadedMediaDataSource: DownloadedMediaDataSource,
+        savedProviderTrackDataSource: SavedProviderTrackDataSource,
+        favoriteDao: FavoriteDao,
+        playlistDao: PlaylistDao,
+        playlistSongDao: PlaylistSongDao,
+        historyDao: HistoryDao,
+        curatedSource: CuratedPlaylistDataSource,
+        defaultDispatcher: CoroutineDispatcher,
+        ioDispatcher: CoroutineDispatcher
+    ) : this(
+        localMusicSource,
+        downloadedMediaDataSource,
+        savedProviderTrackDataSource,
+        favoriteDao,
+        playlistDao,
+        playlistSongDao,
+        historyDao,
+        curatedSource,
+        null,
+        defaultDispatcher,
+        ioDispatcher,
+        Unit
+    )
+
+    constructor(
+        localMusicSource: LocalMusicSource,
+        downloadedMediaDataSource: DownloadedMediaDataSource,
+        savedProviderTrackDataSource: SavedProviderTrackDataSource,
+        favoriteDao: FavoriteDao,
+        playlistDao: PlaylistDao,
+        playlistSongDao: PlaylistSongDao,
+        historyDao: HistoryDao,
+        curatedSource: CuratedPlaylistDataSource
+    ) : this(
+        localMusicSource,
+        downloadedMediaDataSource,
+        savedProviderTrackDataSource,
+        favoriteDao,
+        playlistDao,
+        playlistSongDao,
+        historyDao,
+        curatedSource,
+        null,
+        Dispatchers.Default,
+        Dispatchers.IO,
+        Unit
+    )
 
     constructor(
         localMusicSource: LocalMusicSource,
@@ -75,7 +168,11 @@ class MusicRepositoryImpl @Inject constructor(
         playlistDao,
         playlistSongDao,
         historyDao,
-        CuratedPlaylistDataSource.empty()
+        CuratedPlaylistDataSource.empty(),
+        null,
+        Dispatchers.Default,
+        Dispatchers.IO,
+        Unit
     )
 
     // ── Unified song list (device + downloaded + saved provider tracks) ────────────
@@ -92,27 +189,34 @@ class MusicRepositoryImpl @Inject constructor(
     // transform itself is CPU-bound and belongs on Default.
     override fun getSongs(): Flow<List<Song>> =
         combine(
-            localMusicSource.observeSongs(),
+            localMusicSource.observeSongs().catch { e ->
+                if (e is SecurityException) emit(emptyList()) else throw e
+            },
             downloadedMediaDataSource.observeDownloadedSongs(),
             savedProviderTrackDataSource.observeSavedTracks()
         ) { deviceSongs, downloadedSongs, savedTracks ->
             DownloadedMediaDataSource.deduplicateLibrarySongs(deviceSongs + downloadedSongs + savedTracks)
-        }.flowOn(Dispatchers.Default)
+        }
+            .distinctUntilChanged()
+            .flowOn(defaultDispatcher)
 
     override fun getAlbums(): Flow<List<Album>> =
-        getSongs().map { songs ->
-            LocalMusicSource.deriveAlbums(songs)
-        }.flowOn(Dispatchers.Default)
+        getSongs()
+            .map { songs -> LocalMusicSource.deriveAlbums(songs) }
+            .distinctUntilChanged()
+            .flowOn(defaultDispatcher)
 
     override fun getArtists(): Flow<List<Artist>> =
-        getSongs().map { songs ->
-            LocalMusicSource.deriveArtists(songs)
-        }.flowOn(Dispatchers.Default)
+        getSongs()
+            .map { songs -> LocalMusicSource.deriveArtists(songs) }
+            .distinctUntilChanged()
+            .flowOn(defaultDispatcher)
 
     override fun searchSongs(query: String): Flow<List<Song>> =
-        getSongs().map { songs ->
-            LocalMusicSource.searchSongs(songs, query)
-        }.flowOn(Dispatchers.Default)
+        getSongs()
+            .map { songs -> LocalMusicSource.searchSongs(songs, query) }
+            .distinctUntilChanged()
+            .flowOn(defaultDispatcher)
 
     override fun getPlaylists(): Flow<List<Playlist>> =
         playlistDao.observePlaylistsWithCounts().map { list ->
@@ -136,8 +240,24 @@ class MusicRepositoryImpl @Inject constructor(
 
     override fun getPlaylistsWithCounts(): Flow<List<Playlist>> = getPlaylists()
 
-    override fun getFavoriteSongIds(): Flow<Set<MediaId>> =
-        favoriteDao.observeFavoriteIds().map { list -> list.map { MediaId(it) }.toSet() }
+    override fun getFavoriteSongIds(): Flow<Set<MediaId>> {
+        val dao = bookmarkDao ?: return favoriteDao.observeFavoriteIds().map { list -> list.map { MediaId(it) }.toSet() }
+        return dao.observeByType(BookmarkType.SONG.storageValue).map { entities ->
+            buildSet {
+                for (entity in entities) {
+                    add(MediaId(entity.canonicalId))
+                    entity.localId?.takeIf { it.isNotBlank() }?.let { add(MediaId(it)) }
+                    entity.routeToken.takeIf { it.isNotBlank() }?.let { add(MediaId(it)) }
+                    val pid = entity.providerId?.takeIf { it.isNotBlank() }
+                    val remote = entity.providerItemId?.takeIf { it.isNotBlank() }
+                    if (pid != null && remote != null) {
+                        add(MediaId("$pid:$remote"))
+                        add(MediaId(remote))
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Recently played songs, resolved against the unified library so that
@@ -164,7 +284,8 @@ class MusicRepositoryImpl @Inject constructor(
                 val map = allSongs.associateBy { it.id.value }
                 val byProvider = mutableMapOf<String, Song>()
                 for (song in allSongs) {
-                    val provider = song.providerId?.takeIf { it.isNotBlank() }?.lowercase() ?: continue
+                    val provider = ProviderFormatter.canonicalProviderId(song.providerId)
+                        .takeIf { it.isNotBlank() } ?: continue
                     val track = song.providerTrackId?.takeIf { it.isNotBlank() } ?: continue
                     byProvider.putIfAbsent("$provider:$track", song)
                 }
@@ -177,19 +298,20 @@ class MusicRepositoryImpl @Inject constructor(
 
     private suspend fun getCanonicalProviderKey(rawId: String): String? {
         if (rawId.isBlank()) return null
-        for (prefix in listOf("full:", "preview:")) {
+        for (prefix in listOf("full:", "online:", "preview:")) {
             if (rawId.startsWith(prefix)) {
                 val rest = rawId.removePrefix(prefix)
-                val provider = rest.substringBefore(":")
+                val provider = ProviderFormatter.canonicalProviderId(rest.substringBefore(":"))
                 val track = rest.substringAfter(":", "")
-                if (provider.isNotBlank() && track.isNotBlank()) return "${provider.lowercase()}:$track"
+                if (provider.isNotBlank() && track.isNotBlank()) return "$provider:$track"
             }
         }
         if (rawId.startsWith("saved_")) {
             val dbId = rawId.removePrefix("saved_").toLongOrNull() ?: return null
             return try {
                 val saved = savedProviderTrackDataSource.getSavedTrackById(dbId) ?: return null
-                val provider = saved.providerId?.takeIf { it.isNotBlank() }?.lowercase() ?: return null
+                val provider = ProviderFormatter.canonicalProviderId(saved.providerId)
+                    .takeIf { it.isNotBlank() } ?: return null
                 val track = saved.providerTrackId?.takeIf { it.isNotBlank() } ?: return null
                 "$provider:$track"
             } catch (e: CancellationException) {
@@ -202,7 +324,8 @@ class MusicRepositoryImpl @Inject constructor(
             val downloadId = DownloadedMediaDataSource.downloadIdFromSongId(MediaId(rawId)) ?: return null
             return try {
                 val entity = downloadedMediaDataSource.getDownloadEntity(downloadId) ?: return null
-                val provider = entity.provider.takeIf { it.isNotBlank() }?.lowercase() ?: return null
+                val provider = ProviderFormatter.canonicalProviderId(entity.provider)
+                    .takeIf { it.isNotBlank() } ?: return null
                 val track = entity.providerItemId.takeIf { it.isNotBlank() } ?: return null
                 "$provider:$track"
             } catch (e: CancellationException) {
@@ -212,16 +335,21 @@ class MusicRepositoryImpl @Inject constructor(
             }
         }
         if (rawId.contains(":") && !rawId.startsWith("file:") && !rawId.startsWith("content:") && !rawId.startsWith("http:") && !rawId.startsWith("https:")) {
-            val provider = rawId.substringBefore(":").lowercase()
+            val provider = ProviderFormatter.canonicalProviderId(rawId.substringBefore(":"))
             val track = rawId.substringAfter(":")
             if (provider.isNotBlank() && track.isNotBlank()) return "$provider:$track"
         }
         val curated = curatedSource.findCuratedTrack(rawId)
         if (curated != null && !curated.providerId.isNullOrBlank() && !curated.providerTrackId.isNullOrBlank()) {
-            return "${curated.providerId.lowercase()}:${curated.providerTrackId}"
+            val canonicalPid = ProviderFormatter.canonicalProviderId(curated.providerId)
+                .ifBlank { curated.providerId.lowercase() }
+            return "$canonicalPid:${curated.providerTrackId}"
         }
         return null
     }
+
+    override suspend fun getEquivalentSongIds(songId: MediaId): Set<String> =
+        getEquivalentSongIds(songId.value)
 
     private suspend fun getEquivalentSongIds(rawId: String): Set<String> {
         val out = mutableSetOf(rawId)
@@ -260,6 +388,60 @@ class MusicRepositoryImpl @Inject constructor(
 
     override suspend fun toggleFavorite(songId: MediaId): Boolean {
         val ids = getEquivalentSongIds(songId.value)
+        val providerKey = getCanonicalProviderKey(songId.value)
+        val pid = providerKey?.substringBefore(":")?.takeIf { it.isNotBlank() }
+        val remote = providerKey?.substringAfter(":", "")?.takeIf { it.isNotBlank() }
+        val bDao = bookmarkDao
+        if (bDao != null) {
+            val canonicalKey = BookmarkKeyResolver.songKey(songId.value, pid, remote)
+            val isSaved = bDao.isBookmarked(
+                entityType = BookmarkType.SONG.storageValue,
+                bookmarkKey = canonicalKey,
+                localId = songId.value,
+                providerId = pid,
+                providerItemId = remote
+            ) || ids.any { favoriteDao.isFavorite(it) }
+            return if (isSaved) {
+                bDao.deleteMatching(
+                    entityType = BookmarkType.SONG.storageValue,
+                    bookmarkKey = canonicalKey,
+                    localId = songId.value,
+                    providerId = pid,
+                    providerItemId = remote
+                )
+                ids.forEach {
+                    bDao.deleteByKey(BookmarkKeyResolver.songKey(it))
+                    bDao.deleteByKey("song:local:$it")
+                    favoriteDao.delete(it)
+                }
+                false
+            } else {
+                val hydratedSong = try {
+                    getSongs().first().find { it.id == songId || it.id.value in ids }
+                } catch (_: Exception) {
+                    null
+                } ?: curatedSource.findCuratedTrack(songId.value)
+                bDao.upsert(
+                    BookmarkEntity(
+                        bookmarkKey = canonicalKey,
+                        entityType = BookmarkType.SONG.storageValue,
+                        canonicalId = if (pid != null && remote != null) "$pid:$remote" else songId.value,
+                        localId = hydratedSong?.id?.value ?: songId.value,
+                        providerId = pid,
+                        providerItemId = remote,
+                        routeToken = hydratedSong?.id?.value ?: songId.value,
+                        title = hydratedSong?.title.orEmpty(),
+                        subtitle = hydratedSong?.artist.orEmpty(),
+                        artworkUrl = hydratedSong?.artworkUri?.toString()?.takeIf { it.isNotBlank() },
+                        year = hydratedSong?.year ?: 0,
+                        durationMs = hydratedSong?.durationMs ?: 0L,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+                favoriteDao.insert(FavoriteEntity(songId = songId.value))
+                true
+            }
+        }
         val isFav = ids.any { favoriteDao.isFavorite(it) }
         return if (isFav) {
             ids.forEach { favoriteDao.delete(it) }
@@ -284,6 +466,15 @@ class MusicRepositoryImpl @Inject constructor(
         val trimmed = newName.trim()
         require(trimmed.isNotBlank()) { "Playlist name cannot be blank" }
         playlistDao.rename(playlistId, trimmed, System.currentTimeMillis())
+        val updated = playlistDao.getPlaylistWithCount(playlistId)
+        if (updated != null) {
+            bookmarkDao?.updatePlaylistSnapshot(
+                playlistId = playlistId.toString(),
+                title = updated.name,
+                trackCount = updated.songCount,
+                artworkUrl = updated.coverPath
+            )
+        }
     }
 
     override suspend fun deletePlaylist(playlistId: Long) {
@@ -292,6 +483,7 @@ class MusicRepositoryImpl @Inject constructor(
             return
         }
         playlistDao.delete(playlistId)
+        bookmarkDao?.deletePlaylistBookmark(playlistId.toString())
     }
 
     override suspend fun updatePlaylistCover(playlistId: Long, coverPath: String?) {
@@ -300,6 +492,15 @@ class MusicRepositoryImpl @Inject constructor(
             return
         }
         playlistDao.updateCoverPath(playlistId, coverPath, System.currentTimeMillis())
+        val updated = playlistDao.getPlaylistWithCount(playlistId)
+        if (updated != null) {
+            bookmarkDao?.updatePlaylistSnapshot(
+                playlistId = playlistId.toString(),
+                title = updated.name,
+                trackCount = updated.songCount,
+                artworkUrl = updated.coverPath
+            )
+        }
     }
 
     /**
@@ -344,10 +545,16 @@ class MusicRepositoryImpl @Inject constructor(
                     val map = allSongs.associateBy { it.id.value }
                     val providerTrackMap = allSongs.filter { it.providerTrackId != null }.associateBy { it.providerTrackId!! }
                     val providerCompositeMap = allSongs.filter { it.providerId != null && it.providerTrackId != null }
-                        .associateBy { "${it.providerId!!.lowercase()}:${it.providerTrackId}" }
+                        .associateBy {
+                            val canonicalPid = ProviderFormatter.canonicalProviderId(it.providerId)
+                                .ifBlank { it.providerId!!.lowercase() }
+                            "$canonicalPid:${it.providerTrackId}"
+                        }
                     playlistEntities.mapNotNull { entity ->
                         val canonicalKey = if (entity.songId.contains(":") && !entity.songId.startsWith("file:") && !entity.songId.startsWith("content:")) {
-                            "${entity.songId.substringBefore(":").lowercase()}:${entity.songId.substringAfter(":")}"
+                            val canonicalPid = ProviderFormatter.canonicalProviderId(entity.songId.substringBefore(":"))
+                                .ifBlank { entity.songId.substringBefore(":").lowercase() }
+                            "$canonicalPid:${entity.songId.substringAfter(":")}"
                         } else entity.songId
                         map[entity.songId]
                             ?: providerCompositeMap[canonicalKey]
@@ -399,6 +606,9 @@ class MusicRepositoryImpl @Inject constructor(
     private fun DownloadEntity.toStreamingFallback(): Song {
         val artUri = artworkUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
             ?: localArtworkUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        val parsedGenres = DownloadedMediaDataSource.parseGenres(genres)
+        val canonicalPid = ProviderFormatter.canonicalProviderId(provider)
+            .ifBlank { provider }
         return Song(
             id = MediaId("download_$id"),
             title = title.ifBlank { "Unknown Title" },
@@ -409,14 +619,20 @@ class MusicRepositoryImpl @Inject constructor(
             uri = Uri.EMPTY, // No valid local file: resolver falls back to provider streaming.
             artworkUri = artUri,
             lyricsUri = null,
-            trackNumber = 0,
-            year = 0,
+            trackNumber = trackNumber,
+            year = year,
             dateAdded = createdAt,
             sizeBytes = 0L,
             displayName = title,
             relativePath = null,
-            providerId = provider.takeIf { it.isNotBlank() },
-            providerTrackId = providerItemId.takeIf { it.isNotBlank() }
+            providerId = canonicalPid.takeIf { it.isNotBlank() },
+            providerTrackId = providerItemId.takeIf { it.isNotBlank() },
+            discNumber = discNumber,
+            genre = parsedGenres.firstOrNull(),
+            language = language?.takeIf { it.isNotBlank() },
+            providerAlbumId = providerAlbumId?.takeIf { it.isNotBlank() },
+            providerArtistId = providerArtistId?.takeIf { it.isNotBlank() },
+            genres = parsedGenres
         )
     }
 
@@ -447,6 +663,14 @@ class MusicRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun reorderPlaylistSongs(playlistId: Long, orderedSongIds: List<MediaId>) {
+        if (CuratedPlaylistDataSource.isCurated(playlistId)) {
+            android.util.Log.w("MusicRepositoryImpl", "Cannot reorder curated playlist $playlistId")
+            return
+        }
+        playlistSongDao.reorderSongs(playlistId, orderedSongIds.map { it.value })
+    }
+
     override suspend fun recordRecentlyPlayed(songId: MediaId) {
         historyDao.insert(HistoryEntity(songId = songId.value, playedAt = System.currentTimeMillis()))
     }
@@ -457,15 +681,43 @@ class MusicRepositoryImpl @Inject constructor(
 
     override suspend fun isFavorite(songId: MediaId): Boolean {
         val ids = getEquivalentSongIds(songId.value)
+        val bDao = bookmarkDao
+        if (bDao != null) {
+            val providerKey = getCanonicalProviderKey(songId.value)
+            val pid = providerKey?.substringBefore(":")?.takeIf { it.isNotBlank() }
+            val remote = providerKey?.substringAfter(":", "")?.takeIf { it.isNotBlank() }
+            val canonicalKey = BookmarkKeyResolver.songKey(songId.value, pid, remote)
+            if (bDao.isBookmarked(BookmarkType.SONG.storageValue, canonicalKey, songId.value, pid, remote)) {
+                return true
+            }
+        }
         return ids.any { favoriteDao.isFavorite(it) }
     }
 
-    override fun observeIsFavorite(songId: MediaId): Flow<Boolean> =
-        favoriteDao.observeFavoriteIds().map { allFavs ->
+    override fun observeIsFavorite(songId: MediaId): Flow<Boolean> {
+        val bDao = bookmarkDao ?: return favoriteDao.observeFavoriteIds().map { allFavs ->
             val favSet = allFavs.toSet()
             val ids = getEquivalentSongIds(songId.value)
             ids.any { it in favSet }
         }.flowOn(Dispatchers.IO)
+        return bDao.observeByType(BookmarkType.SONG.storageValue).map { entities ->
+            val ids = getEquivalentSongIds(songId.value)
+            val providerKey = getCanonicalProviderKey(songId.value)
+            val canonicalKey = BookmarkKeyResolver.songKey(
+                songId.value,
+                providerKey?.substringBefore(":"),
+                providerKey?.substringAfter(":", "")
+            )
+            entities.any { entity ->
+                entity.bookmarkKey == canonicalKey ||
+                    entity.localId in ids ||
+                    entity.routeToken in ids ||
+                    entity.canonicalId in ids ||
+                    (providerKey != null && entity.providerId != null && entity.providerItemId != null &&
+                        "${entity.providerId}:${entity.providerItemId}" == providerKey)
+            }
+        }.flowOn(Dispatchers.IO)
+    }
 
     override suspend fun deleteLocalSong(song: Song): Boolean = withContext(Dispatchers.IO) {
         try {

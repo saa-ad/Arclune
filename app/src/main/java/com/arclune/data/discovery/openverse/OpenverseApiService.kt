@@ -14,7 +14,8 @@ interface OpenverseApiService {
     suspend fun searchAudio(
         @Query("q") query: String,
         @Query("page_size") pageSize: Int,
-        @Query("page") page: Int = 1
+        @Query("page") page: Int = 1,
+        @Query("category") category: String = "music"
     ): OpenverseAudioSearchResponse
 
     @GET("audio/{id}")

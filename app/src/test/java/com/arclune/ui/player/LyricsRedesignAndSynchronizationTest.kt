@@ -52,6 +52,7 @@ import org.robolectric.RobolectricTestRunner
 class LyricsRedesignAndSynchronizationTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
 
     @Before
     fun setUp() {
@@ -60,6 +61,7 @@ class LyricsRedesignAndSynchronizationTest {
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
         Dispatchers.resetMain()
     }
 
@@ -157,7 +159,7 @@ class LyricsRedesignAndSynchronizationTest {
             observeIsFavoriteUseCase = testObserveIsFavoriteUseCase(),
             settingsRepository = testSettingsRepository(),
             lyricsRepository = fakeRepo
-        )
+        ).also { viewModelStore.put("lyrics_redesign", it) }
 
         val dummyUri: Uri = Mockito.mock(Uri::class.java)
         val song = Song(

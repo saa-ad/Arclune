@@ -132,32 +132,6 @@ object ArcluneHaptics {
     }
 }
 
-// ── P5-001 / P5-004: Spring Touch Compression Modifier ───────────────────────
-/**
- * P5-001: Spring-based touch compression modifier.
- * Compresses element down to [pressedScale] (default 0.96f) on press,
- * and springs back on release using [ArcluneMotion.springPress].
- * When reduced motion is active, returns Modifier without scale transformation.
- */
-@Composable
-fun Modifier.crimsonPress(
-    interactionSource: MutableInteractionSource,
-    enabled: Boolean = true,
-    pressedScale: Float = 0.96f
-): Modifier {
-    val isReducedMotion = ArcluneTheme.isReducedMotion
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (enabled && isPressed && !isReducedMotion) pressedScale else 1.0f,
-        animationSpec = if (isReducedMotion) snap() else ArcluneTheme.motion.springPress,
-        label = "crimsonPressScale"
-    )
-    return this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    }
-}
-
 // ── P5-002: Animated Favorite Micro-interaction Button ────────────────────────
 /**
  * P5-002: Animated favorite micro-interaction with spring bounce, color burst,
@@ -178,108 +152,18 @@ fun CrimsonFavoriteButton(
     iconSize: Dp = 22.dp,
     contentDescription: String? = null
 ) {
-    val haptic = LocalHapticFeedback.current
-    val isReducedMotion = ArcluneTheme.isReducedMotion
-    val motion = ArcluneTheme.motion
-    val interactionSource = remember { MutableInteractionSource() }
-
-    val scaleAnim = remember { Animatable(1.0f) }
-    val burstRadius = remember { Animatable(0.4f) }
-    val burstAlpha = remember { Animatable(0f) }
-
-    var isInitialComposition by remember { mutableStateOf(true) }
-
-    LaunchedEffect(isFavorite) {
-        if (isInitialComposition) {
-            isInitialComposition = false
-            return@LaunchedEffect
-        }
-        if (!isReducedMotion) {
-            if (isFavorite) {
-                launch {
-                    scaleAnim.snapTo(0.82f)
-                    scaleAnim.animateTo(
-                        targetValue = 1.0f,
-                        animationSpec = motion.springBounce
-                    )
-                }
-                launch {
-                    burstRadius.snapTo(0.4f)
-                    burstAlpha.snapTo(0.7f)
-                    launch {
-                        burstRadius.animateTo(
-                            targetValue = 1.5f,
-                            animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
-                        )
-                    }
-                    launch {
-                        burstAlpha.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
-                        )
-                    }
-                }
-            } else {
-                scaleAnim.snapTo(0.88f)
-                scaleAnim.animateTo(1.0f, animationSpec = motion.fast)
-            }
-        } else {
-            scaleAnim.snapTo(1.0f)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .crimsonPress(interactionSource = interactionSource, enabled = true, pressedScale = 0.90f)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    ArcluneHaptics.confirm(haptic)
-                    onToggle()
-                }
-            )
-            .semantics {
-                this.contentDescription = contentDescription ?: (if (isFavorite) "Remove from favorites" else "Add to favorites")
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        if (!isReducedMotion && burstAlpha.value > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .size(iconSize * 1.8f)
-                    .graphicsLayer {
-                        scaleX = burstRadius.value
-                        scaleY = burstRadius.value
-                        alpha = burstAlpha.value
-                    }
-                    .border(
-                        width = 1.5.dp,
-                        color = ArcluneTheme.colors.accent,
-                        shape = CircleShape
-                    )
-            )
-        }
-
-        Icon(
-            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-            contentDescription = null,
-            tint = if (isFavorite) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
-            modifier = Modifier
-                .size(iconSize)
-                .graphicsLayer {
-                    scaleX = scaleAnim.value
-                    scaleY = scaleAnim.value
-                }
-        )
-    }
+    ArcluneFavoriteButton(
+        isFavorite = isFavorite,
+        onToggle = onToggle,
+        modifier = modifier,
+        iconSize = iconSize,
+        contentDescription = contentDescription
+    )
 }
 
 // ── Crimson thin seek bar (design-sheet track component) ─────────────────────
 // Thin inactive track, crimson active track, small crimson thumb.
-// Custom implementation (not the oversized default Material slider).
+// Delegates to theme-aware ArcluneSeekBar.
 @Composable
 fun CrimsonSeekBar(
     fraction: Float,
@@ -289,119 +173,14 @@ fun CrimsonSeekBar(
     contentDescriptionText: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val safeFraction = fraction.coerceIn(0f, 1f)
-    var barWidthPx by remember { mutableStateOf(0) }
-    val isSketchSeek = ArcluneTheme.config.variant == ArcluneThemeVariant.SKETCH
-    val thumbDiameter = 12.dp
-    // Sketch slider (design sheet): thin graphite line with a hand-drawn
-    // ring thumb. Touch area (24dp) and semantics are unchanged.
-    val trackHeight = if (isSketchSeek) 2.dp else 3.dp
-    val density = androidx.compose.ui.platform.LocalDensity.current
-
-    val currentOnSeekStart by rememberUpdatedState(onSeekStart)
-    val currentOnSeek by rememberUpdatedState(onSeek)
-    val currentOnSeekEnd by rememberUpdatedState(onSeekEnd)
-    val haptic = LocalHapticFeedback.current
-
-    Box(
+    ArcluneSeekBar(
+        fraction = fraction,
+        onSeekStart = onSeekStart,
+        onSeek = onSeek,
+        onSeekEnd = onSeekEnd,
+        contentDescriptionText = contentDescriptionText,
         modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .onSizeChanged { barWidthPx = it.width }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    val widthPx = if (size.width > 0) size.width.toFloat() else if (barWidthPx > 0) barWidthPx.toFloat() else 1f
-                    fun calcFraction(x: Float): Float = (x / widthPx).coerceIn(0f, 1f)
-
-                    var currentFraction = calcFraction(down.position.x)
-                    currentOnSeekStart()
-                    ArcluneHaptics.click(haptic)
-                    currentOnSeek(currentFraction)
-
-                    var completed = false
-                    var lastStep = (currentFraction * 10).toInt()
-                    try {
-                        val pointerId = down.id
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == pointerId }
-                            if (change == null || !change.pressed) {
-                                change?.consume()
-                                completed = true
-                                currentOnSeekEnd(currentFraction)
-                                break
-                            }
-                            change.consume()
-                            currentFraction = calcFraction(change.position.x)
-                            val step = (currentFraction * 10).toInt()
-                            if (step != lastStep) {
-                                lastStep = step
-                                ArcluneHaptics.tick(haptic)
-                            }
-                            currentOnSeek(currentFraction)
-                        }
-                    } finally {
-                        if (!completed) {
-                            currentOnSeekEnd(currentFraction)
-                        }
-                    }
-                }
-            }
-            .semantics(mergeDescendants = true) {
-                if (contentDescriptionText != null) contentDescription = contentDescriptionText
-                progressBarRangeInfo = ProgressBarRangeInfo(current = safeFraction, range = 0f..1f)
-                setProgress { targetValue ->
-                    val clamped = targetValue.coerceIn(0f, 1f)
-                    currentOnSeek(clamped)
-                    currentOnSeekEnd(clamped)
-                    true
-                }
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        // Inactive track
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(trackHeight)
-                .clip(RoundedCornerShape(trackHeight))
-                .background(ArcluneTheme.colors.secondaryBg)
-        )
-        // Active (crimson) track
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(safeFraction)
-                .height(trackHeight)
-                .clip(RoundedCornerShape(trackHeight))
-                .background(ArcluneTheme.colors.accent)
-        )
-        // Thumb
-        Box(
-            modifier = Modifier
-                .offset {
-                    val thumbPx = with(density) { thumbDiameter.toPx() }
-                    val travel = (barWidthPx - thumbPx).coerceAtLeast(0f)
-                    IntOffset((safeFraction * travel).roundToInt(), 0)
-                }
-                .size(thumbDiameter)
-                .clip(CircleShape)
-                .then(
-                    if (isSketchSeek) {
-                        Modifier
-                            .background(ArcluneTheme.colors.elevatedSurface)
-                            .border(
-                                1.5.dp,
-                                ArcluneTheme.colors.ink,
-                                CircleShape
-                            )
-                    } else {
-                        Modifier.background(ArcluneTheme.colors.accent)
-                    }
-                )
-        )
-    }
+    )
 }
 
 // ── Crimson toggle (design-sheet switch) ─────────────────────────────────────
@@ -488,6 +267,7 @@ fun CrimsonToggle(
 
 // ── Crimson compact icon button (design-sheet icon button) ───────────────────
 // Small circular dark button with subtle border, spring press feedback, and guaranteed 48dp minimum touch target.
+// Delegates to theme-aware ArcluneIconButton.
 @Composable
 fun CrimsonIconButton(
     onClick: () -> Unit,
@@ -500,41 +280,17 @@ fun CrimsonIconButton(
     iconSize: Dp = 18.dp,
     enabled: Boolean = true
 ) {
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Box(
-        modifier = modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .crimsonPress(interactionSource = interactionSource, enabled = enabled, pressedScale = 0.94f)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = {
-                    ArcluneHaptics.click(haptic)
-                    onClick()
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(containerColor.copy(alpha = if (enabled) 1f else 0.4f))
-                .border(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.7f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint.copy(alpha = if (enabled) 1f else 0.4f),
-                modifier = Modifier.size(iconSize)
-            )
-        }
-    }
+    ArcluneIconButton(
+        onClick = onClick,
+        icon = icon,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        customButtonSize = size,
+        customIconSize = iconSize,
+        tint = tint,
+        containerColor = containerColor,
+        enabled = enabled
+    )
 }
 
 // ── Crimson full-width action row (Playlist/Add, Download rows) ──────────────
@@ -637,7 +393,7 @@ data class CrimsonNavItem(val route: String, val label: String, val icon: ImageV
 
 val crimsonBottomNavItems = listOf(
     CrimsonNavItem(route = Screen.Home.route, label = "Home", icon = Icons.Outlined.Home),
-    CrimsonNavItem(route = Screen.Discover.route, label = "Discover", icon = Icons.Outlined.Explore),
+    CrimsonNavItem(route = Screen.Discover.route, label = "Search", icon = Icons.Outlined.Search),
     CrimsonNavItem(route = Screen.Library.route, label = "Library", icon = Icons.Outlined.LibraryMusic),
     CrimsonNavItem(route = Screen.Activity.route, label = "Activity", icon = Icons.Outlined.BarChart)
 )
@@ -697,8 +453,9 @@ fun CrimsonFloatingNavBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
+                val normalizedRoute = currentRoute?.substringBefore('?')
                 items.forEach { item ->
-                    val selected = currentRoute == item.route
+                    val selected = normalizedRoute == item.route
                     CrimsonFloatingNavCell(
                         item = item,
                         selected = selected,
@@ -846,10 +603,11 @@ fun CrimsonBottomBar(
                 .height(62.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val normalizedRoute = currentRoute?.substringBefore('?')
             items.forEach { item ->
                 CrimsonNavCell(
                     item = item,
-                    selected = currentRoute == item.route,
+                    selected = normalizedRoute == item.route,
                     onClick = { onNavigate(item.route) }
                 )
             }
@@ -911,7 +669,7 @@ private fun androidx.compose.foundation.layout.RowScope.CrimsonNavCell(
 
 // ── Crimson queue card (full-player bottom card) ─────────────────────────────
 // Display-only context card: queue position + current track. No navigation
-// exists for a queue screen, so this card carries no click action.
+// Delegates to theme-aware ArcluneQueueCard.
 @Composable
 fun CrimsonQueueCard(
     queueInfo: String?,
@@ -920,70 +678,13 @@ fun CrimsonQueueCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val clickableModifier = if (onClick != null) {
-        Modifier.clickable(onClick = onClick)
-    } else {
-        Modifier
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .then(clickableModifier)
-            .background(ArcluneTheme.colors.elevatedSurface)
-            .border(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "UP NEXT",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.8.sp),
-                    color = ArcluneTheme.colors.textMuted,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (onClick != null) {
-                    Text(
-                        text = "• Tap to view queue",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        color = ArcluneTheme.colors.accent.copy(alpha = 0.85f)
-                    )
-                }
-            }
-            if (!queueInfo.isNullOrBlank()) {
-                Text(
-                    text = queueInfo,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = ArcluneTheme.colors.accent
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = title ?: "No track",
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-            color = ArcluneTheme.colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (!artist.isNullOrBlank()) {
-            Text(
-                text = artist,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = ArcluneTheme.colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
+    ArcluneQueueCard(
+        queueInfo = queueInfo,
+        title = title,
+        artist = artist,
+        modifier = modifier,
+        onClick = onClick
+    )
 }
 
 // ── Crimson dense settings group ─────────────────────────────────────────────
@@ -1444,8 +1145,7 @@ fun CrimsonBadge(
 
 /**
  * iOS-style filter/category chip in the Crimson design system with tactile compression.
- * Active: Crimson background (#C2183A) with white text.
- * Inactive: Elevated graphite surface with subtle border and muted/secondary text.
+ * Delegates to theme-aware ArcluneChip with guaranteed 48dp bounds.
  */
 @Composable
 fun CrimsonChip(
@@ -1456,57 +1156,12 @@ fun CrimsonChip(
     icon: ImageVector? = null,
     leadingContent: (@Composable () -> Unit)? = null
 ) {
-    val shape = RoundedCornerShape(20.dp)
-    val bg = if (selected) ArcluneTheme.colors.accent else ArcluneTheme.colors.cardSurface
-    val textColor = if (selected) Color.White else ArcluneTheme.colors.textSecondary
-    val borderStroke = if (selected) {
-        BorderStroke(1.dp, ArcluneTheme.colors.accentBright.copy(alpha = 0.5f))
-    } else {
-        BorderStroke(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.5f))
-    }
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Box(
-        modifier = modifier
-            .sizeIn(minHeight = 36.dp)
-            .crimsonPress(interactionSource = interactionSource, pressedScale = 0.94f)
-            .clip(shape)
-            .background(bg)
-            .border(borderStroke, shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Tab,
-                onClick = {
-                    ArcluneHaptics.click(haptic)
-                    onClick()
-                }
-            )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (leadingContent != null) {
-                leadingContent()
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = textColor,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = textColor
-            )
-        }
-    }
+    ArcluneChip(
+        text = text,
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        icon = icon,
+        leadingContent = leadingContent
+    )
 }

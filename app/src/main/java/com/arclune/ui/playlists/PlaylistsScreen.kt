@@ -442,6 +442,9 @@ fun PlaylistsScreen(
         // Long-press playlist context menu (shared Crimson dialogs).
         val menuPlaylist = contextMenuPlaylist
         if (menuPlaylist != null) {
+            val isPlaylistBookmarked by remember(menuPlaylist.id) {
+                viewModel.observeIsPlaylistBookmarked(menuPlaylist.id)
+            }.collectAsStateWithLifecycle(initialValue = false)
             PlaylistContextMenuDialog(
                 playlist = menuPlaylist,
                 onDismiss = { contextMenuPlaylist = null },
@@ -456,7 +459,9 @@ fun PlaylistsScreen(
                     coverPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
-                }
+                },
+                isBookmarked = isPlaylistBookmarked,
+                onToggleBookmark = { viewModel.toggleBookmarkPlaylist(menuPlaylist) }
             )
         }
         // Crimson delete confirmation over the existing deletion path.

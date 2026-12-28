@@ -144,4 +144,35 @@ class PreloadManagerTest {
         assertThat(resolutionOrder.first()).isEqualTo("2")
         assertThat(resolutionOrder).containsExactly("2", "3", "4")
     }
+
+    @Test
+    fun computeArtworkPrefetchWindow_smallQueue_eagerlyPrefetchesAll() {
+        val window5 = PreloadManager.computeArtworkPrefetchWindow(queueSize = 5, currentIndex = 2)
+        assertThat(window5).containsExactly(0, 1, 2, 3, 4).inOrder()
+
+        val window9 = PreloadManager.computeArtworkPrefetchWindow(queueSize = 9, currentIndex = 0)
+        assertThat(window9).containsExactly(0, 1, 2, 3, 4, 5, 6, 7, 8).inOrder()
+    }
+
+    @Test
+    fun computeArtworkPrefetchWindow_largeQueue_boundedRollingWindow() {
+        // Size 20, center at 0: bounds [0-2..0+3] clamped to [0..3]
+        val windowStart = PreloadManager.computeArtworkPrefetchWindow(queueSize = 20, currentIndex = 0)
+        assertThat(windowStart).containsExactly(0, 1, 2, 3).inOrder()
+
+        // Size 20, center at 5: bounds [3..8]
+        val windowMiddle = PreloadManager.computeArtworkPrefetchWindow(queueSize = 20, currentIndex = 5)
+        assertThat(windowMiddle).containsExactly(3, 4, 5, 6, 7, 8).inOrder()
+
+        // Size 20, center at 19: bounds [17..19]
+        val windowEnd = PreloadManager.computeArtworkPrefetchWindow(queueSize = 20, currentIndex = 19)
+        assertThat(windowEnd).containsExactly(17, 18, 19).inOrder()
+    }
+
+    @Test
+    fun computeArtworkPrefetchWindow_invalidInputs_returnsEmptyList() {
+        assertThat(PreloadManager.computeArtworkPrefetchWindow(queueSize = 0, currentIndex = 0)).isEmpty()
+        assertThat(PreloadManager.computeArtworkPrefetchWindow(queueSize = 5, currentIndex = -1)).isEmpty()
+        assertThat(PreloadManager.computeArtworkPrefetchWindow(queueSize = 5, currentIndex = 5)).isEmpty()
+    }
 }

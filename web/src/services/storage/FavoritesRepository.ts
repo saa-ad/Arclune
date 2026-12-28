@@ -1,6 +1,7 @@
 import { Track } from '../../types';
 import { IFavoritesRepository, StoredTrack } from './StorageTypes';
 import { IndexedDbClient, indexedDbClient } from './IndexedDbClient';
+import { sanitizeTrackForStorage } from './TrackStorageSanitizer';
 
 export class FavoritesRepository implements IFavoritesRepository {
   private client: IndexedDbClient;
@@ -11,16 +12,20 @@ export class FavoritesRepository implements IFavoritesRepository {
 
   /**
    * Retrieves all favorite tracks sorted by addedAt descending (most recently liked first).
+   * Sanitizes returned records to ensure legacy streamUri properties never escape.
    */
   async getAll(): Promise<Track[]> {
     try {
       const records = await this.client.getAll<StoredTrack>('favorites');
       return records
         .sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
-        .map(stored => ({
-          ...stored,
-          isLiked: true
-        }));
+        .map(stored => {
+          const sanitized = sanitizeTrackForStorage(stored);
+          return {
+            ...sanitized,
+            isLiked: true
+          };
+        });
     } catch (err: any) {
       console.warn('[FavoritesRepository] Failed to get favorites:', err.message);
       return [];
@@ -42,12 +47,14 @@ export class FavoritesRepository implements IFavoritesRepository {
 
   /**
    * Adds a track to favorites with timestamp.
+   * Sanitizes track before writing to prevent ephemeral streamUri persistence.
    */
   async add(track: Track): Promise<void> {
     if (!track || !track.id) return;
 
+    const sanitized = sanitizeTrackForStorage(track);
     const record: StoredTrack = {
-      ...track,
+      ...sanitized,
       isLiked: true,
       addedAt: Date.now()
     };

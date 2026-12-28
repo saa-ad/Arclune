@@ -79,7 +79,7 @@ class PrimarySwipePolicyTest {
             PrimarySwipePolicy.adjacentRoute(Screen.Player.route, PrimarySwipeDirection.RIGHT)
         ).isNull()
         assertThat(
-            PrimarySwipePolicy.adjacentRoute(Screen.Search.route, PrimarySwipeDirection.RIGHT)
+            PrimarySwipePolicy.adjacentRoute("search", PrimarySwipeDirection.RIGHT)
         ).isNull()
         assertThat(
             PrimarySwipePolicy.adjacentRoute(Screen.Settings.route, PrimarySwipeDirection.LEFT)

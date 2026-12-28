@@ -135,6 +135,10 @@ class LyricsViewModelTest {
 
     @After
     fun tearDown() {
+        androidx.lifecycle.ViewModelStore().apply {
+            put("probe", viewModel)
+            clear()
+        }
         Dispatchers.resetMain()
     }
 

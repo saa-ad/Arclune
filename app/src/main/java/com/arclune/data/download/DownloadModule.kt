@@ -52,8 +52,18 @@ object DownloadModule {
 
     @Provides
     @Singleton
+    fun provideAuthorizedDownloadFallbackResolver(
+        providers: List<@JvmSuppressWildcards MusicProvider>,
+        recordingIdentityMatcher: com.arclune.domain.playback.RecordingIdentityMatcher
+    ): AuthorizedDownloadFallbackResolver =
+        AuthorizedDownloadFallbackResolver(providers, recordingIdentityMatcher)
+
+    @Provides
+    @Singleton
     fun provideProviderDownloadSource(
         providers: List<@JvmSuppressWildcards MusicProvider>,
-        bundledLyricsResolver: com.arclune.data.lyrics.BundledLyricsResolver
-    ): ProviderDownloadSource = ProviderDownloadSource(providers, bundledLyricsResolver)
+        bundledLyricsResolver: com.arclune.data.lyrics.BundledLyricsResolver,
+        fallbackResolver: AuthorizedDownloadFallbackResolver
+    ): ProviderDownloadSource =
+        ProviderDownloadSource(providers, bundledLyricsResolver, fallbackResolver)
 }

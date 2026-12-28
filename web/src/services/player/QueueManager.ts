@@ -25,6 +25,17 @@ export class QueueManager {
   }
 
   /**
+   * Updates the current track instance without altering queue order,
+   * history, shuffle, or repeat state.
+   */
+  public updateCurrentTrack(track: Track): void {
+    if (!this.currentTrack || !track) return;
+    if (this.currentTrack.id === track.id) {
+      this.currentTrack = track;
+    }
+  }
+
+  /**
    * Returns list of upcoming queued tracks.
    */
   public getQueue(): Track[] {

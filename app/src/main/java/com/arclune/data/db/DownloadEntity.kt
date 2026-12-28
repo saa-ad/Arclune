@@ -33,7 +33,14 @@ data class DownloadEntity(
     val downloadedBytes: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val providerAlbumId: String? = null,
+    val providerArtistId: String? = null,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val year: Int = 0,
+    val genres: String = "",
+    val language: String? = null
 ) {
     val providerTrackId: String get() = providerItemId
 }
