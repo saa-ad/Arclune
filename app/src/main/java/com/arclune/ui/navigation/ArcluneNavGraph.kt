@@ -24,8 +24,12 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import com.arclune.ui.components.ArcluneFeedbackHub
+import com.arclune.ui.components.ArcluneFeedbackKind
+import com.arclune.ui.components.ArcluneSnackbarHost
+import com.arclune.ui.components.showArcluneFeedback
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -111,10 +115,14 @@ fun ArcluneNavGraph(
         .map { it.error }
         .distinctUntilChanged()
         .collectAsStateWithLifecycle(initialValue = playbackFlow.value.error)
-    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
+    var activeFeedbackKind by remember { mutableStateOf(ArcluneFeedbackKind.INFO) }
+    var activeFeedbackRoute by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(playbackError) {
         val error = playbackError ?: return@LaunchedEffect
+        activeFeedbackKind = ArcluneFeedbackKind.ERROR
+        activeFeedbackRoute = null
         snackbarHostState.showSnackbar(error.userMessage)
     }
 
@@ -134,10 +142,10 @@ fun ArcluneNavGraph(
     // @Composable scope. NavHost transition lambdas below are NOT @Composable
     // and cannot read ArcluneTheme.isReducedMotion directly; the closure
     // capture re-evaluates on recomposition when the setting changes.
-    // Normal mode keeps the locked 500 ms peer fade and 300/200 ms Player
-    // fade exactly; reduced motion snaps via ReducedMotionPolicy (tween 0).
+    // Normal mode keeps the peer fade (220 ms) and 300/200 ms Player
+    // transitions; reduced motion snaps via ReducedMotionPolicy (tween 0).
     val reducedMotion = ArcluneTheme.isReducedMotion
-    var isHomeReady by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var isHomeReady by rememberSaveable { mutableStateOf(false) }
     val playerSheetState = rememberPlayerSheetState(isReducedMotion = reducedMotion)
 
     // Expand player sheet on external intent (system notification tap, home widget tap)
@@ -157,6 +165,19 @@ fun ArcluneNavGraph(
         if (route.isNotBlank()) {
             navController.navigate(route) {
                 launchSingleTop = true
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        ArcluneFeedbackHub.messages.collect { feedback ->
+            activeFeedbackKind = feedback.kind
+            activeFeedbackRoute = feedback.destinationRoute
+            snackbarHostState.showArcluneFeedback(feedback) { targetRoute ->
+                if (!playerSheetState.isCollapsed) {
+                    playerSheetState.collapse()
+                }
+                navigateSingleTop(targetRoute)
             }
         }
     }
@@ -198,7 +219,20 @@ fun ArcluneNavGraph(
                             modifier = Modifier.fillMaxSize(),
                             containerColor = androidx.compose.ui.graphics.Color.Transparent,
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                            snackbarHost = {
+                                ArcluneSnackbarHost(
+                                    hostState = snackbarHostState,
+                                    kind = activeFeedbackKind,
+                                    onBodyClick = activeFeedbackRoute?.let { route ->
+                                        {
+                                            if (!playerSheetState.isCollapsed) {
+                                                playerSheetState.collapse()
+                                            }
+                                            navigateSingleTop(route)
+                                        }
+                                    }
+                                )
+                            },
                             bottomBar = {
                                 val isPlayerRoute = currentRoute == Screen.Player.route
                                 val density = LocalDensity.current
@@ -366,15 +400,15 @@ fun ArcluneNavGraph(
                         viewModel = viewModel,
                         currentPlayingSongId = currentPlayingSongId,
                         isPlaying = isPlaying,
-                        onNavigateToPlaylistDetail = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) },
+                        onNavigateToPlaylistDetail = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) },
                         onAlbumClick = { albumId ->
                             if (albumId.isNotBlank()) {
-                                navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                                navigateSingleTop(Screen.AlbumDetail.routeFor(albumId))
                             }
                         },
                         onArtistClick = { artistId ->
                             if (artistId.isNotBlank()) {
-                                navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                                navigateSingleTop(Screen.ArtistDetail.routeFor(artistId))
                             }
                         }
                     )
@@ -426,15 +460,15 @@ fun ArcluneNavGraph(
                         isPlaying = isPlaying,
                         showBackButton = true,
                         onNavigateBack = { navController.popBackStack() },
-                        onNavigateToPlaylistDetail = { id -> navController.navigate(Screen.PlaylistDetail.routeFor(id)) },
+                        onNavigateToPlaylistDetail = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) },
                         onAlbumClick = { albumId ->
                             if (albumId.isNotBlank()) {
-                                navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                                navigateSingleTop(Screen.AlbumDetail.routeFor(albumId))
                             }
                         },
                         onArtistClick = { artistId ->
                             if (artistId.isNotBlank()) {
-                                navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                                navigateSingleTop(Screen.ArtistDetail.routeFor(artistId))
                             }
                         }
                     )
@@ -448,7 +482,10 @@ fun ArcluneNavGraph(
                 popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
             ) {
                 val viewModel: DownloadsViewModel = hiltViewModel()
-                DownloadsScreen(viewModel = viewModel)
+                DownloadsScreen(
+                    viewModel = viewModel,
+                    onNavigateBack = { navController.popBackStack() }
+                )
             }
             composable(
                 route = Screen.Player.route
@@ -470,7 +507,53 @@ fun ArcluneNavGraph(
                     viewModel = viewModel,
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToAbout = { navigateSingleTop(Screen.About.route) },
-                    onNavigateToDownloads = { navigateSingleTop(Screen.Downloads.route) }
+                    onNavigateToDownloads = { navigateSingleTop(Screen.Downloads.route) },
+                    onNavigateToHelpCenter = { navigateSingleTop(Screen.HelpCenter.route) },
+                    onNavigateToImportPlaylist = { navigateSingleTop(Screen.ImportPlaylist.route) },
+                    onNavigateToPlaylists = { navigateSingleTop(Screen.Playlists.route) },
+                    onNavigateToBookmarks = { navigateSingleTop(Screen.Bookmarks.route) },
+                    onNavigateToSources = { navigateSingleTop(Screen.SourcesAndDiagnostics.route) }
+                )
+            }
+            composable(
+                route = Screen.HelpCenter.route,
+                enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
+                popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
+            ) {
+                com.arclune.ui.settings.HelpCenterScreen(
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = Screen.SourcesAndDiagnostics.route,
+                enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
+                popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
+            ) {
+                com.arclune.ui.settings.SourcesAndDiagnosticsScreen(
+                    viewModel = hiltViewModel(),
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = Screen.ImportPlaylist.route,
+                enterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { (it * 0.25f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                exitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) },
+                popEnterTransition = { slideInHorizontally(animationSpec = ReducedMotionPolicy.detailEnterSpec(reducedMotion), initialOffsetX = { -(it * 0.15f).toInt() }) + fadeIn(animationSpec = ReducedMotionPolicy.peerEnterSpec(reducedMotion)) },
+                popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
+            ) {
+                com.arclune.ui.playlists.ImportPlaylistScreen(
+                    viewModel = hiltViewModel(),
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenImportedPlaylist = { playlistId ->
+                        navController.navigate(Screen.PlaylistDetail.routeFor(playlistId)) {
+                            popUpTo(Screen.ImportPlaylist.route) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
             composable(
@@ -543,7 +626,11 @@ fun ArcluneNavGraph(
                 popExitTransition = { slideOutHorizontally(animationSpec = ReducedMotionPolicy.detailExitSpec(reducedMotion), targetOffsetX = { (it * 0.25f).toInt() }) + fadeOut(animationSpec = ReducedMotionPolicy.peerExitSpec(reducedMotion)) }
             ) {
                 val vm: com.arclune.ui.playlists.PlaylistsViewModel = hiltViewModel()
-                PlaylistsScreen(viewModel = vm, onPlaylistClick = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) })
+                PlaylistsScreen(
+                    viewModel = vm,
+                    onPlaylistClick = { id -> navigateSingleTop(Screen.PlaylistDetail.routeFor(id)) },
+                    onImportClick = { navigateSingleTop(Screen.ImportPlaylist.route) }
+                )
             }
             composable(
                 route = Screen.PlaylistDetail.route,
@@ -582,12 +669,12 @@ fun ArcluneNavGraph(
                         onBack = { navController.popBackStack() },
                         onArtistClick = { artistId ->
                             if (artistId.isNotBlank()) {
-                                navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                                navigateSingleTop(Screen.ArtistDetail.routeFor(artistId))
                             }
                         },
                         onAlbumClick = { editionAlbumId ->
                             if (editionAlbumId.isNotBlank()) {
-                                navController.navigate(Screen.AlbumDetail.routeFor(editionAlbumId))
+                                navigateSingleTop(Screen.AlbumDetail.routeFor(editionAlbumId))
                             }
                         }
                     )
@@ -614,7 +701,7 @@ fun ArcluneNavGraph(
                         onBack = { navController.popBackStack() },
                         onAlbumClick = { albumId ->
                             if (albumId.isNotBlank()) {
-                                navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                                navigateSingleTop(Screen.AlbumDetail.routeFor(albumId))
                             }
                         }
                     )

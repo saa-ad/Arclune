@@ -568,7 +568,7 @@ class Phase95DownloadFallbackTest {
         vm.enqueue(DiscoveryItem("ytm", "yt1", "Song", "Artist"))
         advanceUntilIdle()
 
-        assertThat(vm.uiState.value.downloadStatusMessage).contains("JioSaavn")
+        assertThat(vm.uiState.value.downloadStatusMessage).contains("verified match")
         assertThat(vm.uiState.value.downloadErrorMessage).isNull()
     }
 

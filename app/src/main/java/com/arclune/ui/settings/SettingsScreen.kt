@@ -1,10 +1,16 @@
 package com.arclune.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,16 +28,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -41,32 +71,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arclune.domain.visualizer.VisualizerMode
-import com.arclune.ui.components.AeroCard
+import com.arclune.ui.branding.ArcluneBrandVariant
+import com.arclune.ui.branding.ArcluneSymbol
+import com.arclune.ui.components.ArcluneChip
 import com.arclune.ui.components.ArcluneIconButton
 import com.arclune.ui.components.ArcluneSeekBar
-import com.arclune.ui.components.CrimsonGroupCard
-import com.arclune.ui.components.CrimsonSettingRow
 import com.arclune.ui.components.CrimsonToggle
 import com.arclune.ui.components.TopEdgeFadeScrim
-import com.arclune.ui.theme.AeroAqua
-import com.arclune.ui.theme.AeroDeepSky
-import com.arclune.ui.theme.AeroWater
 import com.arclune.ui.theme.ArcluneTheme
-import com.arclune.ui.theme.ArcluneThemeVariant
-import com.arclune.ui.theme.isAero
 import java.util.Locale
 
 /**
@@ -77,16 +101,18 @@ internal fun shouldUsePairedSettingsLayout(screenWidthDp: Int, isLandscape: Bool
     screenWidthDp >= 600 || (isLandscape && screenWidthDp >= 560)
 
 /**
- * ARCLUNE Settings screen.
+ * Redesigned ARCLUNE Settings hub.
  *
- * Adaptive layout:
- * - Standard / narrow portrait phones (< 600dp): clean single-column stacked groups
- *   with generous touch targets so controls and descriptions stay legible.
- * - Wider screens / tablets / landscape (>= 600dp, or landscape >= 560dp): related
- *   groups arranged side by side in balanced paired cards (`Appearance | Playback`,
- *   `Visualizer | Lyrics + Download`, `About`).
- *
- * All controls reuse existing [SettingsViewModel] persistence and state.
+ * Built strictly around real, working application capabilities (no fake toggles):
+ * - Brand summary hero with live library/playlist/bookmark/download counts
+ * - Prominent persistent "Learn ARCLUNE" feature guide entry
+ * - Appearance & Motion (Crimson dark-first theme + real Reduced Motion toggle)
+ * - Playback & Queue (real Auto-Queue Similar toggle + visualizer toggle/mode/sensitivity)
+ * - Library & Playlists (Import Playlist, Manage Playlists, Bookmarks)
+ * - Downloads & Storage (real download path, real storage & stream cache sizes, Clear Cache)
+ * - Privacy & Local Data (Clear Search History & Clear Listening History with confirmation)
+ * - Sources & Diagnostics (discreet transparency & troubleshooting subpage)
+ * - About & Credits (BuildConfig-sourced version & legal attribution)
  */
 @Composable
 fun SettingsScreen(
@@ -94,10 +120,17 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateToAbout: () -> Unit = {},
     onNavigateToDownloads: () -> Unit = {},
+    onNavigateToHelpCenter: () -> Unit = {},
+    onNavigateToImportPlaylist: () -> Unit = {},
+    onNavigateToPlaylists: () -> Unit = {},
+    onNavigateToBookmarks: () -> Unit = {},
+    onNavigateToSources: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var feedbackKind by remember { mutableStateOf(com.arclune.ui.components.ArcluneFeedbackKind.INFO) }
     val adaptiveLayout = ArcluneTheme.adaptiveLayout
     val configuration = LocalConfiguration.current
     val usePairedLayout = shouldUsePairedSettingsLayout(
@@ -114,17 +147,35 @@ fun SettingsScreen(
         label = "settingsTopScrimAlpha"
     )
 
+    var showClearCacheConfirm by remember { mutableStateOf(false) }
+    var showClearSearchConfirm by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshStorageMetrics()
+    }
+
+    LaunchedEffect(uiState.statusMessage) {
+        val msg = uiState.statusMessage ?: return@LaunchedEffect
+        feedbackKind = if (msg.startsWith("Couldn't", ignoreCase = true)) {
+            com.arclune.ui.components.ArcluneFeedbackKind.ERROR
+        } else {
+            com.arclune.ui.components.ArcluneFeedbackKind.SUCCESS
+        }
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearStatusMessage()
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
-        // Subtle atmospheric top gradient matching Home / Search / Activity
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(260.dp)
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to ArcluneTheme.colors.deep.copy(alpha = 0.34f),
-                            0.55f to ArcluneTheme.colors.atmosphere.copy(alpha = 0.14f),
+                            0.0f to ArcluneTheme.colors.deep.copy(alpha = 0.42f),
+                            0.55f to ArcluneTheme.colors.atmosphere.copy(alpha = 0.16f),
                             1.0f to Color.Transparent
                         )
                     )
@@ -134,50 +185,54 @@ fun SettingsScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
+            snackbarHost = {
+                com.arclune.ui.components.ArcluneSnackbarHost(
+                    hostState = snackbarHostState,
+                    kind = feedbackKind
+                )
+            },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                val isAero = ArcluneTheme.isAero()
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(56.dp)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(ArcluneTheme.colors.secondaryBg.copy(alpha = topScrimAlpha))
                 ) {
-                    ArcluneIconButton(
-                        onClick = onNavigateBack,
-                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        customButtonSize = if (isAero) 44.dp else 44.dp,
-                        customIconSize = if (isAero) 20.dp else 18.dp
-                    )
-                    Text(
-                        text = "SETTINGS",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.sp,
-                            letterSpacing = 1.4.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = ArcluneTheme.colors.textPrimary,
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
-                    Spacer(modifier = Modifier.size(44.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(56.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArcluneIconButton(
+                            onClick = onNavigateBack,
+                            icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            customButtonSize = 44.dp,
+                            customIconSize = 20.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "SETTINGS",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.sp,
+                                letterSpacing = 1.6.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = ArcluneTheme.colors.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
             val maxContentWidth = when {
-                usePairedLayout && configuration.screenWidthDp >= 960 -> 920.dp
-                usePairedLayout -> 840.dp
+                usePairedLayout && configuration.screenWidthDp >= 960 -> 960.dp
+                usePairedLayout -> 860.dp
                 adaptiveLayout.contentMaxWidth != Dp.Unspecified -> adaptiveLayout.contentMaxWidth
                 else -> Dp.Unspecified
-            }
-            val contentModifier = if (maxContentWidth != Dp.Unspecified) {
-                Modifier.widthIn(max = maxContentWidth)
-            } else {
-                Modifier
             }
 
             Box(
@@ -187,133 +242,104 @@ fun SettingsScreen(
                 contentAlignment = Alignment.TopCenter
             ) {
                 Column(
-                    modifier = contentModifier
+                    modifier = Modifier
+                        .let { if (maxContentWidth != Dp.Unspecified) it.widthIn(max = maxContentWidth) else it }
                         .fillMaxWidth()
                         .verticalScroll(scrollState)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // ── User Profile (Frutiger Aero Hero Card) ───────────────────
-                    if (ArcluneTheme.isAero()) {
-                        val isDark = ArcluneTheme.config.darkTheme
-                        AeroCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            elevation = 3.dp
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .shadow(4.dp, CircleShape, spotColor = AeroAqua)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(AeroAqua, AeroDeepSky, AeroWater)
-                                            )
-                                        )
-                                        .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "S",
-                                        style = MaterialTheme.typography.titleLarge.copy(
-                                            fontSize = 22.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        ),
-                                        color = Color.White
-                                    )
-                                }
+                    SettingsHeroHeader(uiState = uiState)
 
-                                Spacer(modifier = Modifier.width(14.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Saad",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = ArcluneTheme.colors.textPrimary
-                                    )
-                                    Text(
-                                        text = "@saad • Lossless Audio Enthusiast",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                        color = if (isDark) AeroAqua else AeroDeepSky
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    LearnArcluneSpotlightRow(onClick = onNavigateToHelpCenter)
 
                     if (usePairedLayout) {
-                        // Wide / tablet / landscape: related settings organized side by side
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.Top
                         ) {
-                            AppearanceSectionCard(modifier = Modifier.weight(1f))
-                            PlaybackSectionCard(modifier = Modifier.weight(1f))
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            VisualizerSectionCard(
-                                uiState = uiState,
-                                onToggleEnabled = viewModel::setVisualizerEnabled,
-                                onSelectMode = viewModel::setVisualizerMode,
-                                onCommitSensitivity = viewModel::setVisualizerSensitivity,
-                                modifier = Modifier.weight(1f)
-                            )
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                LyricsSectionCard()
-                                DownloadSectionCard(
-                                    downloadPath = uiState.downloadPath,
-                                    onNavigateToDownloads = onNavigateToDownloads
+                                AppearanceSection(
+                                    reducedMotionEnabled = uiState.reducedMotionEnabled,
+                                    onToggleReducedMotion = viewModel::setReducedMotionEnabled
+                                )
+                                LibrarySection(
+                                    playlistCount = uiState.playlistCount,
+                                    bookmarkCount = uiState.bookmarkCount,
+                                    onImportPlaylist = onNavigateToImportPlaylist,
+                                    onManagePlaylists = onNavigateToPlaylists,
+                                    onOpenBookmarks = onNavigateToBookmarks
+                                )
+                                PrivacyDataSection(
+                                    onRequestClearSearch = { showClearSearchConfirm = true },
+                                    onRequestClearHistory = { showClearHistoryConfirm = true }
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                PlaybackAndVisualizerSection(
+                                    uiState = uiState,
+                                    onToggleAutoQueue = viewModel::setAutoQueueSimilarEnabled,
+                                    onToggleVisualizer = viewModel::setVisualizerEnabled,
+                                    onSelectMode = viewModel::setVisualizerMode,
+                                    onCommitSensitivity = viewModel::setVisualizerSensitivity
+                                )
+                                StorageSection(
+                                    uiState = uiState,
+                                    onOpenDownloads = onNavigateToDownloads,
+                                    onRequestClearCache = { showClearCacheConfirm = true }
+                                )
+                                SourcesAndAboutSection(
+                                    appVersion = uiState.appVersion,
+                                    buildNumber = uiState.buildNumber,
+                                    onOpenSources = onNavigateToSources,
+                                    onOpenAbout = onNavigateToAbout
                                 )
                             }
                         }
-
-                        AboutSectionCard(
-                            appVersion = uiState.appVersion,
-                            buildNumber = uiState.buildNumber,
-                            onNavigateToAbout = onNavigateToAbout,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     } else {
-                        // Standard portrait phones: clean single-column layout with full readability
-                        AppearanceSectionCard()
-                        PlaybackSectionCard()
-                        VisualizerSectionCard(
+                        AppearanceSection(
+                            reducedMotionEnabled = uiState.reducedMotionEnabled,
+                            onToggleReducedMotion = viewModel::setReducedMotionEnabled
+                        )
+                        PlaybackAndVisualizerSection(
                             uiState = uiState,
-                            onToggleEnabled = viewModel::setVisualizerEnabled,
+                            onToggleAutoQueue = viewModel::setAutoQueueSimilarEnabled,
+                            onToggleVisualizer = viewModel::setVisualizerEnabled,
                             onSelectMode = viewModel::setVisualizerMode,
                             onCommitSensitivity = viewModel::setVisualizerSensitivity
                         )
-                        LyricsSectionCard()
-                        DownloadSectionCard(
-                            downloadPath = uiState.downloadPath,
-                            onNavigateToDownloads = onNavigateToDownloads
+                        LibrarySection(
+                            playlistCount = uiState.playlistCount,
+                            bookmarkCount = uiState.bookmarkCount,
+                            onImportPlaylist = onNavigateToImportPlaylist,
+                            onManagePlaylists = onNavigateToPlaylists,
+                            onOpenBookmarks = onNavigateToBookmarks
                         )
-                        AboutSectionCard(
+                        StorageSection(
+                            uiState = uiState,
+                            onOpenDownloads = onNavigateToDownloads,
+                            onRequestClearCache = { showClearCacheConfirm = true }
+                        )
+                        PrivacyDataSection(
+                            onRequestClearSearch = { showClearSearchConfirm = true },
+                            onRequestClearHistory = { showClearHistoryConfirm = true }
+                        )
+                        SourcesAndAboutSection(
                             appVersion = uiState.appVersion,
                             buildNumber = uiState.buildNumber,
-                            onNavigateToAbout = onNavigateToAbout
+                            onOpenSources = onNavigateToSources,
+                            onOpenAbout = onNavigateToAbout
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(28.dp))
                 }
 
                 if (topScrimAlpha > 0.01f) {
@@ -326,14 +352,160 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (showClearCacheConfirm) {
+        ConfirmDestructiveDialog(
+            title = "Clear playback cache?",
+            body = "Removes temporary buffered stream files (${SettingsViewModel.formatStorageBytes(uiState.streamCacheBytes)}). Your downloads, bookmarks, and playlists stay untouched.",
+            confirmLabel = "Clear cache",
+            onConfirm = {
+                showClearCacheConfirm = false
+                viewModel.clearPlaybackStreamCache()
+            },
+            onDismiss = { showClearCacheConfirm = false }
+        )
+    }
+    if (showClearSearchConfirm) {
+        ConfirmDestructiveDialog(
+            title = "Clear search history?",
+            body = "Removes all saved recent search queries from this device.",
+            confirmLabel = "Clear searches",
+            onConfirm = {
+                showClearSearchConfirm = false
+                viewModel.clearSearchHistory()
+            },
+            onDismiss = { showClearSearchConfirm = false }
+        )
+    }
+    if (showClearHistoryConfirm) {
+        ConfirmDestructiveDialog(
+            title = "Clear listening history?",
+            body = "Clears your local Recently Played history list. Playlists, bookmarks, and downloaded files remain safe.",
+            confirmLabel = "Clear history",
+            onConfirm = {
+                showClearHistoryConfirm = false
+                viewModel.clearListeningHistory()
+            },
+            onDismiss = { showClearHistoryConfirm = false }
+        )
+    }
 }
 
 @Composable
-private fun AppearanceSectionCard(modifier: Modifier = Modifier) {
-    CrimsonGroupCard(title = "Appearance", modifier = modifier) {
-        CrimsonSettingRow(
-            label = "Theme",
-            description = "Premium Crimson (Dark-first)",
+private fun SettingsHeroHeader(uiState: SettingsUiState) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ArcluneTheme.colors.cardSurface.copy(alpha = 0.80f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            ArcluneTheme.colors.deep.copy(alpha = 0.35f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(ArcluneTheme.colors.accent.copy(alpha = 0.16f))
+                    .border(1.dp, ArcluneTheme.colors.accent.copy(alpha = 0.4f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                ArcluneSymbol(size = 30.dp, variant = ArcluneBrandVariant.CRIMSON)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "ARCLUNE",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.6.sp
+                    ),
+                    color = ArcluneTheme.colors.textPrimary
+                )
+                Text(
+                    text = "v${uiState.appVersion} • Offline-first music player",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ArcluneTheme.colors.textSecondary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "${uiState.libraryTrackCount} tracks • ${uiState.playlistCount} playlists • ${uiState.bookmarkCount} saved",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ArcluneTheme.colors.accent
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LearnArcluneSpotlightRow(onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ArcluneTheme.colors.accent.copy(alpha = 0.14f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, ArcluneTheme.colors.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 60.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                contentDescription = null,
+                tint = ArcluneTheme.colors.accent,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Learn ARCLUNE",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = ArcluneTheme.colors.textPrimary
+                )
+                Text(
+                    text = "Feature guide for queue, drag reorder, import & more",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ArcluneTheme.colors.textSecondary
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = ArcluneTheme.colors.accent
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSection(
+    reducedMotionEnabled: Boolean,
+    onToggleReducedMotion: (Boolean) -> Unit
+) {
+    SettingsSectionBlock(title = "APPEARANCE & MOTION") {
+        SettingsInfoRow(
+            icon = Icons.Outlined.Palette,
+            title = "Theme",
+            subtitle = "Premium Crimson (Dark-first)",
             trailing = {
                 Icon(
                     imageVector = Icons.Outlined.Check,
@@ -343,222 +515,377 @@ private fun AppearanceSectionCard(modifier: Modifier = Modifier) {
                 )
             }
         )
+        SettingsDivider()
+        SettingsInfoRow(
+            icon = Icons.Outlined.Animation,
+            title = "Reduced motion",
+            subtitle = if (reducedMotionEnabled) "Instant cuts enabled" else "Smooth transitions active",
+            trailing = {
+                CrimsonToggle(
+                    checked = reducedMotionEnabled,
+                    onCheckedChange = onToggleReducedMotion,
+                    contentDescriptionText = "Reduced motion"
+                )
+            }
+        )
     }
 }
 
 @Composable
-private fun PlaybackSectionCard(modifier: Modifier = Modifier) {
-    CrimsonGroupCard(title = "Playback", modifier = modifier) {
-        CrimsonSettingRow(label = "Engine", description = "AndroidX Media3 / ExoPlayer")
-        CrimsonSettingRow(label = "Gapless playback", description = "Native buffer pre-caching")
-        CrimsonSettingRow(label = "Audio pipeline", description = "Zero-allocation PCM sink")
-    }
-}
-
-@Composable
-private fun VisualizerSectionCard(
+private fun PlaybackAndVisualizerSection(
     uiState: SettingsUiState,
-    onToggleEnabled: (Boolean) -> Unit,
+    onToggleAutoQueue: (Boolean) -> Unit,
+    onToggleVisualizer: (Boolean) -> Unit,
     onSelectMode: (VisualizerMode) -> Unit,
-    onCommitSensitivity: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    onCommitSensitivity: (Float) -> Unit
 ) {
-    CrimsonGroupCard(title = "Visualizer", modifier = modifier) {
-        CrimsonSettingRow(
-            label = "Enable visualizer",
-            description = if (uiState.isVisualizerEnabled) "Real-time FFT spectrum" else "Halted to save battery",
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+    SettingsSectionBlock(title = "PLAYBACK & QUEUE") {
+        SettingsInfoRow(
+            icon = Icons.Outlined.PlayCircleOutline,
+            title = "Auto-queue similar songs",
+            subtitle = "Queue matching tracks when playing a single song",
+            trailing = {
+                CrimsonToggle(
+                    checked = uiState.autoQueueSimilarEnabled,
+                    onCheckedChange = onToggleAutoQueue,
+                    contentDescriptionText = "Auto-queue similar songs"
+                )
+            }
+        )
+        SettingsDivider()
+        SettingsInfoRow(
+            icon = Icons.Outlined.GraphicEq,
+            title = "Real-time visualizer",
+            subtitle = if (uiState.isVisualizerEnabled) "Active (${uiState.visualizerMode.displayName})" else "Off to conserve battery",
             trailing = {
                 CrimsonToggle(
                     checked = uiState.isVisualizerEnabled,
-                    onCheckedChange = onToggleEnabled,
+                    onCheckedChange = onToggleVisualizer,
                     contentDescriptionText = "Enable visualizer"
                 )
             }
         )
-        if (uiState.isVisualizerEnabled) {
-            VisualizerMode.entries.forEach { mode ->
-                CrimsonSettingRow(
-                    label = mode.displayName,
-                    onClick = { onSelectMode(mode) },
-                    trailing = {
-                        if (mode == uiState.visualizerMode) {
-                            Icon(
-                                imageVector = Icons.Outlined.Check,
-                                contentDescription = "Selected",
-                                tint = ArcluneTheme.colors.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+        AnimatedVisibility(
+            visible = uiState.isVisualizerEnabled,
+            enter = if (isReducedMotion) fadeIn(tween(0)) else fadeIn(tween(150)) + expandVertically(tween(180)),
+            exit = if (isReducedMotion) fadeOut(tween(0)) else fadeOut(tween(120)) + shrinkVertically(tween(150))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VisualizerMode.entries.forEach { mode ->
+                        ArcluneChip(
+                            text = mode.displayName,
+                            selected = mode == uiState.visualizerMode,
+                            onClick = { onSelectMode(mode) }
+                        )
                     }
+                }
+                SensitivityRow(
+                    value = uiState.visualizerSensitivity,
+                    onCommit = onCommitSensitivity
                 )
             }
-            SensitivityRow(
-                value = uiState.visualizerSensitivity,
-                onCommit = onCommitSensitivity
-            )
         }
-    }
-}
-
-@Composable
-private fun LyricsSectionCard(modifier: Modifier = Modifier) {
-    CrimsonGroupCard(title = "Lyrics", modifier = modifier) {
-        CrimsonSettingRow(
-            label = "Synced lyrics",
-            description = "Line and word synchronization where available"
-        )
-        CrimsonSettingRow(
-            label = "Sources",
-            description = "Embedded tags and downloaded lyric files"
+        SettingsDivider()
+        SettingsInfoRow(
+            icon = Icons.Outlined.Info,
+            title = "Audio engine",
+            subtitle = "Media3 / ExoPlayer • Gapless buffering & PCM sink"
         )
     }
 }
 
 @Composable
-private fun DownloadSectionCard(
-    downloadPath: String,
-    onNavigateToDownloads: () -> Unit,
-    modifier: Modifier = Modifier
+private fun LibrarySection(
+    playlistCount: Int,
+    bookmarkCount: Int,
+    onImportPlaylist: () -> Unit,
+    onManagePlaylists: () -> Unit,
+    onOpenBookmarks: () -> Unit
 ) {
-    CrimsonGroupCard(title = "Download", modifier = modifier) {
-        CrimsonSettingRow(
-            label = "Storage",
-            description = downloadPath
+    SettingsSectionBlock(title = "LIBRARY & PLAYLISTS") {
+        SettingsNavRow(
+            icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+            title = "Import playlist",
+            subtitle = "Public Spotify / Apple Music links or pasted tracklist",
+            onClick = onImportPlaylist
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .clickable(role = Role.Button, onClick = onNavigateToDownloads)
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Open Downloads",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = ArcluneTheme.colors.accent,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = ArcluneTheme.colors.accent,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        SettingsDivider()
+        SettingsNavRow(
+            icon = Icons.AutoMirrored.Outlined.QueueMusic,
+            title = "Playlists",
+            subtitle = "$playlistCount playlists • Hold handle to drag & reorder",
+            onClick = onManagePlaylists
+        )
+        SettingsDivider()
+        SettingsNavRow(
+            icon = Icons.Outlined.Bookmark,
+            title = "Bookmarks",
+            subtitle = "$bookmarkCount saved songs, albums, artists & playlists",
+            onClick = onOpenBookmarks
+        )
     }
 }
 
 @Composable
-private fun AboutSectionCard(
+private fun StorageSection(
+    uiState: SettingsUiState,
+    onOpenDownloads: () -> Unit,
+    onRequestClearCache: () -> Unit
+) {
+    SettingsSectionBlock(title = "DOWNLOADS & STORAGE") {
+        SettingsNavRow(
+            icon = Icons.Outlined.CloudDownload,
+            title = "Downloads manager",
+            subtitle = "${uiState.downloadCount} items • ${SettingsViewModel.formatStorageBytes(uiState.downloadedBytes)}",
+            onClick = onOpenDownloads
+        )
+        SettingsDivider()
+        SettingsInfoRow(
+            icon = Icons.Outlined.Storage,
+            title = "Download location",
+            subtitle = uiState.downloadPath
+        )
+        SettingsDivider()
+        SettingsNavRow(
+            icon = Icons.Outlined.CleaningServices,
+            title = "Clear playback stream cache",
+            subtitle = "Temporary audio cache: ${SettingsViewModel.formatStorageBytes(uiState.streamCacheBytes)}",
+            onClick = onRequestClearCache
+        )
+    }
+}
+
+@Composable
+private fun PrivacyDataSection(
+    onRequestClearSearch: () -> Unit,
+    onRequestClearHistory: () -> Unit
+) {
+    SettingsSectionBlock(title = "PRIVACY & LOCAL DATA") {
+        SettingsNavRow(
+            icon = Icons.Outlined.SearchOff,
+            title = "Clear search history",
+            subtitle = "Remove recent queries stored on this device",
+            onClick = onRequestClearSearch
+        )
+        SettingsDivider()
+        SettingsNavRow(
+            icon = Icons.Outlined.History,
+            title = "Clear listening history",
+            subtitle = "Reset Recently Played without removing playlists",
+            onClick = onRequestClearHistory
+        )
+    }
+}
+
+@Composable
+private fun SourcesAndAboutSection(
     appVersion: String,
     buildNumber: String,
-    onNavigateToAbout: () -> Unit,
-    modifier: Modifier = Modifier
+    onOpenSources: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
-    CrimsonGroupCard(title = "About", modifier = modifier) {
-        CrimsonSettingRow(label = "Application", description = "ARCLUNE")
-        CrimsonSettingRow(label = "Version", description = "$appVersion ($buildNumber)")
-        Row(
+    SettingsSectionBlock(title = "SOURCES, DIAGNOSTICS & ABOUT") {
+        SettingsNavRow(
+            icon = Icons.Outlined.Hub,
+            title = "Sources & diagnostics",
+            subtitle = "Integrated services, build info & troubleshooting",
+            onClick = onOpenSources
+        )
+        SettingsDivider()
+        SettingsNavRow(
+            icon = Icons.Outlined.Info,
+            title = "About ARCLUNE",
+            subtitle = "Version $appVersion (Build $buildNumber) • Credits & licenses",
+            onClick = onOpenAbout
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionBlock(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                letterSpacing = 1.5.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = ArcluneTheme.colors.accent,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = ArcluneTheme.colors.cardSurface.copy(alpha = 0.72f),
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .clickable(role = Role.Button, onClick = onNavigateToAbout)
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .border(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
         ) {
-            Text(
-                text = "View Credits & Licenses",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = ArcluneTheme.colors.accent,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = ArcluneTheme.colors.accent,
-                modifier = Modifier.size(18.dp)
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                content()
+            }
         }
     }
 }
 
 @Composable
-private fun ThemeVariantRow(
-    variant: ArcluneThemeVariant,
-    selected: Boolean,
-    onClick: () -> Unit
+private fun SettingsInfoRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    trailing: (@Composable () -> Unit)? = null
 ) {
-    val description = when (variant) {
-        ArcluneThemeVariant.AERO -> "Frutiger Aero (Nature × Technology)"
-        ArcluneThemeVariant.CRIMSON -> "Deep wine dark"
-        ArcluneThemeVariant.MIDNIGHT -> "Indigo night"
-        ArcluneThemeVariant.SKETCH -> "Hand-drawn paper"
-    }
-    val dotColor = when (variant) {
-        ArcluneThemeVariant.AERO -> AeroAqua
-        ArcluneThemeVariant.CRIMSON -> ArcluneTheme.colors.accent
-        ArcluneThemeVariant.MIDNIGHT -> ArcluneTheme.colors.tealAccent
-        ArcluneThemeVariant.SKETCH -> ArcluneTheme.colors.accentWarm
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(18.dp)
-                .clip(CircleShape)
-                .background(dotColor)
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ArcluneTheme.colors.textSecondary,
+            modifier = Modifier.size(20.dp)
         )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 10.dp)
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = variant.displayName,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = if (selected) ArcluneTheme.colors.accent else ArcluneTheme.colors.textPrimary,
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ArcluneTheme.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = ArcluneTheme.colors.textMuted,
-                maxLines = 1,
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = ArcluneTheme.colors.textSecondary,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (selected) {
-            Icon(
-                imageVector = Icons.Outlined.Check,
-                contentDescription = "Selected",
-                tint = ArcluneTheme.colors.accent,
-                modifier = Modifier.size(18.dp)
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ArcluneTheme.colors.accent,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ArcluneTheme.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = ArcluneTheme.colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = ArcluneTheme.colors.textMuted,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        color = ArcluneTheme.colors.border.copy(alpha = 0.28f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(horizontal = 14.dp)
+    )
+}
+
+@Composable
+private fun ConfirmDestructiveDialog(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    com.arclune.ui.components.CrimsonDialogShell(
+        onDismissRequest = onDismiss,
+        title = title,
+        onDismissLabel = "Cancel",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.error,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = body,
+                    color = ArcluneTheme.colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            com.arclune.ui.components.ArcluneButton(
+                text = confirmLabel,
+                onClick = onConfirm,
+                variant = com.arclune.ui.components.ButtonVariant.DESTRUCTIVE,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
 }
 
-/**
- * Visualizer sensitivity row driven by the thin crimson seek bar.
- * Commits to persistence on release (not on every drag tick).
- */
 @Composable
 private fun SensitivityRow(
     value: Float,
@@ -579,14 +906,13 @@ private fun SensitivityRow(
         ) {
             Text(
                 text = "Sensitivity",
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                color = ArcluneTheme.colors.textPrimary
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = ArcluneTheme.colors.textSecondary
             )
             Text(
                 text = String.format(Locale.US, "%.1fx", displayValue),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = ArcluneTheme.colors.accent,
-                fontWeight = FontWeight.SemiBold
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = ArcluneTheme.colors.accent
             )
         }
         ArcluneSeekBar(

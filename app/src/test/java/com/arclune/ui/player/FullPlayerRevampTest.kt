@@ -9,6 +9,11 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -24,6 +29,7 @@ import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.model.SyncedLine
 import com.arclune.domain.visualizer.VisualizerState
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.components.MiniPlayer
 import com.arclune.ui.player.components.TransitionDirection
 import com.arclune.ui.player.roulette.ExpandedCoverflowState
@@ -708,65 +714,71 @@ class FullPlayerRevampTest {
         )
 
         var seekTargetMs = -1L
+        var activeSong by mutableStateOf(songA)
+        var activeIsPlaying by mutableStateOf(true)
+        var activeLyricsState by mutableStateOf<LyricsState>(syncedA)
+        var activePositionMs by mutableLongStateOf(3400L)
 
-        activity.setContent {
-            ArcluneTheme(variant = ArcluneThemeVariant.CRIMSON) {
-                PlayerContent(
-                    song = songA,
-                    isPlaying = true,
-                    initialMode = PlayerMode.LYRICS,
-                    lyricsState = syncedA,
-                    currentPositionMs = 3400L,
-                    durationMs = 180_000L,
-                    onSeekTo = { seekTargetMs = it }
-                )
+        try {
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme(variant = ArcluneThemeVariant.CRIMSON) {
+                        PlayerContent(
+                            song = activeSong,
+                            isPlaying = activeIsPlaying,
+                            initialMode = PlayerMode.LYRICS,
+                            lyricsState = activeLyricsState,
+                            currentPositionMs = activePositionMs,
+                            durationMs = 180_000L,
+                            onSeekTo = { seekTargetMs = it }
+                        )
+                    }
+                }
+            ) { pump ->
+                var nodes = activity.getRootSemanticsNode().findAllNodes()
+                assertThat(nodes.any { it.hasText("My Regards") }).isTrue()
+                assertThat(nodes.any { it.hasText("Maisie Peters") }).isTrue()
+                assertThat(nodes.any { it.hasText("possessive") }).isTrue()
+                assertThat(nodes.any { it.hasText("Excuse me, sorry, his kisses make me") }).isTrue()
+
+                // Persistent 3-button controls remain accessible
+                assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Previous track") == true }).isTrue()
+                assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Pause") == true }).isTrue()
+                assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Next track") == true }).isTrue()
+
+                // Tap-to-seek on a lyric line preserves interactive sync seeking
+                val targetLineNode = nodes.firstOrNull { it.hasText("Excuse me, sorry, his kisses make me") }
+                var clickableNode: SemanticsNode? = targetLineNode
+                while (clickableNode != null && clickableNode.config.getOrNull(SemanticsActions.OnClick) == null) {
+                    clickableNode = clickableNode.parent
+                }
+                assertThat(clickableNode).isNotNull()
+                clickableNode?.config?.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+                assertThat(seekTargetMs).isEqualTo(7000L)
+
+                // Track change replaces metadata and lyrics cleanly with zero stale text
+                // Pump past AnimatedContent's 220ms fade crossfade (Settings.Global change doesn't invalidate ArcluneTheme alone).
+                Settings.Global.putFloat(activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+                Snapshot.withMutableSnapshot {
+                    activeSong = songB
+                    activeIsPlaying = false
+                    activeLyricsState = syncedB
+                    activePositionMs = 1500L
+                }
+                repeat(3) { pump() }
+
+                nodes = activity.getRootSemanticsNode().findAllNodes()
+                assertThat(nodes.any { it.hasText("Midnight Echo") }).isTrue()
+                assertThat(nodes.any { it.hasText("Brand new verse for track B") }).isTrue()
+                assertThat(nodes.any { it.hasText("My Regards") }).isFalse()
+                assertThat(nodes.any { it.hasText("possessive") }).isFalse()
             }
+        } finally {
+            Settings.Global.putFloat(activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            controller.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
         }
-
-        var nodes = activity.getRootSemanticsNode().findAllNodes()
-        assertThat(nodes.any { it.hasText("My Regards") }).isTrue()
-        assertThat(nodes.any { it.hasText("Maisie Peters") }).isTrue()
-        assertThat(nodes.any { it.hasText("possessive") }).isTrue()
-        assertThat(nodes.any { it.hasText("Excuse me, sorry, his kisses make me") }).isTrue()
-
-        // Persistent 3-button controls remain accessible
-        assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Previous track") == true }).isTrue()
-        assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Pause") == true }).isTrue()
-        assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Next track") == true }).isTrue()
-
-        // Tap-to-seek on a lyric line preserves interactive sync seeking
-        val targetLineNode = nodes.firstOrNull { it.hasText("Excuse me, sorry, his kisses make me") }
-        var clickableNode: SemanticsNode? = targetLineNode
-        while (clickableNode != null && clickableNode.config.getOrNull(SemanticsActions.OnClick) == null) {
-            clickableNode = clickableNode.parent
-        }
-        assertThat(clickableNode).isNotNull()
-        clickableNode?.config?.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
-        assertThat(seekTargetMs).isEqualTo(7000L)
-
-        // Track change replaces metadata and lyrics cleanly with zero stale text
-        Settings.Global.putFloat(activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
-        activity.setContent {
-            ArcluneTheme(variant = ArcluneThemeVariant.CRIMSON) {
-                PlayerContent(
-                    song = songB,
-                    isPlaying = false,
-                    initialMode = PlayerMode.LYRICS,
-                    lyricsState = syncedB,
-                    currentPositionMs = 1500L,
-                    durationMs = 180_000L
-                )
-            }
-        }
-        shadowOf(Looper.getMainLooper()).idle()
-
-        nodes = activity.getRootSemanticsNode().findAllNodes()
-        assertThat(nodes.any { it.hasText("Midnight Echo") }).isTrue()
-        assertThat(nodes.any { it.hasText("Brand new verse for track B") }).isTrue()
-        assertThat(nodes.any { it.hasText("My Regards") }).isFalse()
-        assertThat(nodes.any { it.hasText("possessive") }).isFalse()
-
-        Settings.Global.putFloat(activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     }
 
     @Test

@@ -135,15 +135,21 @@ class SavedProviderTrackDataSource @Inject constructor(
         // Standalone iTunes rows without a registered full-stream provider or full stream URL
         // must never masquerade as full tracks (SongSource.ARCLUNE_DOWNLOAD) when only a 30s
         // previewUrl is available.
+        val isExplicitPreviewOnly = extraMap["is_preview_only"].equals("true", ignoreCase = true)
+        val effectivePreviewUrl = previewUrl?.takeIf { it.isNotBlank() }
+            ?: extraMap["previewUrl"]?.takeIf { it.isNotBlank() }
         val isItunes = ProviderFormatter.canonicalProviderId(effectiveProviderId) == "itunes"
         val (resolvedSource, initialUri) = when {
+            isExplicitPreviewOnly && !effectivePreviewUrl.isNullOrBlank() ->
+                SongSource.PREVIEW to Uri.parse(effectivePreviewUrl)
             !isItunes -> SongSource.ARCLUNE_DOWNLOAD to Uri.EMPTY
             musicProvider != null -> SongSource.ARCLUNE_DOWNLOAD to Uri.EMPTY
             immediateStream != null -> SongSource.ARCLUNE_DOWNLOAD to Uri.parse(immediateStream)
-            !previewUrl.isNullOrBlank() -> SongSource.PREVIEW to Uri.parse(previewUrl)
+            !effectivePreviewUrl.isNullOrBlank() -> SongSource.PREVIEW to Uri.parse(effectivePreviewUrl)
             else -> SongSource.ARCLUNE_DOWNLOAD to Uri.EMPTY
         }
 
+        val parsedIsrc = extraMap["isrc"]?.trim()?.takeIf { it.isNotBlank() }
         val parsedGenres = parseGenres(genres)
         val primaryGenre = parsedGenres.firstOrNull()
         val provenance = extraMap.extractCatalogProvenance(
@@ -181,7 +187,8 @@ class SavedProviderTrackDataSource @Inject constructor(
             metadataTrackId = provenance.metadataTrackId,
             metadataAlbumId = provenance.metadataAlbumId,
             metadataArtistId = provenance.metadataArtistId,
-            metadataProvenance = provenance
+            metadataProvenance = provenance,
+            isrc = parsedIsrc
         )
     }
 
@@ -195,10 +202,12 @@ class SavedProviderTrackDataSource @Inject constructor(
         }
 
         val existingExtra = parseExtraMap(existing.extraMetadata)
-        val mergedExtraMap = if (track.extra.isEmpty()) {
+        val incomingIsrc = track.isrc?.trim()?.takeIf { it.isNotBlank() }
+        val mergedExtraMap = if (track.extra.isEmpty() && incomingIsrc == null) {
             existingExtra
         } else {
             existingExtra.toMutableMap().apply {
+                incomingIsrc?.let { putIfAbsent("isrc", it) }
                 track.extra.forEach { (k, v) ->
                     if (v.isNotBlank()) putIfAbsent(k, v)
                 }
@@ -256,8 +265,8 @@ class SavedProviderTrackDataSource @Inject constructor(
         }
     }
 
-    private companion object {
-        val sharedGson = Gson()
+    internal companion object {
+        internal val sharedGson = Gson()
 
         fun parseGenres(genresJson: String): List<String> {
             if (genresJson.isBlank()) return emptyList()
@@ -289,9 +298,15 @@ class SavedProviderTrackDataSource @Inject constructor(
 }
 
 private fun ProviderTrack.toEntity(): SavedProviderTrackEntity {
-    val gson = Gson()
+    val gson = SavedProviderTrackDataSource.sharedGson
     val canonicalPid = ProviderFormatter.canonicalProviderId(providerId)
         .ifBlank { providerId.trim().lowercase() }
+    val normalizedIsrc = isrc?.trim()?.takeIf { it.isNotBlank() }
+    val enrichedExtra = if (normalizedIsrc != null && extra["isrc"].isNullOrBlank()) {
+        extra.toMutableMap().apply { put("isrc", normalizedIsrc) }
+    } else {
+        extra
+    }
     return SavedProviderTrackEntity(
         provider = canonicalPid,
         providerTrackId = providerTrackId,
@@ -304,7 +319,7 @@ private fun ProviderTrack.toEntity(): SavedProviderTrackEntity {
         genres = gson.toJson(genres),
         releaseDate = releaseDate,
         licenseUrl = licenseUrl,
-        extraMetadata = gson.toJson(extra),
+        extraMetadata = gson.toJson(enrichedExtra),
         savedAt = System.currentTimeMillis(),
         trackNumber = trackNumber,
         discNumber = discNumber,

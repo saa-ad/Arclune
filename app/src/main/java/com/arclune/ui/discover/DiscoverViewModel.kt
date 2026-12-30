@@ -31,6 +31,7 @@ import com.arclune.domain.provider.MusicProvider
 import com.arclune.playback.resolution.PlaybackResolutionCoordinator
 import com.arclune.domain.provider.ProviderFormatter
 import com.arclune.domain.provider.ProviderTrack
+import com.arclune.domain.repository.BookmarksRepository
 import com.arclune.domain.repository.CatalogBatchResult
 import com.arclune.domain.repository.CatalogRepository
 import com.arclune.domain.repository.DiscoveryRepository
@@ -411,6 +412,7 @@ class DiscoverViewModel internal constructor(
     private val saveSearchQueryUseCase: SaveSearchQueryUseCase = SaveSearchQueryUseCase(NoOpSearchHistoryDao),
     private val getSearchHistoryUseCase: GetSearchHistoryUseCase = GetSearchHistoryUseCase(NoOpSearchHistoryDao),
     private val observeDownloadsUseCase: ObserveDownloadsUseCase? = null,
+    private val bookmarksRepository: BookmarksRepository? = null,
     @Suppress("UNUSED_PARAMETER") marker: Unit
 ) : ViewModel() {
 
@@ -438,7 +440,8 @@ class DiscoverViewModel internal constructor(
         getDiscoverFeedUseCase: GetDiscoverFeedUseCase,
         saveSearchQueryUseCase: SaveSearchQueryUseCase,
         getSearchHistoryUseCase: GetSearchHistoryUseCase,
-        observeDownloadsUseCase: ObserveDownloadsUseCase
+        observeDownloadsUseCase: ObserveDownloadsUseCase,
+        bookmarksRepository: BookmarksRepository
     ) : this(
         searchDiscoveryUseCase = searchDiscoveryUseCase,
         getDownloadCapabilityUseCase = getDownloadCapabilityUseCase,
@@ -463,6 +466,7 @@ class DiscoverViewModel internal constructor(
         saveSearchQueryUseCase = saveSearchQueryUseCase,
         getSearchHistoryUseCase = getSearchHistoryUseCase,
         observeDownloadsUseCase = observeDownloadsUseCase as ObserveDownloadsUseCase?,
+        bookmarksRepository = bookmarksRepository as BookmarksRepository?,
         marker = Unit
     )
 
@@ -1023,8 +1027,7 @@ class DiscoverViewModel internal constructor(
                     }
                 }.distinct()
                 val partialWarning = if (partialFailures.isNotEmpty()) {
-                    val names = partialFailures.take(2).joinToString(", ") { ProviderFormatter.format(it) }
-                    "Some sources couldn't respond ($names). Showing available results."
+                    "Some online sources couldn't respond. Showing available results."
                 } else {
                     null
                 }
@@ -1086,8 +1089,10 @@ class DiscoverViewModel internal constructor(
                             isOffline && hasOtherResults -> null
                             isOffline -> "No internet connection. Local library remains available."
                             result.message?.contains("timeout", ignoreCase = true) == true -> "Request timed out. Please try again."
-                            result.exception.message?.isNotBlank() == true -> result.exception.message
-                            else -> "Something went wrong. Please try again."
+                            else -> com.arclune.ui.components.UserFriendlyErrorFormatter.format(
+                                result.exception,
+                                "Something went wrong. Please try again."
+                            )
                         }
                         _uiState.update {
                             it.copy(
@@ -1829,10 +1834,9 @@ class DiscoverViewModel internal constructor(
                     capability.isFallback &&
                     !capability.sourceProvider.isNullOrBlank()
                 ) {
-                    val sourceLabel = ProviderFormatter.format(capability.sourceProvider)
                     _uiState.update {
                         it.copy(
-                            downloadStatusMessage = "Original source unavailable — downloading verified match from $sourceLabel."
+                            downloadStatusMessage = "Original source unavailable — downloading verified match."
                         )
                     }
                 }
@@ -1877,13 +1881,31 @@ class DiscoverViewModel internal constructor(
                 val savedEntityId = savedTrackDataSource.saveTrack(providerTrack)
                 val songMediaId = MediaId("saved_$savedEntityId")
 
-                // Find or create "Bookmarks" playlist
-                val playlists = try { getPlaylistsUseCase().first() } catch (_: Exception) { emptyList() }
-                val bookmarksPlaylist = playlists.find { it.name.equals("Bookmarks", ignoreCase = true) }
-                val bookmarksPlaylistId = bookmarksPlaylist?.id ?: createPlaylistUseCase("Bookmarks")
-
-                // Add to playlist via UseCase -> Repository -> PlaylistSongDao
-                addSongToPlaylistUseCase(bookmarksPlaylistId, songMediaId)
+                val repo = bookmarksRepository
+                if (repo != null) {
+                    // Canonical Bookmarks path: avoid creating/polluting a legacy "Bookmarks" user playlist.
+                    val song = com.arclune.domain.model.Song(
+                        id = songMediaId,
+                        title = providerTrack.title,
+                        artist = providerTrack.artist,
+                        album = providerTrack.album.orEmpty(),
+                        durationMs = providerTrack.durationMs,
+                        source = SongSource.ARCLUNE_DOWNLOAD,
+                        uri = Uri.EMPTY,
+                        artworkUri = providerTrack.artworkUrl?.takeIf { it.isNotBlank() }?.let(uriParser),
+                        providerId = providerTrack.providerId,
+                        providerTrackId = providerTrack.providerTrackId
+                    )
+                    if (!repo.observeIsSongBookmarked(song).first()) {
+                        repo.toggleSongBookmark(song)
+                    }
+                } else {
+                    // Legacy fallback preserved solely for unit tests constructing DiscoverViewModel without BookmarksRepository.
+                    val playlists = try { getPlaylistsUseCase().first() } catch (_: Exception) { emptyList() }
+                    val bookmarksPlaylist = playlists.find { it.name.equals("Bookmarks", ignoreCase = true) }
+                    val bookmarksPlaylistId = bookmarksPlaylist?.id ?: createPlaylistUseCase("Bookmarks")
+                    addSongToPlaylistUseCase(bookmarksPlaylistId, songMediaId)
+                }
 
                 markSaved(item)
             } catch (_: Exception) {}
@@ -1960,6 +1982,19 @@ class DiscoverViewModel internal constructor(
         viewModelScope.launch {
             try {
                 val entity = savedTrackDataSource.getSavedEntity(item.provider, item.providerItemId)
+                val repo = bookmarksRepository
+                if (repo != null) {
+                    val canonicalPid = ProviderFormatter.canonicalProviderId(item.provider)
+                    val key = com.arclune.domain.model.BookmarkKeyResolver.songKey(
+                        songId = item.identityKey,
+                        providerId = canonicalPid,
+                        providerTrackId = item.providerItemId
+                    )
+                    repo.removeBookmark(key)
+                    if (entity != null) {
+                        repo.removeBookmark("song:local:saved_${entity.id}")
+                    }
+                }
                 val playlists = try { getPlaylistsUseCase().first() } catch (_: Exception) { emptyList() }
                 val bookmarksPlaylist = playlists.find { it.name.equals("Bookmarks", ignoreCase = true) }
                 if (bookmarksPlaylist != null) {

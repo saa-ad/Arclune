@@ -57,56 +57,90 @@ class GetHomeCatalogDiscoveryUseCase @Inject constructor(
     )
 
     /**
-     * Derives deterministic, deduplicated, and bounded search seeds with strict priority:
-     * 1. Meaningful genres and artists from favorites + recent listening history.
-     * 2. Meaningful metadata from curated playlists when Tier 1 has fewer than [maxSeeds].
-     * 3. Explicit broad discovery seeds when neither local source yields usable terms.
+     * Derives diverse, deduplicated, bounded search seeds combining both
+     * favorite/recent artists AND genres (using [Song.effectiveGenres]),
+     * so Home never collapses to a single repeated keyword across all shelves.
      */
     fun deriveSeeds(
         favoriteSongs: List<Song>,
         recentlyPlayed: List<Song>,
         curatedPlaylistSongs: List<Song>,
-        maxSeeds: Int = DEFAULT_MAX_SEEDS
+        maxSeeds: Int = DEFAULT_MAX_SEEDS,
+        librarySongs: List<Song> = emptyList()
     ): List<String> {
         val safeMax = maxSeeds.coerceIn(1, DEFAULT_MAX_SEEDS)
         val seenKeys = linkedSetOf<String>()
         val collected = mutableListOf<String>()
 
-        fun addCandidate(raw: String?) {
-            if (collected.size >= safeMax) return
-            val cleaned = cleanSeedCandidate(raw) ?: return
+        fun addCandidate(raw: String?): Boolean {
+            if (collected.size >= safeMax) return false
+            val cleaned = cleanSeedCandidate(raw) ?: return false
             val key = cleaned.lowercase()
-            if (seenKeys.add(key)) {
+            return if (seenKeys.add(key)) {
                 collected.add(cleaned)
-            }
+                true
+            } else false
         }
 
-        // Priority 1: Meaningful genres, then primary artists from favorites & history
-        val personalSeeds = (favoriteSongs + recentlyPlayed).distinctBy { it.id.value }
-        for (song in personalSeeds) {
-            for (genre in splitGenres(song.genre)) {
+        // Priority 1: Interleave top artists (frequency-ranked) and effective genres
+        // from favorites and recent listening history for genuine variety.
+        val personalSongs = (favoriteSongs + recentlyPlayed).distinctBy { it.id.value }
+        val rankedArtists = (favoriteSongs + recentlyPlayed)
+            .mapNotNull { extractPrimaryArtist(it.artist) }
+            .groupingBy { it.lowercase() }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { entry ->
+                (favoriteSongs + recentlyPlayed)
+                    .mapNotNull { extractPrimaryArtist(it.artist) }
+                    .first { it.equals(entry.key, ignoreCase = true) }
+            }
+        val rawPersonalGenres = personalSongs
+            .flatMap { song ->
+                val effective = song.genres.flatMap(::splitGenres)
+                if (effective.isNotEmpty()) effective else splitGenres(song.genre)
+            }
+        val rankedGenres = rawPersonalGenres
+            .groupingBy { it.lowercase() }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { entry -> rawPersonalGenres.first { it.equals(entry.key, ignoreCase = true) } }
+
+        val maxRounds = maxOf(rankedArtists.size, rankedGenres.size)
+        for (i in 0 until maxRounds) {
+            if (i < rankedArtists.size) addCandidate(rankedArtists[i])
+            if (collected.size >= safeMax) return collected
+            if (i < rankedGenres.size) addCandidate(rankedGenres[i])
+            if (collected.size >= safeMax) return collected
+        }
+
+        // Priority 2: Library / curated playlist artists and genres when history is sparse
+        val secondarySongs = (curatedPlaylistSongs + librarySongs).distinctBy { it.id.value }
+        val secondaryArtists = secondarySongs
+            .mapNotNull { extractPrimaryArtist(it.artist) }
+            .groupingBy { it.lowercase() }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { entry ->
+                secondarySongs.mapNotNull { extractPrimaryArtist(it.artist) }
+                    .first { it.equals(entry.key, ignoreCase = true) }
+            }
+        for (artist in secondaryArtists) {
+            addCandidate(artist)
+            if (collected.size >= safeMax) return collected
+        }
+        for (song in secondarySongs) {
+            val gList = song.genres.flatMap(::splitGenres).ifEmpty { splitGenres(song.genre) }
+            for (genre in gList) {
                 addCandidate(genre)
                 if (collected.size >= safeMax) return collected
             }
         }
-        for (song in personalSeeds) {
-            addCandidate(extractPrimaryArtist(song.artist))
-            if (collected.size >= safeMax) return collected
-        }
 
-        // Priority 2: Meaningful metadata from curated playlists
-        for (song in curatedPlaylistSongs) {
-            for (genre in splitGenres(song.genre)) {
-                addCandidate(genre)
-                if (collected.size >= safeMax) return collected
-            }
-        }
-        for (song in curatedPlaylistSongs) {
-            addCandidate(extractPrimaryArtist(song.artist))
-            if (collected.size >= safeMax) return collected
-        }
-
-        // Priority 3: Broad deterministic fallback seeds for fresh installs / empty libraries
+        // Priority 3: Diverse deterministic fallback seeds for fresh installs / empty libraries
         if (collected.isEmpty()) {
             for (fallback in FALLBACK_SEEDS) {
                 addCandidate(fallback)
@@ -135,11 +169,19 @@ class GetHomeCatalogDiscoveryUseCase @Inject constructor(
             )
         }
 
+        // Spread distinct seeds across albums/artists vs fresh tracks so the same
+        // single keyword doesn't clone identical content into every Home shelf.
+        val albumArtistSeeds = cleanSeeds.take(2)
+        val trackSeeds = if (cleanSeeds.size > 2) cleanSeeds.drop(1) else cleanSeeds
+
         val perSeedResults = supervisorScope {
             cleanSeeds.map { seed ->
                 async {
+                    val fetchAlbumArtist = seed in albumArtistSeeds
+                    val fetchTracks = seed in trackSeeds
                     val albumsDeferred = async {
-                        safeBatchCall("albums:$seed") {
+                        if (!fetchAlbumArtist) CatalogBatchResult<CatalogAlbum>(emptyList())
+                        else safeBatchCall("albums:$seed") {
                             catalogRepository.searchAlbums(
                                 query = seed,
                                 limitPerProvider = ALBUM_LIMIT_PER_PROVIDER,
@@ -148,7 +190,8 @@ class GetHomeCatalogDiscoveryUseCase @Inject constructor(
                         }
                     }
                     val artistsDeferred = async {
-                        safeBatchCall("artists:$seed") {
+                        if (!fetchAlbumArtist) CatalogBatchResult<CatalogArtist>(emptyList())
+                        else safeBatchCall("artists:$seed") {
                             catalogRepository.searchArtists(
                                 query = seed,
                                 limitPerProvider = ARTIST_LIMIT_PER_PROVIDER,
@@ -157,7 +200,8 @@ class GetHomeCatalogDiscoveryUseCase @Inject constructor(
                         }
                     }
                     val tracksDeferred = async {
-                        safeBatchCall("tracks:$seed") {
+                        if (!fetchTracks) CatalogBatchResult<CatalogTrack>(emptyList())
+                        else safeBatchCall("tracks:$seed") {
                             catalogRepository.searchTracks(
                                 query = seed,
                                 limit = TRACK_LIMIT_PER_SEED,
@@ -252,9 +296,23 @@ class GetHomeCatalogDiscoveryUseCase @Inject constructor(
             }
         }
 
-        val albums = albumsByKey.values.take(MAX_DISPLAY_ALBUMS)
-        val artists = artistsByKey.values.take(MAX_DISPLAY_ARTISTS)
-        val tracks = tracksByKey.values.take(MAX_DISPLAY_TRACKS)
+        // Strictly cap tracks per artist to keep Home Fresh Tracks genuinely diverse
+        // rather than letting one repeated artist crowd out other recommendations.
+        val artistCounts = mutableMapOf<String, Int>()
+        val diversifiedTracks = buildList {
+            for (item in tracksByKey.values) {
+                val artistKey = item.track.artist.trim().lowercase()
+                val count = artistCounts[artistKey] ?: 0
+                if (count < MAX_TRACKS_PER_ARTIST) {
+                    add(item)
+                    artistCounts[artistKey] = count + 1
+                    if (size >= MAX_DISPLAY_TRACKS) break
+                }
+            }
+        }
+        val albums = albumsByKey.values.distinctBy { it.album.title.trim().lowercase() }.take(MAX_DISPLAY_ALBUMS)
+        val artists = artistsByKey.values.distinctBy { it.artist.name.trim().lowercase() }.take(MAX_DISPLAY_ARTISTS)
+        val tracks = diversifiedTracks
         val hasAnyItems = albums.isNotEmpty() || artists.isNotEmpty() || tracks.isNotEmpty()
 
         val status = when {
@@ -326,19 +384,22 @@ class GetHomeCatalogDiscoveryUseCase @Inject constructor(
         ProviderFormatter.canonicalProviderId(providerId) in HOME_EXCLUDED_PROVIDERS
 
     companion object {
-        internal const val DEFAULT_MAX_SEEDS = 2
+        internal const val DEFAULT_MAX_SEEDS = 4
         internal const val ALBUM_LIMIT_PER_PROVIDER = 4
         internal const val ARTIST_LIMIT_PER_PROVIDER = 4
-        internal const val TRACK_LIMIT_PER_SEED = 12
+        internal const val TRACK_LIMIT_PER_SEED = 10
         internal const val MAX_DISPLAY_ALBUMS = 10
         internal const val MAX_DISPLAY_ARTISTS = 10
         internal const val MAX_DISPLAY_TRACKS = 12
+        internal const val MAX_TRACKS_PER_ARTIST = 2
 
         internal val HOME_EXCLUDED_PROVIDERS = setOf("internet_archive")
 
         internal val FALLBACK_SEEDS = listOf(
-            "ambient electronic",
-            "classical piano"
+            "indie rock",
+            "alternative pop",
+            "electronic chill",
+            "acoustic folk"
         )
 
         private val WHITESPACE_REGEX = Regex("\\s+")

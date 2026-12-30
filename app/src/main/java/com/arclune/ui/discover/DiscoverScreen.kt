@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -86,6 +87,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -148,6 +151,7 @@ fun DiscoverScreen(
     val focusManager = LocalFocusManager.current
     var isSearchFocused by remember { mutableStateOf(false) }
     var isSuggestionsOpen by remember { mutableStateOf(false) }
+    var isSearchBarExpanded by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val landingListState = rememberLazyListState()
     val resultsListState = rememberLazyListState()
@@ -156,6 +160,15 @@ fun DiscoverScreen(
     val isResultsMode = uiState.hasSearched ||
         uiState.isLoading ||
         (uiState.errorMessage != null && uiState.playbackErrorMessage == null && !uiState.hasAnyRawSearchResults)
+
+    // Keep the search input open whenever a query or results exist.
+    val showSearchInput = isSearchBarExpanded || isResultsMode || uiState.query.isNotBlank()
+
+    LaunchedEffect(isSearchBarExpanded) {
+        if (isSearchBarExpanded) {
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
 
     val dismissSuggestions: () -> Unit = {
         isSuggestionsOpen = false
@@ -174,13 +187,22 @@ fun DiscoverScreen(
         }
     }
 
-    BackHandler(enabled = isSuggestionsOpen || uiState.query.isNotBlank() || uiState.hasSearched) {
+    val playerSheetState = com.arclune.ui.navigation.LocalPlayerSheetState.current
+    val isPlayerOverlayActive = playerSheetState != null &&
+        (playerSheetState.targetValue == com.arclune.ui.player.PlayerSheetValue.EXPANDED ||
+            playerSheetState.progress > 0.01f)
+
+    BackHandler(enabled = !isPlayerOverlayActive && (isSuggestionsOpen || isSearchBarExpanded || uiState.query.isNotBlank() || uiState.hasSearched)) {
         if (isSuggestionsOpen) {
             dismissSuggestions()
-        } else {
+        } else if (uiState.query.isNotBlank() || uiState.hasSearched) {
             isSuggestionsOpen = false
             focusManager.clearFocus()
             viewModel.clearSearch()
+            isSearchBarExpanded = false
+        } else {
+            focusManager.clearFocus()
+            isSearchBarExpanded = false
         }
     }
 
@@ -190,20 +212,25 @@ fun DiscoverScreen(
         }
     }
 
+    var activeFeedbackKind by remember { mutableStateOf(com.arclune.ui.components.ArcluneFeedbackKind.INFO) }
+
     LaunchedEffect(uiState.playbackErrorMessage) {
         val message = uiState.playbackErrorMessage ?: return@LaunchedEffect
+        activeFeedbackKind = com.arclune.ui.components.ArcluneFeedbackKind.ERROR
         snackbarHostState.showSnackbar(message)
         viewModel.clearPlaybackError()
     }
 
     LaunchedEffect(uiState.downloadErrorMessage) {
         val message = uiState.downloadErrorMessage ?: return@LaunchedEffect
+        activeFeedbackKind = com.arclune.ui.components.ArcluneFeedbackKind.ERROR
         snackbarHostState.showSnackbar(message)
         viewModel.clearDownloadError()
     }
 
     LaunchedEffect(uiState.downloadStatusMessage) {
         val message = uiState.downloadStatusMessage ?: return@LaunchedEffect
+        activeFeedbackKind = com.arclune.ui.components.ArcluneFeedbackKind.INFO
         snackbarHostState.showSnackbar(message)
         viewModel.clearDownloadStatus()
     }
@@ -231,16 +258,29 @@ fun DiscoverScreen(
     }
 
     val activeListState = if (isResultsMode) resultsListState else landingListState
-    val isScrolled by remember(activeListState) {
+    val density = LocalDensity.current
+    val scrimRangePx = remember(density) { with(density) { 88.dp.toPx() }.coerceAtLeast(1f) }
+    val targetTopScrimAlpha by remember(activeListState, scrimRangePx, isReducedMotion) {
         derivedStateOf {
-            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 28
+            val raw = when {
+                activeListState.firstVisibleItemIndex > 0 -> 1f
+                else -> (activeListState.firstVisibleItemScrollOffset.toFloat() / scrimRangePx).coerceIn(0f, 1f)
+            }
+            if (isReducedMotion) {
+                if (raw > 0.15f) 0.94f else 0f
+            } else {
+                raw * 0.94f
+            }
         }
     }
     val topScrimAlpha by animateFloatAsState(
-        targetValue = if (isScrolled) 0.90f else 0f,
-        animationSpec = if (isReducedMotion) tween(0) else tween(180),
+        targetValue = targetTopScrimAlpha,
+        animationSpec = if (isReducedMotion) tween(0) else tween(80),
         label = "searchTopScrimAlpha"
     )
+    var headerHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val measuredHeaderHeightDp = with(density) { headerHeightPx.toDp() }
+    val overlayTopPadding = if (measuredHeaderHeightDp > 0.dp) measuredHeaderHeightDp else 104.dp
 
     val adaptiveLayout = ArcluneTheme.adaptiveLayout
     val maxWidthModifier = if (adaptiveLayout.contentMaxWidth != Dp.Unspecified) {
@@ -267,7 +307,12 @@ fun DiscoverScreen(
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            snackbarHost = {
+                com.arclune.ui.components.ArcluneSnackbarHost(
+                    hostState = snackbarHostState,
+                    kind = activeFeedbackKind
+                )
+            },
             containerColor = Color.Transparent,
             contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)
         ) { innerPadding ->
@@ -277,222 +322,63 @@ fun DiscoverScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.TopCenter
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(maxWidthModifier)
                         .fillMaxSize()
                         .imePadding()
+                        .nestedScroll(scrollDismissConnection)
                 ) {
-                    SearchHeader(
-                        query = uiState.query,
-                        isResultsMode = isResultsMode,
-                        showPendingEditHint = uiState.hasPendingQueryEdit,
-                        showScreenBackButton = showBackButton,
-                        isSearchFocused = isSearchFocused,
-                        focusRequester = searchFocus,
-                        onQueryChange = { newValue ->
-                            viewModel.updateQuery(newValue)
-                            isSuggestionsOpen = isSearchFocused && newValue.isNotBlank()
-                        },
-                        onFocusChange = { focused ->
-                            isSearchFocused = focused
-                            isSuggestionsOpen = focused && uiState.query.isNotBlank()
-                        },
-                        onSubmit = {
-                            if (uiState.query.isNotBlank()) {
-                                dismissSuggestions()
-                                viewModel.search()
-                            }
-                        },
-                        onClear = {
-                            isSuggestionsOpen = false
-                            focusManager.clearFocus()
-                            viewModel.clearSearch()
-                        },
-                        onBack = {
+                    // Full-height scrolling content renders seamlessly behind the translucent header
+                    ArclunePullToRefreshBox(
+                        isRefreshing = uiState.isRefreshing,
+                        onRefresh = {
                             if (isResultsMode) {
-                                isSuggestionsOpen = false
-                                focusManager.clearFocus()
-                                viewModel.clearSearch()
+                                viewModel.retry()
                             } else {
-                                onNavigateBack()
+                                viewModel.refreshLanding()
                             }
+                        },
+                        indicatorTopPadding = overlayTopPadding,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        var paneVisible by remember(paneState) { mutableStateOf(isReducedMotion) }
+                        LaunchedEffect(paneState, isReducedMotion) {
+                            paneVisible = true
                         }
-                    )
-
-                    // Category & refinement filter chips shown only in submitted Results mode.
-                    if (uiState.hasSearched) {
-                        Column(
+                        val paneAlpha by animateFloatAsState(
+                            targetValue = if (paneVisible || isReducedMotion) 1f else 0.92f,
+                            animationSpec = if (isReducedMotion) tween(0) else tween(160),
+                            label = "searchPaneAlpha"
+                        )
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 4.dp)
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = paneAlpha }
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                DiscoverCategoryFilter.entries.forEach { category ->
-                                    val count = if (!uiState.isLoading) uiState.countForCategory(category) else 0
-                                    val chipLabel = if (count > 0 && category != DiscoverCategoryFilter.ALL) {
-                                        "${category.label} · $count"
-                                    } else {
-                                        category.label
-                                    }
-                                    ArcluneChip(
-                                        text = chipLabel,
-                                        selected = uiState.selectedCategory == category,
-                                        onClick = { viewModel.selectCategory(category) }
-                                    )
-                                }
-                            }
-
-                            val showTrackRefinements = uiState.selectedCategory == DiscoverCategoryFilter.ALL ||
-                                uiState.selectedCategory == DiscoverCategoryFilter.SONGS
-                            val showProviderRefinements = uiState.selectedCategory != DiscoverCategoryFilter.PLAYLISTS &&
-                                uiState.availableProviders.size > 1
-                            if (showTrackRefinements || showProviderRefinements || uiState.hasActiveMetadataFilters) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(horizontal = ArcluneTheme.spacing.medium, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (uiState.hasActiveMetadataFilters) {
-                                        ArcluneChip(
-                                            text = "Reset filters",
-                                            selected = false,
-                                            onClick = viewModel::clearFilters
+                            when (paneState) {
+                                DiscoverPaneState.LOADING -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = overlayTopPadding),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        DiscoverSearchLoading(
+                                            message = uiState.loadingMessage
+                                                ?: SearchLoadingMessages.MESSAGES.first(),
+                                            modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.large)
                                         )
                                     }
-                                    if (showTrackRefinements) {
-                                        DiscoverAvailabilityFilter.entries
-                                            .filter { it != DiscoverAvailabilityFilter.ALL }
-                                            .forEach { avail ->
-                                                ArcluneChip(
-                                                    text = avail.label,
-                                                    selected = uiState.selectedAvailabilityFilter == avail,
-                                                    onClick = {
-                                                        viewModel.selectAvailabilityFilter(
-                                                            if (uiState.selectedAvailabilityFilter == avail) {
-                                                                DiscoverAvailabilityFilter.ALL
-                                                            } else {
-                                                                avail
-                                                            }
-                                                        )
-                                                    }
-                                                )
-                                            }
-                                        DiscoverRegionFilter.entries
-                                            .filter { it != DiscoverRegionFilter.ALL }
-                                            .forEach { region ->
-                                                ArcluneChip(
-                                                    text = region.label,
-                                                    selected = uiState.selectedRegionFilter == region,
-                                                    onClick = {
-                                                        viewModel.selectRegionFilter(
-                                                            if (uiState.selectedRegionFilter == region) {
-                                                                DiscoverRegionFilter.ALL
-                                                            } else {
-                                                                region
-                                                            }
-                                                        )
-                                                    }
-                                                )
-                                            }
-                                    }
-                                    if (showProviderRefinements) {
-                                        uiState.availableProviders.forEach { pid ->
-                                            ArcluneChip(
-                                                text = ProviderFormatter.format(pid),
-                                                selected = uiState.selectedProviderFilter == pid,
-                                                onClick = {
-                                                    viewModel.selectProviderFilter(
-                                                        if (uiState.selectedProviderFilter == pid) null else pid
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                    if (showTrackRefinements) {
-                                        uiState.availableGenres.take(6).forEach { genre ->
-                                            ArcluneChip(
-                                                text = genre,
-                                                selected = uiState.selectedGenreFilter.equals(genre, ignoreCase = true),
-                                                onClick = {
-                                                    viewModel.selectGenreFilter(
-                                                        if (uiState.selectedGenreFilter.equals(genre, ignoreCase = true)) {
-                                                            null
-                                                        } else {
-                                                            genre
-                                                        }
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
                                 }
-                            }
-                        }
-                    }
 
-                    PlaybackResolutionBanner(
-                        state = resolutionState,
-                        onPlayFullSong = viewModel::playResolvedFullSong,
-                        onRetry = viewModel::retryFullSongResolution,
-                        onDismiss = viewModel::dismissResolutionBanner
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .nestedScroll(scrollDismissConnection)
-                    ) {
-                        ArclunePullToRefreshBox(
-                            isRefreshing = uiState.isRefreshing,
-                            onRefresh = {
-                                if (isResultsMode) {
-                                    viewModel.retry()
-                                } else {
-                                    viewModel.refreshLanding()
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            var paneVisible by remember(paneState) { mutableStateOf(isReducedMotion) }
-                            LaunchedEffect(paneState, isReducedMotion) {
-                                paneVisible = true
-                            }
-                            val paneAlpha by animateFloatAsState(
-                                targetValue = if (paneVisible || isReducedMotion) 1f else 0.92f,
-                                animationSpec = if (isReducedMotion) tween(0) else tween(160),
-                                label = "searchPaneAlpha"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { alpha = paneAlpha }
-                            ) {
-                                when (paneState) {
-                                    DiscoverPaneState.LOADING -> {
-                                        Box(
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            DiscoverSearchLoading(
-                                                message = uiState.loadingMessage
-                                                    ?: SearchLoadingMessages.MESSAGES.first(),
-                                                modifier = Modifier.padding(horizontal = ArcluneTheme.spacing.large)
-                                            )
-                                        }
-                                    }
-
-                                    DiscoverPaneState.ERROR -> {
+                                DiscoverPaneState.ERROR -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = overlayTopPadding)
+                                    ) {
                                         EmptyState(
                                             icon = if (uiState.isOffline) Icons.Outlined.WifiOff else Icons.Outlined.Explore,
                                             title = if (uiState.isOffline) "You're offline" else "Something went wrong",
@@ -501,8 +387,14 @@ fun DiscoverScreen(
                                             onAction = viewModel::retry
                                         )
                                     }
+                                }
 
-                                    DiscoverPaneState.EMPTY -> {
+                                DiscoverPaneState.EMPTY -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = overlayTopPadding)
+                                    ) {
                                         if (uiState.hasActiveMetadataFilters && uiState.hasAnyRawSearchResults) {
                                             EmptyState(
                                                 icon = Icons.Outlined.FilterListOff,
@@ -519,114 +411,213 @@ fun DiscoverScreen(
                                             )
                                         }
                                     }
+                                }
 
-                                    DiscoverPaneState.RESULTS -> {
-                                        DiscoverResultsContent(
-                                            uiState = uiState,
-                                            currentPlayingSongId = currentPlayingSongId,
-                                            isPlaying = isPlaying,
-                                            listState = resultsListState,
-                                            onPlayLocalSong = viewModel::playLocalSong,
-                                            onAlbumClick = onAlbumClick,
-                                            onArtistClick = onArtistClick,
-                                            onNavigateToPlaylistDetail = onNavigateToPlaylistDetail,
-                                            onSaveItem = { item ->
-                                                val itemKey = item.identityKey
-                                                val isSaved = uiState.savedIds.contains(itemKey) || uiState.savedIds.contains(item.providerItemId)
-                                                if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item)
-                                            },
-                                            onPlayFull = viewModel::playFull,
-                                            onTogglePreview = viewModel::togglePreview,
-                                            onEnqueue = viewModel::enqueue,
-                                            onOpenPlaylistPicker = { playlistPickerItem = it },
-                                            onOpenItemDetails = { itemForDataDialog = it },
-                                            onLoadMoreTracks = viewModel::loadMoreTracks,
-                                            onLoadMoreAlbums = viewModel::loadMoreAlbums,
-                                            onLoadMoreArtists = viewModel::loadMoreArtists
-                                        )
-                                    }
+                                DiscoverPaneState.RESULTS -> {
+                                    DiscoverResultsContent(
+                                        uiState = uiState,
+                                        currentPlayingSongId = currentPlayingSongId,
+                                        isPlaying = isPlaying,
+                                        listState = resultsListState,
+                                        topContentPadding = overlayTopPadding + 6.dp,
+                                        onPlayLocalSong = viewModel::playLocalSong,
+                                        onAlbumClick = onAlbumClick,
+                                        onArtistClick = onArtistClick,
+                                        onNavigateToPlaylistDetail = onNavigateToPlaylistDetail,
+                                        onSaveItem = { item ->
+                                            val itemKey = item.identityKey
+                                            val isSaved = uiState.savedIds.contains(itemKey) || uiState.savedIds.contains(item.providerItemId)
+                                            if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item)
+                                        },
+                                        onPlayFull = viewModel::playFull,
+                                        onTogglePreview = viewModel::togglePreview,
+                                        onEnqueue = viewModel::enqueue,
+                                        onOpenPlaylistPicker = { playlistPickerItem = it },
+                                        onOpenItemDetails = { itemForDataDialog = it },
+                                        onLoadMoreTracks = viewModel::loadMoreTracks,
+                                        onLoadMoreAlbums = viewModel::loadMoreAlbums,
+                                        onLoadMoreArtists = viewModel::loadMoreArtists
+                                    )
+                                }
 
-                                    DiscoverPaneState.LANDING -> {
-                                        DiscoverLandingFeed(
-                                            uiState = uiState,
-                                            isSearchFocused = isSearchFocused,
-                                            currentPlayingSongId = currentPlayingSongId,
-                                            isPlaying = isPlaying,
-                                            listState = landingListState,
-                                            onRefresh = viewModel::refreshLanding,
-                                            onSelectCategory = { category ->
-                                                dismissSuggestions()
-                                                viewModel.onQueryChange(category)
-                                                viewModel.search(category)
-                                            },
-                                            onSelectRecentQuery = { selectedQuery ->
-                                                dismissSuggestions()
-                                                viewModel.selectSearchHistory(selectedQuery)
-                                            },
-                                            onDeleteRecentQuery = viewModel::deleteSearchHistory,
-                                            onClearRecentHistory = viewModel::clearSearchHistory,
-                                            onOpenCuratedPlaylist = { playlistId ->
-                                                onNavigateToPlaylistDetail?.invoke(playlistId)
-                                            },
-                                            onPlayLandingSong = viewModel::playLandingSong,
-                                            onPlayFeedItem = { item ->
-                                                val itemKey = item.identityKey
-                                                if (uiState.fullPlaybackIds.contains(itemKey) ||
-                                                    uiState.resolvablePlaybackIds.contains(itemKey)
-                                                ) {
-                                                    viewModel.playFull(item)
-                                                } else {
-                                                    viewModel.togglePreview(item)
-                                                }
-                                            },
-                                            onSaveFeedItem = { item ->
-                                                val itemKey = item.identityKey
-                                                val isSaved = uiState.savedIds.contains(itemKey) || uiState.savedIds.contains(item.providerItemId)
-                                                if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item)
-                                            },
-                                            onEnqueueFeedItem = viewModel::enqueue,
-                                            onOpenPlaylistPicker = { playlistPickerItem = it },
-                                            onOpenItemDetails = { itemForDataDialog = it }
-                                        )
+                                DiscoverPaneState.LANDING -> {
+                                    DiscoverLandingFeed(
+                                        uiState = uiState,
+                                        isSearchFocused = isSearchFocused,
+                                        currentPlayingSongId = currentPlayingSongId,
+                                        isPlaying = isPlaying,
+                                        listState = landingListState,
+                                        topContentPadding = overlayTopPadding + 6.dp,
+                                        onRefresh = viewModel::refreshLanding,
+                                        onSelectCategory = { category ->
+                                            dismissSuggestions()
+                                            viewModel.onQueryChange(category)
+                                            viewModel.search(category)
+                                        },
+                                        onSelectRecentQuery = { selectedQuery ->
+                                            dismissSuggestions()
+                                            viewModel.selectSearchHistory(selectedQuery)
+                                        },
+                                        onDeleteRecentQuery = viewModel::deleteSearchHistory,
+                                        onClearRecentHistory = viewModel::clearSearchHistory,
+                                        onOpenCuratedPlaylist = { playlistId ->
+                                            onNavigateToPlaylistDetail?.invoke(playlistId)
+                                        },
+                                        onPlayLandingSong = viewModel::playLandingSong,
+                                        onPlayFeedItem = { item ->
+                                            val itemKey = item.identityKey
+                                            if (uiState.fullPlaybackIds.contains(itemKey) ||
+                                                uiState.resolvablePlaybackIds.contains(itemKey)
+                                            ) {
+                                                viewModel.playFull(item)
+                                            } else {
+                                                viewModel.togglePreview(item)
+                                            }
+                                        },
+                                        onSaveFeedItem = { item ->
+                                            val itemKey = item.identityKey
+                                            val isSaved = uiState.savedIds.contains(itemKey) || uiState.savedIds.contains(item.providerItemId)
+                                            if (isSaved) viewModel.removeSavedTrack(item) else viewModel.saveTrack(item)
+                                        },
+                                        onEnqueueFeedItem = viewModel::enqueue,
+                                        onOpenPlaylistPicker = { playlistPickerItem = it },
+                                        onOpenItemDetails = { itemForDataDialog = it }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Single unified scroll-coupled header overlay (zero mismatched TopEdgeFadeScrim seam)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .zIndex(1f)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(
+                                        ArcluneTheme.colors.primaryBg.copy(alpha = 0.96f * topScrimAlpha),
+                                        ArcluneTheme.colors.primaryBg.copy(alpha = 0.88f * topScrimAlpha),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            .statusBarsPadding()
+                            .onSizeChanged { size -> headerHeightPx = size.height }
+                    ) {
+                        SearchHeader(
+                            query = uiState.query,
+                            isResultsMode = isResultsMode,
+                            isSearchBarExpanded = showSearchInput,
+                            showPendingEditHint = uiState.hasPendingQueryEdit,
+                            showScreenBackButton = showBackButton,
+                            isSearchFocused = isSearchFocused,
+                            focusRequester = searchFocus,
+                            topScrimAlpha = topScrimAlpha,
+                            onExpandSearch = { isSearchBarExpanded = true },
+                            onCollapseSearch = {
+                                isSuggestionsOpen = false
+                                focusManager.clearFocus()
+                                if (uiState.query.isNotBlank() || uiState.hasSearched) {
+                                    viewModel.clearSearch()
+                                }
+                                isSearchBarExpanded = false
+                            },
+                            onQueryChange = { newValue ->
+                                viewModel.updateQuery(newValue)
+                                isSuggestionsOpen = isSearchFocused && newValue.isNotBlank()
+                            },
+                            onFocusChange = { focused ->
+                                isSearchFocused = focused
+                                isSuggestionsOpen = focused && uiState.query.isNotBlank()
+                            },
+                            onSubmit = {
+                                if (uiState.query.isNotBlank()) {
+                                    dismissSuggestions()
+                                    viewModel.search()
+                                }
+                            },
+                            onClear = {
+                                isSuggestionsOpen = false
+                                focusManager.clearFocus()
+                                viewModel.clearSearch()
+                                isSearchBarExpanded = false
+                            },
+                            onBack = {
+                                if (isResultsMode) {
+                                    isSuggestionsOpen = false
+                                    focusManager.clearFocus()
+                                    viewModel.clearSearch()
+                                    isSearchBarExpanded = false
+                                } else if (isSearchBarExpanded) {
+                                    isSuggestionsOpen = false
+                                    focusManager.clearFocus()
+                                    isSearchBarExpanded = false
+                                } else {
+                                    onNavigateBack()
+                                }
+                            }
+                        )
+
+                        // Single-row category filter chips shown only in submitted Results mode.
+                        if (uiState.hasSearched) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = ArcluneTheme.spacing.medium, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DiscoverCategoryFilter.entries.forEach { category ->
+                                    val count = if (!uiState.isLoading) uiState.countForCategory(category) else 0
+                                    val chipLabel = if (count > 0 && category != DiscoverCategoryFilter.ALL) {
+                                        "${category.label} · $count"
+                                    } else {
+                                        category.label
                                     }
+                                    ArcluneChip(
+                                        text = chipLabel,
+                                        selected = uiState.selectedCategory == category,
+                                        onClick = { viewModel.selectCategory(category) }
+                                    )
                                 }
                             }
                         }
 
-                        if (topScrimAlpha > 0.01f) {
-                            TopEdgeFadeScrim(
-                                modifier = Modifier.align(Alignment.TopCenter),
-                                height = 18.dp,
-                                topAlpha = topScrimAlpha
-                            )
-                        }
+                        PlaybackResolutionBanner(
+                            state = resolutionState,
+                            onPlayFullSong = viewModel::playResolvedFullSong,
+                            onRetry = viewModel::retryFullSongResolution,
+                            onDismiss = viewModel::dismissResolutionBanner
+                        )
+                    }
 
-                        if (isSuggestionsOpen && uiState.query.isNotBlank()) {
-                            val suggestions = remember(uiState.query, uiState.searchHistory) {
-                                SearchLandingPersonalizer.buildPrefixSuggestions(
-                                    rawQuery = uiState.query,
-                                    history = uiState.searchHistory
-                                )
-                            }
-                            SearchTypingSuggestionsOverlay(
-                                query = uiState.query,
-                                suggestions = suggestions,
-                                artworkByQuery = uiState.libraryArtworkByQuery,
-                                onSubmitCurrent = {
-                                    dismissSuggestions()
-                                    viewModel.search()
-                                },
-                                onSelectSuggestion = { selected ->
-                                    dismissSuggestions()
-                                    viewModel.selectSearchHistory(selected)
-                                },
-                                onDeleteSuggestion = viewModel::deleteSearchHistory,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 4.dp)
-                                    .zIndex(2f)
+                    if (isSuggestionsOpen && uiState.query.isNotBlank()) {
+                        val suggestions = remember(uiState.query, uiState.searchHistory) {
+                            SearchLandingPersonalizer.buildPrefixSuggestions(
+                                rawQuery = uiState.query,
+                                history = uiState.searchHistory
                             )
                         }
+                        SearchTypingSuggestionsOverlay(
+                            query = uiState.query,
+                            suggestions = suggestions,
+                            artworkByQuery = uiState.libraryArtworkByQuery,
+                            onSubmitCurrent = {
+                                dismissSuggestions()
+                                viewModel.search()
+                            },
+                            onSelectSuggestion = { selected ->
+                                dismissSuggestions()
+                                viewModel.selectSearchHistory(selected)
+                            },
+                            onDeleteSuggestion = viewModel::deleteSearchHistory,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = overlayTopPadding + 4.dp)
+                                .zIndex(2f)
+                        )
                     }
                 }
             }
@@ -656,59 +647,49 @@ fun DiscoverScreen(
             val item = itemForDataDialog!!
             val artistRouteId = com.arclune.ui.library.CatalogCollectionRoute.resolveArtistRouteForDiscoveryItem(item)
             val albumRouteId = com.arclune.ui.library.CatalogCollectionRoute.resolveAlbumRouteForDiscoveryItem(item)
-            AlertDialog(
+            com.arclune.ui.components.CrimsonDialogShell(
                 onDismissRequest = { itemForDataDialog = null },
-                containerColor = ArcluneTheme.colors.secondaryBg,
-                title = {
-                    Text(
-                        "Track Details",
-                        color = ArcluneTheme.colors.textPrimary,
-                        style = MaterialTheme.typography.titleLarge
+                title = "Track Details",
+                onDismissLabel = "Close",
+                onDismiss = { itemForDataDialog = null }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DiscoveryDetailField("Title", item.title)
+                    DiscoveryDetailField(
+                        label = "Artist",
+                        value = item.artist,
+                        onClick = artistRouteId?.let { route ->
+                            {
+                                itemForDataDialog = null
+                                onArtistClick(route)
+                            }
+                        }
                     )
-                },
-                text = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DiscoveryDetailField("Title", item.title)
-                        DiscoveryDetailField(
-                            label = "Artist",
-                            value = item.artist,
-                            onClick = artistRouteId?.let { route ->
-                                {
-                                    itemForDataDialog = null
-                                    onArtistClick(route)
-                                }
+                    DiscoveryDetailField(
+                        label = "Album",
+                        value = item.album ?: "Unknown Album",
+                        onClick = albumRouteId?.let { route ->
+                            {
+                                itemForDataDialog = null
+                                onAlbumClick(route)
                             }
-                        )
-                        DiscoveryDetailField(
-                            label = "Album",
-                            value = item.album ?: "Unknown Album",
-                            onClick = albumRouteId?.let { route ->
-                                {
-                                    itemForDataDialog = null
-                                    onAlbumClick(route)
-                                }
-                            }
-                        )
-                        DiscoveryDetailField("Source", resolveDiscoveryItemSourceLabel(item))
-                        DiscoveryDetailField("Provider", resolveDiscoveryItemProviderLabel(item))
-                        DiscoveryDetailField("Duration", TimeUtils.formatDuration(item.durationMs))
-                        if (!item.previewUrl.isNullOrBlank()) {
-                            DiscoveryDetailField("Preview URL", item.previewUrl)
                         }
-                        if (!item.licenseUrl.isNullOrBlank()) {
-                            DiscoveryDetailField("License", item.licenseUrl)
-                        }
+                    )
+                    DiscoveryDetailField("Source", resolveDiscoveryItemSourceLabel(item))
+                    DiscoveryDetailField("Duration", TimeUtils.formatDuration(item.durationMs))
+                    if (!item.previewUrl.isNullOrBlank()) {
+                        DiscoveryDetailField("Preview URL", item.previewUrl)
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { itemForDataDialog = null }) {
-                        Text("Close", color = ArcluneTheme.colors.accent)
+                    if (!item.licenseUrl.isNullOrBlank()) {
+                        DiscoveryDetailField("License", item.licenseUrl)
                     }
                 }
-            )
+            }
         }
     }
 }
@@ -736,12 +717,13 @@ private fun DiscoverLandingFeed(
     onEnqueueFeedItem: (DiscoveryItem) -> Unit,
     onOpenPlaylistPicker: (DiscoveryItem) -> Unit,
     onOpenItemDetails: (DiscoveryItem) -> Unit,
+    topContentPadding: Dp = 6.dp,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(top = topContentPadding, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Recent Searches (genuine Room history only)
@@ -962,6 +944,7 @@ internal fun DiscoverResultsContent(
     onLoadMoreTracks: () -> Unit = {},
     onLoadMoreAlbums: () -> Unit = {},
     onLoadMoreArtists: () -> Unit = {},
+    topContentPadding: Dp = 6.dp,
     modifier: Modifier = Modifier
 ) {
     val heroItem = uiState.previewingId?.let { previewing ->
@@ -1002,7 +985,7 @@ internal fun DiscoverResultsContent(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(top = topContentPadding, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (uiState.isOffline) {
@@ -1198,7 +1181,7 @@ internal fun DiscoverResultsContent(
             ) { remote ->
                 SearchResultsArtistRow(
                     name = remote.artist.name,
-                    subtitle = if (!remote.routeId.isNullOrBlank()) remote.providerLabel else "${remote.providerLabel} • Unavailable",
+                    subtitle = if (!remote.routeId.isNullOrBlank()) "Artist" else "Artist • Unavailable",
                     artworkUri = remote.artist.artworkUrl?.let(Uri::parse),
                     navigable = !remote.routeId.isNullOrBlank(),
                     onClick = { remote.routeId?.let(onArtistClick) }
@@ -1254,7 +1237,7 @@ internal fun DiscoverResultsContent(
                     }.orEmpty()
                     SearchResultsAlbumRow(
                         title = remote.album.title,
-                        subtitle = "${remote.album.artist}$yearPart$countPart • ${remote.providerLabel}",
+                        subtitle = "${remote.album.artist}$yearPart$countPart",
                         artworkUri = remote.album.artworkUrl?.let(Uri::parse),
                         navigable = !remote.routeId.isNullOrBlank(),
                         onClick = { remote.routeId?.let(onAlbumClick) }

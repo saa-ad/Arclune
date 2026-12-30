@@ -25,6 +25,11 @@ interface MusicRepository {
     suspend fun renamePlaylist(playlistId: Long, newName: String)
     suspend fun deletePlaylist(playlistId: Long)
     suspend fun addSongToPlaylist(playlistId: Long, songId: MediaId)
+    suspend fun addSongsToPlaylist(playlistId: Long, songIds: List<MediaId>) {
+        for (id in songIds) {
+            addSongToPlaylist(playlistId, id)
+        }
+    }
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: MediaId)
     suspend fun reorderPlaylistSongs(playlistId: Long, orderedSongIds: List<MediaId>) {}
     suspend fun recordRecentlyPlayed(songId: MediaId)

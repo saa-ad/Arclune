@@ -86,8 +86,11 @@ class RecordingIdentityMatcher @Inject constructor() {
 
         val artistScore = computeArtistSimilarity(reqArtists, candArtists)
 
-        if (!isrcMatched && !canonicalMatched) {
-            if (artistScore < MIN_ARTIST_SCORE) {
+        if (!canonicalMatched) {
+            // Even when ISRCs appear to match, require minimal title/artist sanity to guard bad provider metadata.
+            val minArtist = if (isrcMatched) 0.25 else MIN_ARTIST_SCORE
+            val minTitle = if (isrcMatched) 0.35 else MIN_TITLE_SCORE
+            if (artistScore < minArtist) {
                 return MatchEvaluation(
                     verdict = MatchVerdict.REJECTED_ARTIST_MISMATCH,
                     confidence = 0.0,
@@ -95,7 +98,7 @@ class RecordingIdentityMatcher @Inject constructor() {
                     artistScore = artistScore
                 )
             }
-            if (titleScore < MIN_TITLE_SCORE) {
+            if (titleScore < minTitle) {
                 return MatchEvaluation(
                     verdict = MatchVerdict.REJECTED_TITLE_MISMATCH,
                     confidence = 0.0,
@@ -221,9 +224,13 @@ class RecordingIdentityMatcher @Inject constructor() {
         if (reqTokens.isEmpty() || candTokens.isEmpty()) return 0.0
         val overlap = reqTokens.intersect(candTokens).size
         val ratio = overlap.toDouble() / maxOf(reqTokens.size, candTokens.size)
+        val reqTokenSet = reqTokens
+        val candTokenSet = candTokens
         return when {
-            reqPrimary.length >= 4 && (candPrimary.contains(reqPrimary) || reqPrimary.contains(candPrimary)) ->
-                0.68.coerceAtLeast(ratio)
+            reqPrimary.length >= 4 && candPrimary.length >= 4 &&
+                (candTokenSet.containsAll(SearchQueryNormalizer.tokenize(reqPrimary)) ||
+                    reqTokenSet.containsAll(SearchQueryNormalizer.tokenize(candPrimary))) ->
+                0.70.coerceAtLeast(ratio)
             else -> ratio
         }
     }

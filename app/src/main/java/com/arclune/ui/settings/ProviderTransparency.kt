@@ -1,19 +1,13 @@
 package com.arclune.ui.settings
 
 /**
- * User-facing transparency data for Settings → About.
+ * User-facing transparency data for Settings → About and Sources & Diagnostics.
  *
- * Rendered by [AboutScreen] as the Providers section and the legal /
- * attribution section. Informational only: provider architecture, IDs,
- * priority and behavior are untouched elsewhere — this file only decides
- * what ordinary users are told, and where.
- *
- * Capabilities below mirror the repository's own integration claims
- * (provider interfaces, authorized-download/preview support, lyrics
- * pipeline); anything conditional is worded conditionally.
+ * Capabilities reflect ARCLUNE's real, active integrations; anything conditional
+ * is worded accurately.
  */
 data class ProviderInfo(
-    /** Internal provider id (e.g. "jiosaavn") — shown for transparency. */
+    /** Internal provider id (e.g. "jiosaavn"). */
     val id: String,
     val name: String,
     val capabilities: String
@@ -25,7 +19,7 @@ object ProviderTransparency {
         ProviderInfo(
             id = "jiosaavn",
             name = "JioSaavn",
-            capabilities = "Search · Streaming · Downloads"
+            capabilities = "Search · Streaming · Offline downloads"
         ),
         ProviderInfo(
             id = "itunes",
@@ -35,7 +29,7 @@ object ProviderTransparency {
         ProviderInfo(
             id = "musopen",
             name = "Musopen",
-            capabilities = "Search · Streaming · Classical and public domain"
+            capabilities = "Search · Streaming · Classical & public domain"
         ),
         ProviderInfo(
             id = "ccmixter",
@@ -45,47 +39,44 @@ object ProviderTransparency {
         ProviderInfo(
             id = "openverse",
             name = "Openverse",
-            capabilities = "Search · Metadata · Open-license index"
+            capabilities = "Search · Metadata · Open-license audio index"
         ),
         ProviderInfo(
             id = "netease",
             name = "NetEase Cloud Music",
-            capabilities = "Search · Streaming · Free catalog playback"
+            capabilities = "Search · Streaming · Available catalog playback"
         ),
         ProviderInfo(
             id = "kugou",
             name = "KuGou Music",
-            capabilities = "Search · Streaming · Free catalog playback"
+            capabilities = "Search · Streaming · Available catalog playback"
         ),
         ProviderInfo(
             id = "ytm",
             name = "YouTube Music",
-            capabilities = "Search · Catalogue metadata · Streaming & offline downloads where non-DRM streams are available"
+            capabilities = "Search · Catalog metadata · Streaming & downloads where non-DRM streams are available"
         ),
         ProviderInfo(
             id = "lyrics",
             name = "Lyrics services",
-            capabilities = "Lyrics retrieval (LRCLIB, AMLL, NetEase, QQ Music, KuGou, JioSaavn, Lyrics.ovh, YouTube Music)"
+            capabilities = "Lyrics retrieval (synchronized & plain lyrics where available)"
         ),
         ProviderInfo(
             id = "device",
             name = "On-device library",
-            capabilities = "Your files · Artwork · Embedded lyrics (no service involved)"
+            capabilities = "Local audio files · Embedded artwork & lyrics (offline)"
         )
     )
 
-    const val LEGAL_TITLE = "Pls Don't Sue Me"
+    const val LEGAL_TITLE = "Sources, Attribution & Licensing"
 
     /**
-     * Factual attribution summary. This is transparency, not legal advice,
-     * and it grants no rights: it states ownership, trademarks, and where
-     * the authoritative terms live.
+     * Clear, factual attribution and licensing summary.
      */
     val legalParagraphs: List<String> = listOf(
-        "Arclune does not own the third-party catalogs, tracks, artwork, metadata, or lyrics it can access. All external content belongs to its respective owners and services.",
-        "Service and product names named here are trademarks of their respective owners. They appear only to identify and attribute the services involved — not to claim endorsement or affiliation.",
-        "Use of each service is subject to that service's own terms and licensing, including Creative Commons licenses where applicable. For the authoritative rules, see each service's official site.",
-        "Open-source libraries used by Arclune are credited under Technology Stack and remain licensed under their own licenses.",
-        "This page is attribution and transparency, not legal advice, and it does not change anyone's rights or obligations."
+        "ARCLUNE does not own or claim authorship of third-party catalogs, recordings, artwork, metadata, or lyrics. All external media belongs to its respective rights holders and services.",
+        "Service and product names listed here are trademarks of their respective owners and are shown solely to identify and attribute integrated sources, not to imply endorsement or affiliation.",
+        "Access to any external service remains subject to that service's own terms and applicable licenses, including Creative Commons terms where relevant.",
+        "Open-source libraries credited under Technology Stack remain governed by their respective open-source licenses."
     )
 }

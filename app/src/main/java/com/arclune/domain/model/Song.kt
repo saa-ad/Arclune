@@ -84,7 +84,7 @@ data class Song(
     }
     /** Whether this song is a saved provider track that needs stream resolution */
     val isSavedProviderTrack: Boolean
-        get() = providerId != null && providerTrackId != null && uri == Uri.EMPTY
+        get() = !providerId.isNullOrBlank() && !providerTrackId.isNullOrBlank() && uri == Uri.EMPTY
 
     val isPreviewOnly: Boolean
         get() = source == SongSource.PREVIEW || id.value.startsWith("preview:", ignoreCase = true)
@@ -104,7 +104,10 @@ data class Song(
         }
 
     val isDownloaded: Boolean
-        get() = source == SongSource.ARCLUNE_DOWNLOAD && uri != Uri.EMPTY
+        get() = source == SongSource.ARCLUNE_DOWNLOAD &&
+            uri != Uri.EMPTY &&
+            (uri.scheme.equals("file", ignoreCase = true) ||
+                uri.scheme.equals("content", ignoreCase = true))
 
     val localAudioUri: String?
         get() = if (uri != Uri.EMPTY && (uri.scheme == "file" || uri.scheme == "content")) uri.toString() else null

@@ -75,7 +75,8 @@ data class PlaybackState(
     val activePlayerSong: Song? = null,
     val isPlayerCurrentlyPlaying: Boolean = false,
     val activeRequestId: Long = 0L,
-    val error: PlaybackError? = null
+    val error: PlaybackError? = null,
+    val playbackContext: PlaybackContext = PlaybackContext.None
 ) {
     val progress: Float
         get() = if (durationMs > 0) (currentPositionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f

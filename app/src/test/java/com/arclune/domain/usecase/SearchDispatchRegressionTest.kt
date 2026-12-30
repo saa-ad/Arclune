@@ -122,7 +122,8 @@ class SearchDispatchRegressionTest {
             provider = "jiosaavn", providerItemId = "js1",
             title = "Hello (Official Video)", artist = "Adele", album = "Album 25",
             artworkUrl = "https://example.com/jio.jpg", durationMs = 200_000L,
-            previewUrl = "https://example.com/jio-preview.mp3"
+            previewUrl = "https://example.com/jio-preview.mp3",
+            extra = mapOf("capabilities" to "STREAM")
         )
         val itunes = DiscoveryItem(
             provider = "itunes", providerItemId = "it1",
@@ -223,5 +224,69 @@ class SearchDispatchRegressionTest {
         job.join()
 
         assertThat(job.isCancelled).isTrue()
+    }
+
+    @Test
+    fun confirmedUnplayableFiltered_andFullStreamOutranksPreviewAndUnknown() {
+        val queryNormalizer = com.arclune.domain.search.SearchQueryNormalizer()
+        val ranker = com.arclune.domain.search.SearchRanker(
+            queryNormalizer = queryNormalizer,
+            resultNormalizer = com.arclune.domain.search.SearchResultNormalizer(queryNormalizer),
+            deduplicator = com.arclune.domain.search.SearchDeduplicator(),
+            scorer = com.arclune.domain.search.SearchRelevanceScorer()
+        )
+        val confirmedUnplayable = DiscoveryItem(
+            provider = "jamendo",
+            providerItemId = "metadata_only_1",
+            title = "Hello",
+            artist = "Adele",
+            album = "Live LP",
+            durationMs = 400_000L,
+            previewUrl = null,
+            extra = mapOf("capabilities" to "METADATA")
+        )
+        val unknownExact = DiscoveryItem(
+            provider = "jamendo",
+            providerItemId = "unknown_1",
+            title = "Hello",
+            artist = "Adele",
+            album = "Live LP",
+            durationMs = 400_000L,
+            previewUrl = null
+        )
+        val previewMatch = DiscoveryItem(
+            provider = "itunes",
+            providerItemId = "preview_1",
+            title = "Hello",
+            artist = "Adele",
+            album = "25",
+            durationMs = 201_000L,
+            previewUrl = "https://example.com/hello-preview.m4a"
+        )
+        val fullStreamMatch = DiscoveryItem(
+            provider = "jiosaavn",
+            providerItemId = "full_1",
+            title = "Hello",
+            artist = "Adele",
+            album = "25",
+            durationMs = 200_000L,
+            previewUrl = "https://example.com/hello-full.mp3",
+            extra = mapOf("capabilities" to "STREAM")
+        )
+
+        val filtered = ranker.rank(
+            "hello adele",
+            listOf(confirmedUnplayable, previewMatch, fullStreamMatch),
+            filterUnplayable = true
+        )
+        // previewMatch (201s) and fullStreamMatch (200s) merge into full_1; confirmedUnplayable is dropped.
+        assertThat(filtered.map { it.providerItemId }).containsExactly("full_1")
+
+        val unfiltered = ranker.rank(
+            "hello adele",
+            listOf(unknownExact, previewMatch, fullStreamMatch),
+            filterUnplayable = false
+        )
+        assertThat(unfiltered.map { it.providerItemId }).containsExactly("full_1", "unknown_1").inOrder()
     }
 }

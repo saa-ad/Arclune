@@ -287,8 +287,12 @@ class DownloadWorker private constructor(
                                         -1 // indeterminate
                                     }
 
-                                    val shouldUpdateDb = progress != lastProgress &&
-                                        (progress - lastProgress >= 1 || downloadedBytes - lastDbUpdateBytes >= 256 * 1024)
+                                    val shouldUpdateDb = if (progress >= 0) {
+                                        progress != lastProgress &&
+                                            (progress - lastProgress >= 1 || downloadedBytes - lastDbUpdateBytes >= 256 * 1024)
+                                    } else {
+                                        lastProgress != -1 || downloadedBytes - lastDbUpdateBytes >= 256 * 1024
+                                    }
                                     if (shouldUpdateDb) {
                                         lastProgress = progress
                                         lastDbUpdateBytes = downloadedBytes

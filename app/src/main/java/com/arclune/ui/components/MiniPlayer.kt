@@ -39,9 +39,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -197,18 +195,31 @@ fun MiniPlayer(
                             variant = ArtworkVariant.STANDARD
                         )
                         if (isLoading && !isPlaying) {
+                            val reducedMotion = ArcluneTheme.isReducedMotion
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(artworkShape)
-                                    .background(Color.Black.copy(alpha = 0.45f)),
-                                contentAlignment = Alignment.Center
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp))
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = progressFillColor
-                                )
+                                if (reducedMotion) {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        progress = { 0.4f },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.5.dp),
+                                        color = progressFillColor,
+                                        trackColor = Color.Black.copy(alpha = 0.35f)
+                                    )
+                                } else {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.5.dp),
+                                        color = progressFillColor,
+                                        trackColor = Color.Black.copy(alpha = 0.35f)
+                                    )
+                                }
                             }
                         }
                     }

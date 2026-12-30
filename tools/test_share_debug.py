@@ -420,8 +420,8 @@ class ShareDebugServerTest(unittest.TestCase):
         self.assertTrue(REAL_APK.is_file(), f"Missing debug APK at {REAL_APK}")
         meta = sds.inspect_apk(REAL_APK, require_android_packaging=True)
         self.assertEqual(meta.package_name, "com.arclune.redesigned")
-        self.assertEqual(meta.version_name, "2.0.0")
-        self.assertEqual(meta.version_code, "2")
+        self.assertEqual(meta.version_name, "2.1.0")
+        self.assertEqual(meta.version_code, "3")
         self.assertGreater(meta.size_bytes, 1_000_000)
 
         # Pick an open port dynamically

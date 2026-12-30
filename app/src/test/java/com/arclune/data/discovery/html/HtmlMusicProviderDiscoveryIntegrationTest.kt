@@ -30,8 +30,11 @@ class HtmlMusicProviderDiscoveryIntegrationTest {
     private val parser = HtmlMusicParser()
     private val mockItunes: ItunesDiscoveryDataSource = mock()
 
+    private var previousMp3PmOnlyTestMode: Boolean = false
+
     @Before
     fun setUp() {
+        previousMp3PmOnlyTestMode = com.arclune.data.discovery.MP3_PM_ONLY_TEST_MODE
         com.arclune.data.discovery.MP3_PM_ONLY_TEST_MODE = false
         server = MockWebServer()
         server.start()
@@ -40,7 +43,7 @@ class HtmlMusicProviderDiscoveryIntegrationTest {
 
     @After
     fun tearDown() {
-        com.arclune.data.discovery.MP3_PM_ONLY_TEST_MODE = true
+        com.arclune.data.discovery.MP3_PM_ONLY_TEST_MODE = previousMp3PmOnlyTestMode
         server.shutdown()
     }
 
@@ -126,7 +129,8 @@ class HtmlMusicProviderDiscoveryIntegrationTest {
             provider = "iTunes",
             providerItemId = "itunes_1",
             title = "iTunes Track",
-            artist = "iTunes Artist"
+            artist = "iTunes Artist",
+            previewUrl = "https://audio-ssl.itunes.apple.com/itunes_1.m4a"
         )
         whenever(mockItunes.search(org.mockito.kotlin.eq("test"), org.mockito.kotlin.any())).thenReturn(listOf(itunesItem))
 

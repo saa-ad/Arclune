@@ -33,7 +33,7 @@ fun resolveSongRowState(
 fun Song.isPlaying(currentPlayingSongId: String?, isPlaying: Boolean): Boolean =
     isPlaying && currentPlayingSongId == this.id.value
 
-fun Song.isDownloaded(): Boolean = this.source == SongSource.ARCLUNE_DOWNLOAD
+fun Song.isDownloaded(): Boolean = this.isDownloaded
 
 /**
  * Creates a test song with configurable properties.

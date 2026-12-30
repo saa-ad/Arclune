@@ -199,9 +199,11 @@ private fun SongContextRow(
  */
 fun resolveSongSourceLabel(song: Song): String = when {
     song.source == SongSource.DEVICE -> "Device Storage (Local)"
-    song.source == SongSource.ARCLUNE_DOWNLOAD -> "Arclune Download (Local)"
-    song.source == SongSource.PREVIEW || song.providerId != null -> "Online Track"
-    else -> song.source.name
+    song.isDownloaded -> "Offline Download (Local)"
+    song.isPreviewOnly -> "30s Preview"
+    song.isSavedProviderTrack -> "Saved Online Track"
+    song.providerId != null && song.uri != android.net.Uri.EMPTY -> "Online Stream"
+    else -> "Local Audio"
 }
 
 fun resolveSongProviderLabel(song: Song): String = ProviderFormatter.format(song.providerId)
@@ -213,7 +215,6 @@ fun SongDataDialog(
     modifier: Modifier = Modifier
 ) {
     val sourceLabel = resolveSongSourceLabel(song)
-    val providerLabel = resolveSongProviderLabel(song)
     CrimsonDialogShell(
         onDismissRequest = onDismiss,
         title = "Song Metadata",
@@ -231,7 +232,6 @@ fun SongDataDialog(
             SongDataField(label = "Artist", value = song.artist)
             SongDataField(label = "Album", value = song.album.ifBlank { "Unknown Album" })
             SongDataField(label = "Source", value = sourceLabel)
-            SongDataField(label = "Provider", value = providerLabel)
             SongDataField(label = "File Path / URI", value = song.uri.toString().ifBlank { song.id.value })
             SongDataField(label = "Duration", value = TimeUtils.formatDuration(song.durationMs))
             if (song.sizeBytes > 0) {

@@ -177,9 +177,11 @@ class LyricsRedesignAndSynchronizationTest {
         fakeRepo.emitState(LyricsState.Searching("Searching lyric databases..."))
         assertThat(viewModel.lyricsUiState.value).isEqualTo(LyricsUiState.Searching("Searching lyric databases..."))
 
-        // 2. Trying Another Source
+        // 2. Trying Another Source (provider brand name neutralized in user-facing UI)
         fakeRepo.emitState(LyricsState.TryingAnotherSource("NetEase", "Trying NetEase..."))
-        assertThat(viewModel.lyricsUiState.value).isEqualTo(LyricsUiState.TryingAnotherSource("NetEase", "Trying NetEase..."))
+        assertThat(viewModel.lyricsUiState.value).isEqualTo(
+            LyricsUiState.TryingAnotherSource("another source", "Trying another lyrics source...")
+        )
 
         // 3. Temporarily Unavailable (network error)
         fakeRepo.emitState(LyricsState.TemporarilyUnavailable("Network timeout"))

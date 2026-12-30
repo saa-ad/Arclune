@@ -106,10 +106,11 @@ class PlayerSheetState(
         maxOffsetY = maxOffset
         if (!hasInitialized) {
             hasInitialized = true
-            targetValue = if (initialExpanded) PlayerSheetValue.EXPANDED else PlayerSheetValue.COLLAPSED
+            val shouldStartExpanded = initialExpanded || targetValue == PlayerSheetValue.EXPANDED
+            targetValue = if (shouldStartExpanded) PlayerSheetValue.EXPANDED else PlayerSheetValue.COLLAPSED
             activeJob?.cancel()
             activeJob = coroutineScope.launch {
-                animatableOffset.snapTo(if (initialExpanded) 0f else maxOffset)
+                animatableOffset.snapTo(if (shouldStartExpanded) 0f else maxOffset)
             }
         }
     }
@@ -282,14 +283,20 @@ fun rememberPlayerSheetState(
     isReducedMotion: Boolean = ArcluneTheme.isReducedMotion
 ): PlayerSheetState {
     val coroutineScope = rememberCoroutineScope()
+    var savedExpanded by androidx.compose.runtime.saveable.rememberSaveable(initialExpanded) {
+        androidx.compose.runtime.mutableStateOf(initialExpanded)
+    }
     val state = remember(initialExpanded) {
         PlayerSheetState(
             coroutineScope = coroutineScope,
-            initialExpanded = initialExpanded,
+            initialExpanded = savedExpanded,
             isReducedMotion = isReducedMotion
         )
     }
     state.isReducedMotion = isReducedMotion
+    androidx.compose.runtime.LaunchedEffect(state.targetValue) {
+        savedExpanded = state.targetValue == PlayerSheetValue.EXPANDED
+    }
     return state
 }
 

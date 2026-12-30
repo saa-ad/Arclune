@@ -208,8 +208,9 @@ fun Modifier.arcluneDesktopHover(
 }
 
 /**
- * Crossfades between icon vectors with a restrained transition blur and
- * EaseOutCubic timing. Collapses to an instant swap when reduced motion is active.
+ * Crossfades between icon vectors with crisp opacity/scale timing (no unbounded
+ * RenderEffect blur allocation, avoiding layer churn on rapid toggles).
+ * Collapses to an instant swap when reduced motion is active.
  */
 @Composable
 fun ArcluneCrossfadeIcon(
@@ -225,27 +226,25 @@ fun ArcluneCrossfadeIcon(
             if (isReducedMotion) {
                 EnterTransition.None togetherWith ExitTransition.None
             } else {
-                fadeIn(tween(durationMillis = 160, easing = EaseOutCubic)) togetherWith
-                    fadeOut(tween(durationMillis = 120, easing = EaseOutCubic))
+                (fadeIn(tween(durationMillis = 140, easing = EaseOutCubic)) +
+                    androidx.compose.animation.scaleIn(
+                        initialScale = 0.88f,
+                        animationSpec = tween(durationMillis = 140, easing = EaseOutCubic)
+                    )) togetherWith
+                    (fadeOut(tween(durationMillis = 110, easing = EaseOutCubic)) +
+                        androidx.compose.animation.scaleOut(
+                            targetScale = 0.88f,
+                            animationSpec = tween(durationMillis = 110, easing = EaseOutCubic)
+                        ))
             }
         },
         label = "arcluneCrossfadeIcon"
     ) { targetIcon ->
-        val blurRadius by animateDpAsState(
-            targetValue = if (transition.isRunning && !isReducedMotion) 1.5.dp else 0.dp,
-            animationSpec = if (isReducedMotion) snap() else tween(durationMillis = 140, easing = EaseOutCubic),
-            label = "arcluneCrossfadeIconBlur"
-        )
-        val blurModifier = if (blurRadius > 0.05.dp) {
-            Modifier.blur(radius = blurRadius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-        } else {
-            Modifier
-        }
         Icon(
             imageVector = targetIcon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = modifier.then(blurModifier)
+            modifier = modifier
         )
     }
 }

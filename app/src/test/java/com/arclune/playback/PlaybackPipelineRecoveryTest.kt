@@ -322,9 +322,12 @@ class PlaybackPipelineRecoveryTest {
         assertThat(state).isInstanceOf(PlaybackResolutionState.FullVersionFound::class.java)
         assertThat(state.target?.title).isEqualTo("Song B")
 
-        // Calling resolveForPlayback for a new track C clears stale Song B banner
+        // Direct queue prefetch resolveForPlayback does not clobber active interactive banner;
+        // explicit dismiss() (fired on active song change) resets state cleanly to Waiting().
         val idC = RecordingIdentity("Song C", "Artist C", durationMs = 180_000L, metadataProviderId = "itunes", metadataTrackId = "c")
         coordinator.resolveForPlayback(idC)
+        assertThat(coordinator.resolutionState.value).isInstanceOf(PlaybackResolutionState.FullVersionFound::class.java)
+        coordinator.dismiss()
         assertThat(coordinator.resolutionState.value).isEqualTo(PlaybackResolutionState.Waiting())
     }
 
@@ -389,67 +392,74 @@ class PlaybackPipelineRecoveryTest {
         var isPlaying by mutableStateOf(false)
         var currentSong by mutableStateOf(resolvingSong)
 
-        activity.setContent {
-            ArcluneTheme {
-                PlayerContent(
-                    song = currentSong,
-                    isPlaying = isPlaying,
-                    lifecycleState = lifecycle,
-                    // Empty queue during RESOLVING: artwork must STILL render!
-                    queue = emptyList()
-                )
-            }
-        }
-        Snapshot.sendApplyNotifications()
-        shadowOf(Looper.getMainLooper()).idle()
-
-        fun nodes(): List<SemanticsNode> {
-            val roots = mutableListOf<RootForTest>()
-            fun findRoots(view: View) {
-                if (view is RootForTest) roots.add(view)
-                if (view is ViewGroup) {
-                    for (i in 0 until view.childCount) findRoots(view.getChildAt(i))
+        com.arclune.testing.RobolectricComposeHarness.withCompose(
+            activity = activity,
+            widthPx = 1080,
+            heightPx = 2400,
+            content = {
+                ArcluneTheme {
+                    PlayerContent(
+                        song = currentSong,
+                        isPlaying = isPlaying,
+                        lifecycleState = lifecycle,
+                        // Empty queue during RESOLVING: artwork must STILL render!
+                        queue = emptyList()
+                    )
                 }
             }
-            findRoots(activity.window.decorView)
-            val out = mutableListOf<SemanticsNode>()
-            fun visit(n: SemanticsNode) {
-                out.add(n)
-                n.children.forEach(::visit)
+        ) { pump ->
+            fun nodes(): List<SemanticsNode> {
+                val roots = mutableListOf<RootForTest>()
+                fun findRoots(view: View) {
+                    if (view is RootForTest) roots.add(view)
+                    if (view is ViewGroup) {
+                        for (i in 0 until view.childCount) findRoots(view.getChildAt(i))
+                    }
+                }
+                findRoots(activity.window.decorView)
+                val out = mutableListOf<SemanticsNode>()
+                fun visit(n: SemanticsNode) {
+                    out.add(n)
+                    n.children.forEach(::visit)
+                }
+                roots.forEach { visit(it.semanticsOwner.unmergedRootSemanticsNode) }
+                return out
             }
-            roots.forEach { visit(it.semanticsOwner.unmergedRootSemanticsNode) }
-            return out
+
+            fun descriptions() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+
+            // Artwork is rendered even when queue is empty/resolving, and Play button shows Loading.
+            repeat(2) { pump() }
+            assertThat(descriptions()).contains("Starlight artwork")
+            assertThat(descriptions()).contains("Loading")
+
+            // Transition to PLAYING -> Pause control
+            Snapshot.withMutableSnapshot {
+                lifecycle = PlaybackLifecycleState.PLAYING
+                isPlaying = true
+            }
+            repeat(3) { pump() }
+            assertThat(descriptions()).contains("Pause")
+
+            // Transition to FAILED -> Retry control
+            Snapshot.withMutableSnapshot {
+                lifecycle = PlaybackLifecycleState.FAILED
+                isPlaying = false
+            }
+            repeat(3) { pump() }
+            assertThat(descriptions()).contains("Retry")
+
+            // Update song -> artwork updates
+            Snapshot.withMutableSnapshot {
+                currentSong = resolvingSong.copy(
+                    id = MediaId("full:jiosaavn:j2"),
+                    title = "Supermassive",
+                    artworkUri = Uri.parse("https://art.test/supermassive.jpg")
+                )
+            }
+            repeat(3) { pump() }
+            assertThat(descriptions()).contains("Supermassive artwork")
         }
-
-        fun descriptions() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-
-        // Artwork is rendered even when queue is empty/resolving, and Play button shows Loading.
-        assertThat(descriptions()).contains("Starlight artwork")
-        assertThat(descriptions()).contains("Loading")
-
-        // Transition to PLAYING -> Pause control
-        lifecycle = PlaybackLifecycleState.PLAYING
-        isPlaying = true
-        Snapshot.sendApplyNotifications()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertThat(descriptions()).contains("Pause")
-
-        // Transition to FAILED -> Retry control
-        lifecycle = PlaybackLifecycleState.FAILED
-        isPlaying = false
-        Snapshot.sendApplyNotifications()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertThat(descriptions()).contains("Retry")
-
-        // Update song -> artwork updates
-        currentSong = resolvingSong.copy(
-            id = MediaId("full:jiosaavn:j2"),
-            title = "Supermassive",
-            artworkUri = Uri.parse("https://art.test/supermassive.jpg")
-        )
-        Snapshot.sendApplyNotifications()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertThat(descriptions()).contains("Supermassive artwork")
 
         android.provider.Settings.Global.putFloat(
             activity.contentResolver,

@@ -32,6 +32,9 @@ interface PlaylistSongDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entity: PlaylistSongEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(entities: List<PlaylistSongEntity>): List<Long>
+
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun delete(playlistId: Long, songId: String): Int
 
@@ -74,6 +77,28 @@ interface PlaylistSongDao {
         if (exists(playlistId, songId)) return
         val max = maxPosition(playlistId) ?: -1
         insert(PlaylistSongEntity(playlistId = playlistId, songId = songId, position = max + 1))
+    }
+
+    @Transaction
+    suspend fun insertAllWithPositions(playlistId: Long, songIds: List<String>) {
+        if (songIds.isEmpty()) return
+        val existingIds = getSongs(playlistId).mapTo(HashSet()) { it.songId }
+        var nextPos = (maxPosition(playlistId) ?: -1) + 1
+        val toInsert = ArrayList<PlaylistSongEntity>(songIds.size)
+        for (songId in songIds) {
+            if (existingIds.add(songId)) {
+                toInsert.add(
+                    PlaylistSongEntity(
+                        playlistId = playlistId,
+                        songId = songId,
+                        position = nextPos++
+                    )
+                )
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            insertAll(toInsert)
+        }
     }
 
     /**

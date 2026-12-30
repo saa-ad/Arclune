@@ -12,10 +12,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -67,6 +69,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -129,6 +132,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -159,6 +163,7 @@ import com.arclune.ui.visualizer.SpectrumRibbonDesign.drawDualSpectrumAroundTrac
 import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.LyricsSourceOption
 import com.arclune.domain.model.LyricsState
+import com.arclune.domain.model.PlaybackError
 import com.arclune.domain.model.PlaybackLifecycleState
 import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.ShuffleState
@@ -255,6 +260,10 @@ fun PlayerScreen(
         .map { it.lifecycleState }
         .distinctUntilChanged()
         .collectAsStateWithLifecycle(initialValue = playbackFlow.value.lifecycleState)
+    val playbackError by playbackFlow
+        .map { it.error }
+        .distinctUntilChanged()
+        .collectAsStateWithLifecycle(initialValue = playbackFlow.value.error)
     val lyricsUiState by viewModel.lyricsUiState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val visualizerMode by viewModel.visualizerMode.collectAsStateWithLifecycle()
@@ -272,6 +281,7 @@ fun PlayerScreen(
     val similarSongs by viewModel.similarSongs.collectAsStateWithLifecycle()
     val artistSongs by viewModel.artistSongs.collectAsStateWithLifecycle()
     val albumSongs by viewModel.albumSongs.collectAsStateWithLifecycle()
+    val resolutionState by viewModel.playbackResolutionState.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
 
@@ -279,6 +289,8 @@ fun PlayerScreen(
         song = song,
         isPlaying = playerIsPlaying,
         lifecycleState = lifecycleState,
+        playbackError = playbackError,
+        onDismissPlaybackError = viewModel.playbackController::clearError,
         shuffleState = shuffleState,
         repeatMode = repeatMode,
         currentPositionMsProvider = { playbackFlow.value.currentPositionMs },
@@ -294,8 +306,18 @@ fun PlayerScreen(
         similarSongs = similarSongs,
         artistSongs = artistSongs,
         albumSongs = albumSongs,
+        resolutionState = resolutionState,
+        onPlayResolvedFullSong = viewModel::playResolvedFullSong,
+        onRetryFullSongResolution = viewModel::retryFullSongResolution,
+        onDismissResolutionBanner = viewModel::dismissResolutionBanner,
+        onFindFullVersion = viewModel::findFullVersionForCurrentSong,
         onPlaySong = { selectedSong ->
-            scope.launch { viewModel.playbackController.play(selectedSong) }
+            scope.launch {
+                viewModel.playbackController.play(
+                    selectedSong,
+                    com.arclune.domain.model.PlaybackContext.single(selectedSong.title)
+                )
+            }
         },
         onPlayQueueIndex = viewModel::playQueueIndex,
         onScheduleArtworkPreload = viewModel.playbackController::scheduleArtworkPreload,
@@ -315,8 +337,9 @@ fun PlayerScreen(
             when {
                 playerIsPlaying -> viewModel.playbackController.pause()
                 lifecycleState == PlaybackLifecycleState.FAILED -> {
-                    viewModel.playbackController.clearError()
-                    viewModel.playbackController.resume()
+                    if (playbackError?.retryable != false) {
+                        viewModel.playbackController.resume()
+                    }
                 }
                 else -> viewModel.playbackController.resume()
             }
@@ -452,6 +475,8 @@ fun PlayerContent(
     isPlaying: Boolean,
     initialMode: PlayerMode = PlayerMode.MAIN,
     lifecycleState: PlaybackLifecycleState = if (isPlaying) PlaybackLifecycleState.PLAYING else PlaybackLifecycleState.IDLE,
+    playbackError: PlaybackError? = null,
+    onDismissPlaybackError: () -> Unit = {},
     shuffleState: ShuffleState = ShuffleState.OFF,
     repeatMode: RepeatMode = RepeatMode.OFF,
     currentPositionMs: Long? = null,
@@ -469,6 +494,12 @@ fun PlayerContent(
     similarSongs: List<ScoredRecommendation> = emptyList(),
     artistSongs: List<Song> = emptyList(),
     albumSongs: List<Song> = emptyList(),
+    resolutionState: com.arclune.domain.playback.PlaybackResolutionState =
+        com.arclune.domain.playback.PlaybackResolutionState.Waiting(),
+    onPlayResolvedFullSong: () -> Unit = {},
+    onRetryFullSongResolution: () -> Unit = {},
+    onDismissResolutionBanner: () -> Unit = {},
+    onFindFullVersion: () -> Unit = {},
     onPlaySong: (Song) -> Unit = {},
     onPlayQueueIndex: (Int) -> Unit = {},
     onScheduleArtworkPreload: (List<Song>, Int) -> Unit = { _, _ -> },
@@ -626,42 +657,29 @@ fun PlayerContent(
                 }
             }
         } else {
-            Column(
+            // Unified Full Player layout: scrolling content flows behind a single coordinated
+            // top header band (no hard viewport clip, no abrupt Color.Black scrim, no floating pill gap).
+            val density = LocalDensity.current
+            var mainCollapseProgress by remember(song.id.value) { mutableFloatStateOf(0f) }
+            var topBarHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            val topHeaderHeightDp = with(density) { topBarHeightPx.toDp() }.let { if (it > 0.dp) it else 44.dp }
+            val headerTintBase = remember(palette.gradientTop) {
+                lerp(Color(0xFF0D0D0F), palette.gradientTop, 0.28f)
+            }
+            val effectiveHeaderProgress = if (currentMode == PlayerMode.MAIN) mainCollapseProgress else 0f
+            val showUnifiedTrackRow = currentMode == PlayerMode.MAIN && effectiveHeaderProgress > 0.65f
+            val headerScrimAlpha = if (currentMode == PlayerMode.MAIN) {
+                (effectiveHeaderProgress * 0.94f).coerceIn(0f, 0.94f)
+            } else 0f
+
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .navigationBarsPadding()
             ) {
-                // Persistent Top Bar with 2-mode selector (MAIN | LYRICS) and options menu
-                PlayerTopBar(
-                    currentMode = currentMode,
-                    onModeSelect = { currentMode = it },
-                    onOpenQueue = { showQueueSheet = true },
-                    isFavorite = isFavorite,
-                    onToggleFavorite = onToggleFavorite,
-                    onOpenVisualizerSettings = onOpenVisualizerSettings,
-                    shuffleState = shuffleState,
-                    repeatMode = repeatMode,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onRefreshLyrics = onRefreshLyrics,
-                    onNavigateBack = onNavigateBack,
-                    syncOffsetMs = syncOffsetMs,
-                    onSyncOffsetChange = onSyncOffsetChange,
-                    lyricsOptions = lyricsOptions,
-                    activeLyricsProviderId = activeLyricsProviderId,
-                    onChooseLyricsProvider = onChooseLyricsProvider,
-                    downloadMenuState = downloadMenuState,
-                    onDownloadClick = onDownloadClick,
-                    horizontalPadding = adaptiveLayout.horizontalPadding
-                )
-
-                // Central Viewport: MAIN or LYRICS
+                // Central Viewport: MAIN or LYRICS fills the entire screen behind the unified header
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     AnimatedContent(
@@ -675,6 +693,8 @@ fun PlayerContent(
                                     song = song,
                                     isPlaying = isPlaying,
                                     lifecycleState = lifecycleState,
+                                    playbackError = playbackError,
+                                    onDismissPlaybackError = onDismissPlaybackError,
                                     isVisualizerEnabled = isVisualizerEnabled,
                                     visualizerMode = visualizerMode,
                                     visualizerStateProvider = visualizerStateProvider,
@@ -710,7 +730,9 @@ fun PlayerContent(
                                     transitionDirection = transitionDirection,
                                     onLongPressArtwork = { rouletteState.expand() },
                                     onPlayQueueIndex = onPlayQueueIndex,
-                                    queueSize = queue.size
+                                    queueSize = queue.size,
+                                    topContentPadding = topHeaderHeightDp,
+                                    onCollapseProgressChange = { mainCollapseProgress = it }
                                 )
                             }
                             PlayerMode.LYRICS -> {
@@ -718,6 +740,8 @@ fun PlayerContent(
                                     song = song,
                                     isPlaying = isPlaying,
                                     lifecycleState = lifecycleState,
+                                    playbackError = playbackError,
+                                    onDismissPlaybackError = onDismissPlaybackError,
                                     lyricsState = lyricsState,
                                     currentPositionMsProvider = currentPositionMsProvider,
                                     durationMs = durationMs,
@@ -731,10 +755,134 @@ fun PlayerContent(
                                     visualizerStateProvider = visualizerStateProvider,
                                     accentColor = palette.accentColor,
                                     horizontalPadding = adaptiveLayout.horizontalPadding,
-                                    onArtistClick = onArtistClick
+                                    onArtistClick = onArtistClick,
+                                    modifier = Modifier.padding(top = topHeaderHeightDp)
                                 )
                             }
                         }
+                    }
+                }
+
+                // Single Unified Overlaid Top Header Band (PlayerTopBar + docked compact track strip when scrolled)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .testTag("player_unified_header")
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    headerTintBase.copy(alpha = headerScrimAlpha),
+                                    headerTintBase.copy(alpha = (headerScrimAlpha * 0.92f).coerceIn(0f, 0.94f)),
+                                    headerTintBase.copy(alpha = (headerScrimAlpha * 0.45f).coerceIn(0f, 0.5f))
+                                )
+                            )
+                        )
+                        .statusBarsPadding()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { size ->
+                                if (currentMode == PlayerMode.MAIN && !showUnifiedTrackRow) {
+                                    topBarHeightPx = size.height
+                                } else if (topBarHeightPx == 0) {
+                                    topBarHeightPx = size.height
+                                }
+                            }
+                    ) {
+                        PlayerTopBar(
+                            currentMode = currentMode,
+                            onModeSelect = { currentMode = it },
+                            onOpenQueue = { showQueueSheet = true },
+                            isFavorite = isFavorite,
+                            onToggleFavorite = onToggleFavorite,
+                            onOpenVisualizerSettings = onOpenVisualizerSettings,
+                            shuffleState = shuffleState,
+                            repeatMode = repeatMode,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onRefreshLyrics = onRefreshLyrics,
+                            onNavigateBack = onNavigateBack,
+                            showFindFullVersion = song.isPreviewOnly,
+                            onFindFullVersion = onFindFullVersion,
+                            syncOffsetMs = syncOffsetMs,
+                            onSyncOffsetChange = onSyncOffsetChange,
+                            lyricsOptions = lyricsOptions,
+                            activeLyricsProviderId = activeLyricsProviderId,
+                            onChooseLyricsProvider = onChooseLyricsProvider,
+                            downloadMenuState = downloadMenuState,
+                            onDownloadClick = onDownloadClick,
+                            horizontalPadding = adaptiveLayout.horizontalPadding
+                        )
+
+                        // Full-version resolution banner synced to active song lifecycle.
+                        // Avoid a duplicate top loading indicator while the controller itself is loading an unresolved URI.
+                        val isControllerLoading = lifecycleState == PlaybackLifecycleState.RESOLVING ||
+                            lifecycleState == PlaybackLifecycleState.PREPARING ||
+                            lifecycleState == PlaybackLifecycleState.BUFFERING
+                        val isResolutionLookupState =
+                            resolutionState is com.arclune.domain.playback.PlaybackResolutionState.Waiting ||
+                                resolutionState is com.arclune.domain.playback.PlaybackResolutionState.Searching ||
+                                resolutionState is com.arclune.domain.playback.PlaybackResolutionState.MatchingCandidate
+                        val bannerVisibleForCurrentSong = remember(
+                            resolutionState,
+                            song.id.value,
+                            song.title,
+                            song.artist,
+                            song.uri,
+                            song.isPreviewOnly,
+                            isControllerLoading
+                        ) {
+                            val target = resolutionState.target
+                            val matchesCurrentSong = target != null &&
+                                target.title.equals(song.title, ignoreCase = true) &&
+                                target.mainArtist.equals(song.artist, ignoreCase = true)
+                            val suppressedForControllerLoad =
+                                song.uri == android.net.Uri.EMPTY && isControllerLoading && isResolutionLookupState
+                            matchesCurrentSong &&
+                                !suppressedForControllerLoad &&
+                                (song.isPreviewOnly ||
+                                    song.uri == android.net.Uri.EMPTY ||
+                                    resolutionState is com.arclune.domain.playback.PlaybackResolutionState.FullVersionFound ||
+                                    resolutionState is com.arclune.domain.playback.PlaybackResolutionState.Retry) &&
+                                !(resolutionState is com.arclune.domain.playback.PlaybackResolutionState.FullVersionFound &&
+                                    !song.isPreviewOnly && song.uri != android.net.Uri.EMPTY)
+                        }
+                        if (bannerVisibleForCurrentSong) {
+                            com.arclune.ui.components.PlaybackResolutionBanner(
+                                state = resolutionState,
+                                onPlayFullSong = onPlayResolvedFullSong,
+                                onRetry = onRetryFullSongResolution,
+                                onDismiss = onDismissResolutionBanner
+                            )
+                        }
+                    }
+
+                    // Compact track header docked seamlessly inside the unified top band after hero scrolls away
+                    AnimatedVisibility(
+                        visible = showUnifiedTrackRow,
+                        enter = if (isReducedMotion) fadeIn(tween(0)) else fadeIn(tween(150)) + expandVertically(tween(160)),
+                        exit = if (isReducedMotion) fadeOut(tween(0)) else fadeOut(tween(120)) + shrinkVertically(tween(140))
+                    ) {
+                        StickyPlaybackHeader(
+                            song = song,
+                            isPlaying = isPlaying,
+                            lifecycleState = lifecycleState,
+                            isFavorite = isFavorite,
+                            onToggleFavorite = onToggleFavorite,
+                            onPlayPause = onPlayPause,
+                            horizontalPadding = adaptiveLayout.horizontalPadding
+                        )
+                    }
+
+                    if (headerScrimAlpha > 0.06f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.08f * headerScrimAlpha))
+                        )
                     }
                 }
             }
@@ -826,6 +974,8 @@ internal fun PlayerMainView(
     song: Song,
     isPlaying: Boolean,
     lifecycleState: PlaybackLifecycleState = if (isPlaying) PlaybackLifecycleState.PLAYING else PlaybackLifecycleState.IDLE,
+    playbackError: PlaybackError? = null,
+    onDismissPlaybackError: () -> Unit = {},
     isVisualizerEnabled: Boolean,
     visualizerMode: VisualizerMode,
     visualizerStateProvider: () -> VisualizerState,
@@ -862,13 +1012,27 @@ internal fun PlayerMainView(
     onLongPressArtwork: () -> Unit = {},
     onPlayQueueIndex: (Int) -> Unit = {},
     queueSize: Int = 0,
+    topContentPadding: Dp = 0.dp,
+    onCollapseProgressChange: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
-    val heroThresholdPx = with(density) { 260.dp.toPx() }
-    val showStickyHeader by remember {
-        derivedStateOf { scrollState.value > heroThresholdPx }
+    val collapseStartPx = with(density) { 100.dp.toPx() }
+    val collapseEndPx = with(density) { 260.dp.toPx() }
+    val collapseProgress by remember {
+        derivedStateOf {
+            ((scrollState.value.toFloat() - collapseStartPx) / (collapseEndPx - collapseStartPx).coerceAtLeast(1f))
+                .coerceIn(0f, 1f)
+        }
+    }
+    LaunchedEffect(collapseProgress) {
+        onCollapseProgressChange(collapseProgress)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onCollapseProgressChange(0f)
+        }
     }
 
     // Connect top boundary scroll state to allowNestedDismiss in PlayerSheetState
@@ -890,8 +1054,10 @@ internal fun PlayerMainView(
                 .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (topContentPadding > 0.dp) {
+                Spacer(modifier = Modifier.height(topContentPadding))
+            }
             // 1. 3D Artwork Roulette Section
-            val isHaloMode = isVisualizerEnabled && visualizerMode == VisualizerMode.AUDIO_HALO
             val activeRouletteState = rouletteState ?: rememberRouletteState()
 
             Box(
@@ -900,39 +1066,18 @@ internal fun PlayerMainView(
                     .padding(top = 4.dp, bottom = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (isHaloMode) {
-                    AudioHaloBox(
-                        visualizerStateProvider = visualizerStateProvider,
-                        isPlaying = isPlaying,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        ArtworkRoulette3D(
-                            queueWindow = queueWindow,
-                            rouletteState = activeRouletteState,
-                            isPlaying = isPlaying,
-                            queueSize = queueSize,
-                            transitionDirection = transitionDirection,
-                            onCommitSelection = onPlayQueueIndex,
-                            onSkipNext = onSkipNext,
-                            onSkipPrevious = onSkipPrevious,
-                            onLongPress = onLongPressArtwork,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                } else {
-                    ArtworkRoulette3D(
-                        queueWindow = queueWindow,
-                        rouletteState = activeRouletteState,
-                        isPlaying = isPlaying,
-                        queueSize = queueSize,
-                        transitionDirection = transitionDirection,
-                        onCommitSelection = onPlayQueueIndex,
-                        onSkipNext = onSkipNext,
-                        onSkipPrevious = onSkipPrevious,
-                        onLongPress = onLongPressArtwork,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                ArtworkRoulette3D(
+                    queueWindow = queueWindow,
+                    rouletteState = activeRouletteState,
+                    isPlaying = isPlaying,
+                    queueSize = queueSize,
+                    transitionDirection = transitionDirection,
+                    onCommitSelection = onPlayQueueIndex,
+                    onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
+                    onLongPress = onLongPressArtwork,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -1032,11 +1177,22 @@ internal fun PlayerMainView(
             CompactPlaybackControlsRow(
                 isPlaying = isPlaying,
                 lifecycleState = lifecycleState,
+                isRetryable = playbackError?.retryable ?: true,
                 onPlayPause = onPlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
                 accentColor = accentColor,
                 horizontalPadding = horizontalPadding
+            )
+
+            PlaybackErrorNotice(
+                visible = lifecycleState == PlaybackLifecycleState.FAILED,
+                error = playbackError,
+                onRetry = onPlayPause,
+                onDismiss = onDismissPlaybackError,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 4.dp)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -1099,117 +1255,114 @@ internal fun PlayerMainView(
 
             Spacer(modifier = Modifier.height(40.dp))
         }
-
-        // Subtle top-edge fade scrim once scrolled so content eases beneath PlayerTopBar.
-        if (scrollState.value > 0) {
-            com.arclune.ui.components.TopEdgeFadeScrim(
-                modifier = Modifier.align(Alignment.TopCenter),
-                color = Color.Black,
-                height = 24.dp,
-                topAlpha = 0.55f
-            )
-        }
-
-        // 11. Sticky Playback Header
-        AnimatedVisibility(
-            visible = showStickyHeader,
-            enter = fadeIn(animationSpec = tween(150)) + slideInVertically(animationSpec = tween(150)) { -it },
-            exit = fadeOut(animationSpec = tween(150)) + slideOutVertically(animationSpec = tween(150)) { -it },
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            StickyPlaybackHeader(
-                song = song,
-                isPlaying = isPlaying,
-                isFavorite = isFavorite,
-                onToggleFavorite = onToggleFavorite,
-                onPlayPause = onPlayPause
-            )
-        }
     }
 }
 
 /**
- * Compact Sticky Playback Header that docks when the hero artwork scrolls off-screen.
+ * Compact docked track identity row rendered seamlessly inside the unified top header
+ * band when the hero artwork scrolls away (no floating detached shadow pill).
  */
 @Composable
 private fun StickyPlaybackHeader(
     song: Song,
     isPlaying: Boolean,
+    lifecycleState: PlaybackLifecycleState = if (isPlaying) PlaybackLifecycleState.PLAYING else PlaybackLifecycleState.IDLE,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onPlayPause: () -> Unit,
+    horizontalPadding: Dp = 16.dp,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    val isLoading = lifecycleState == PlaybackLifecycleState.RESOLVING ||
+        lifecycleState == PlaybackLifecycleState.PREPARING ||
+        lifecycleState == PlaybackLifecycleState.BUFFERING
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = ArcluneTheme.colors.cardSurface.copy(alpha = 0.95f),
-        border = BorderStroke(1.dp, ArcluneTheme.colors.border.copy(alpha = 0.4f)),
-        shadowElevation = 8.dp
+            .testTag("player_collapsed_header")
+            .padding(horizontal = horizontalPadding, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ArcluneArtwork(
-                artworkUri = song.artworkUri,
-                contentDescription = null,
-                modifier = Modifier.size(32.dp),
-                shape = RoundedCornerShape(6.dp),
-                variant = ArtworkVariant.STANDARD
+        ArcluneArtwork(
+            artworkUri = song.artworkUri,
+            contentDescription = null,
+            modifier = Modifier.size(34.dp),
+            shape = RoundedCornerShape(6.dp),
+            variant = ArtworkVariant.STANDARD
+        )
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = ArcluneTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
-                    ),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = song.artist,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = ArcluneTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
+        Box(
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            contentAlignment = Alignment.Center
+        ) {
             IconButton(
                 onClick = onToggleFavorite,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                     contentDescription = if (isFavorite) "Remove bookmark" else "Bookmark",
                     tint = if (isFavorite) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
+        }
 
+        Box(
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Surface(
                 onClick = onPlayPause,
                 shape = CircleShape,
                 color = Color.White,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier
+                    .size(34.dp)
+                    .semantics {
+                        contentDescription = when {
+                            isLoading -> "Loading"
+                            isPlaying -> "Pause"
+                            else -> "Play"
+                        }
+                    }
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier
-                        .padding(5.dp)
-                        .size(18.dp)
-                )
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.Black
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1402,8 +1555,7 @@ private fun AboutArtistCard(
     val contextSubtitle = when {
         trackCount > 0 && !song.isTransientRemote && !song.isPreviewOnly ->
             if (trackCount == 1) "1 track in your library" else "$trackCount tracks in your library"
-        song.effectiveMetadataProviderId != null ->
-            "Explore discography • ${ProviderFormatter.format(song.effectiveMetadataProviderId)}"
+        song.isPreviewOnly -> "Preview available • Explore discography"
         else -> "Explore discography & tracks"
     }
     val clickableArtist = !CatalogCanonicalFactory.isPlaceholderName(artistName)
@@ -1489,7 +1641,11 @@ private fun AlbumContextCard(
     val clickableAlbum = !CatalogCanonicalFactory.isPlaceholderName(song.album)
     val metaSubtitle = buildList {
         if (song.year > 0) add(song.year.toString())
-        song.effectiveMetadataProviderId?.let { add(ProviderFormatter.format(it)) }
+        when {
+            song.isDownloaded -> add("Downloaded")
+            song.source == SongSource.DEVICE -> add("On Device")
+            song.isPreviewOnly -> add("Preview")
+        }
     }.joinToString(" • ")
 
     ContextualCardSurface(
@@ -1661,15 +1817,11 @@ private fun TrackCreditsCard(
 ) {
     val canClickArtist = !CatalogCanonicalFactory.isPlaceholderName(song.artist)
     val canClickAlbum = !CatalogCanonicalFactory.isPlaceholderName(song.album)
-    val metadataSource = song.effectiveMetadataProviderId?.let { ProviderFormatter.format(it) }
-        ?: if (!song.isTransientRemote && !song.isPreviewOnly) "Local Tags" else null
     val playbackSource = when {
-        song.isDownloaded -> song.providerId?.takeIf { it.isNotBlank() }?.let {
-            "Downloaded (${ProviderFormatter.format(it)})"
-        } ?: "Downloaded Track"
+        song.isDownloaded -> "Offline Download"
         song.localAudioUri != null || song.source == SongSource.DEVICE -> "Local Audio File"
-        song.isPreviewOnly -> song.providerId?.let { "30s Preview (${ProviderFormatter.format(it)})" } ?: "30s Preview"
-        else -> song.providerId?.let { "${ProviderFormatter.format(it)} Stream" } ?: "Catalog Stream"
+        song.isPreviewOnly -> "30s Preview"
+        else -> "Online Stream"
     }
 
     ContextualCardSurface(
@@ -1701,10 +1853,7 @@ private fun TrackCreditsCard(
                 name = song.album,
                 onClick = if (canClickAlbum) ({ onAlbumClick(song.album) }) else null
             )
-            metadataSource?.let {
-                CreditLineItem(role = "Metadata Source", name = it)
-            }
-            CreditLineItem(role = "Playback Source", name = playbackSource)
+            CreditLineItem(role = "Playback", name = playbackSource)
             if (song.year > 0) {
                 CreditLineItem(role = "Release Year", name = "${song.year}")
             }
@@ -1791,6 +1940,8 @@ private fun PlayerTopBar(
     onCycleRepeat: () -> Unit = {},
     onRefreshLyrics: () -> Unit = {},
     onNavigateBack: () -> Unit,
+    showFindFullVersion: Boolean = false,
+    onFindFullVersion: () -> Unit = {},
     syncOffsetMs: Long = 0L,
     onSyncOffsetChange: (Long) -> Unit = {},
     lyricsOptions: List<LyricsSourceOption> = emptyList(),
@@ -2001,6 +2152,30 @@ private fun PlayerTopBar(
                         )
                     }
                 )
+
+                if (showFindFullVersion) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Find full version",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                color = ArcluneTheme.colors.textPrimary
+                            )
+                        },
+                        onClick = {
+                            onFindFullVersion()
+                            expanded = false
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Find full version",
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    )
+                }
 
                 DropdownMenuItem(
                     text = {
@@ -2423,6 +2598,7 @@ private fun SeekScrubber(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
+                .testTag("full_player_seek_scrubber")
                 .pointerInput(duration) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -2463,6 +2639,7 @@ private fun SeekScrubber(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .then(if (isVisualizerEnabled) Modifier.testTag("full_player_spectrum_visualizer") else Modifier)
                     .onSizeChanged { sizePx ->
                         val widthDp = sizePx.width / with(density) { 1.dp.toPx() }
                         val barCount = SpectrumRibbonDesign.adaptiveFullPlayerBarCount(widthDp).coerceIn(8, maxBandCapacity)
@@ -2554,6 +2731,26 @@ private fun SeekScrubber(
     }
 }
 
+internal enum class HeroPlaybackButtonState {
+    PAUSED,
+    LOADING,
+    PLAYING,
+    FAILED
+}
+
+internal fun resolveHeroPlaybackButtonState(
+    isPlaying: Boolean,
+    lifecycleState: PlaybackLifecycleState
+): HeroPlaybackButtonState = when (lifecycleState) {
+    PlaybackLifecycleState.FAILED -> HeroPlaybackButtonState.FAILED
+    PlaybackLifecycleState.RESOLVING,
+    PlaybackLifecycleState.PREPARING,
+    PlaybackLifecycleState.BUFFERING -> HeroPlaybackButtonState.LOADING
+    PlaybackLifecycleState.PLAYING -> HeroPlaybackButtonState.PLAYING
+    PlaybackLifecycleState.READY,
+    PlaybackLifecycleState.IDLE -> if (isPlaying) HeroPlaybackButtonState.PLAYING else HeroPlaybackButtonState.PAUSED
+}
+
 /**
  * Compact Playback Controls Row:
  * Persistent across modes.
@@ -2568,6 +2765,7 @@ internal fun CompactPlaybackControlsRow(
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
     lifecycleState: PlaybackLifecycleState = if (isPlaying) PlaybackLifecycleState.PLAYING else PlaybackLifecycleState.IDLE,
+    isRetryable: Boolean = true,
     accentColor: Color = ArcluneTheme.colors.accent,
     horizontalPadding: Dp = ArcluneTheme.spacing.large,
     modifier: Modifier = Modifier
@@ -2648,16 +2846,17 @@ internal fun CompactPlaybackControlsRow(
             }
         }
 
-        // 2. Hero Play/Pause Button — Deliberate accent surface, strong contrast, fluid morph animation
-        val isLoadingState = lifecycleState == PlaybackLifecycleState.RESOLVING ||
-            lifecycleState == PlaybackLifecycleState.PREPARING ||
-            lifecycleState == PlaybackLifecycleState.BUFFERING
-        val isFailedState = lifecycleState == PlaybackLifecycleState.FAILED
-        val heroControlDesc = when {
-            isPlaying -> "Pause"
-            isLoadingState -> "Loading"
-            isFailedState -> "Retry"
-            else -> "Play"
+        // 2. Hero Play/Pause Button — Deliberate accent surface, fixed 64dp dimensions,
+        //    compact loading indicator rendered strictly inside the button while genuinely loading/buffering.
+        val buttonState = resolveHeroPlaybackButtonState(
+            isPlaying = isPlaying,
+            lifecycleState = lifecycleState
+        )
+        val heroControlDesc = when (buttonState) {
+            HeroPlaybackButtonState.PLAYING -> "Pause"
+            HeroPlaybackButtonState.LOADING -> if (lifecycleState == PlaybackLifecycleState.BUFFERING) "Buffering" else "Loading"
+            HeroPlaybackButtonState.FAILED -> if (isRetryable) "Retry" else "Play"
+            HeroPlaybackButtonState.PAUSED -> "Play"
         }
         Surface(
             onClick = onPlayPause,
@@ -2667,9 +2866,10 @@ internal fun CompactPlaybackControlsRow(
                 1.dp,
                 if (accentLuminance > 0.55f) Color(0x33121113) else Color(0x40FFFFFF)
             ),
-            shadowElevation = if (isPlaying) 6.dp else 2.dp,
+            shadowElevation = if (buttonState == HeroPlaybackButtonState.PLAYING) 6.dp else 2.dp,
             modifier = Modifier
                 .size(64.dp)
+                .testTag("full_player_hero_play_button")
                 .graphicsLayer {
                     scaleX = heroScale
                     scaleY = heroScale
@@ -2680,39 +2880,69 @@ internal fun CompactPlaybackControlsRow(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize()
             ) {
-                if (isLoadingState) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        strokeWidth = 2.5.dp,
-                        color = heroIconTint
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = isPlaying to isFailedState,
-                        transitionSpec = {
+                AnimatedContent(
+                    targetState = buttonState to isRetryable,
+                    transitionSpec = {
+                        if (isReducedMotion) {
+                            fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+                        } else {
+                            (fadeIn(animationSpec = tween(160, easing = FastOutSlowInEasing)) +
+                                scaleIn(initialScale = 0.78f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
+                                .togetherWith(
+                                    fadeOut(animationSpec = tween(120, easing = FastOutSlowInEasing)) +
+                                        scaleOut(targetScale = 0.78f, animationSpec = tween(120, easing = FastOutSlowInEasing))
+                                )
+                        }
+                    },
+                    label = "heroPlayPauseMorph"
+                ) { (state, retryable) ->
+                    when (state) {
+                        HeroPlaybackButtonState.LOADING -> {
                             if (isReducedMotion) {
-                                fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+                                CircularProgressIndicator(
+                                    progress = { 0.72f },
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .testTag("full_player_hero_loading_indicator"),
+                                    strokeWidth = 2.5.dp,
+                                    color = heroIconTint,
+                                    trackColor = heroIconTint.copy(alpha = 0.24f)
+                                )
                             } else {
-                                (fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
-                                 scaleIn(initialScale = 0.72f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
-                                    .togetherWith(
-                                        fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing)) +
-                                        scaleOut(targetScale = 0.72f, animationSpec = tween(140, easing = FastOutSlowInEasing))
-                                    )
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .testTag("full_player_hero_loading_indicator"),
+                                    strokeWidth = 2.5.dp,
+                                    color = heroIconTint,
+                                    trackColor = heroIconTint.copy(alpha = 0.20f)
+                                )
                             }
-                        },
-                        label = "heroPlayPauseMorph"
-                    ) { (playing, failed) ->
-                        Icon(
-                            imageVector = when {
-                                playing -> Icons.Outlined.Pause
-                                failed -> Icons.Outlined.Refresh
-                                else -> Icons.Outlined.PlayArrow
-                            },
-                            contentDescription = null,
-                            tint = heroIconTint,
-                            modifier = Modifier.size(34.dp)
-                        )
+                        }
+                        HeroPlaybackButtonState.PLAYING -> {
+                            Icon(
+                                imageVector = Icons.Outlined.Pause,
+                                contentDescription = null,
+                                tint = heroIconTint,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                        HeroPlaybackButtonState.FAILED -> {
+                            Icon(
+                                imageVector = if (retryable) Icons.Outlined.Refresh else Icons.Outlined.PlayArrow,
+                                contentDescription = null,
+                                tint = heroIconTint,
+                                modifier = Modifier.size(if (retryable) 30.dp else 34.dp)
+                            )
+                        }
+                        HeroPlaybackButtonState.PAUSED -> {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = null,
+                                tint = heroIconTint,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -2753,6 +2983,90 @@ internal fun CompactPlaybackControlsRow(
     }
 }
 
+@Composable
+private fun PlaybackErrorNotice(
+    visible: Boolean,
+    error: PlaybackError?,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+    val retryable = error?.retryable ?: true
+    val message = error?.userMessage?.takeIf { it.isNotBlank() }
+        ?: "Couldn't play this track. Tap to retry."
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (isReducedMotion) {
+            fadeIn(tween(0))
+        } else {
+            fadeIn(tween(150)) + expandVertically(tween(160))
+        },
+        exit = if (isReducedMotion) {
+            fadeOut(tween(0))
+        } else {
+            fadeOut(tween(120)) + shrinkVertically(tween(140))
+        },
+        modifier = modifier
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ArcluneTheme.colors.error.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, ArcluneTheme.colors.error.copy(alpha = 0.32f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("full_player_playback_error")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = ArcluneTheme.colors.error,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = Color.White.copy(alpha = 0.92f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (retryable) {
+                    TextButton(
+                        onClick = onRetry,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Retry",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ArcluneTheme.colors.accentBright
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Dismiss playback error",
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * Cinematic fullscreen synchronized lyrics experience (Right Reference-Driven Redesign).
  *
@@ -2765,6 +3079,8 @@ internal fun PlayerCinematicLyricsScreen(
     song: Song,
     isPlaying: Boolean,
     lifecycleState: PlaybackLifecycleState = if (isPlaying) PlaybackLifecycleState.PLAYING else PlaybackLifecycleState.IDLE,
+    playbackError: PlaybackError? = null,
+    onDismissPlaybackError: () -> Unit = {},
     lyricsState: LyricsState,
     currentPositionMsProvider: () -> Long,
     durationMs: Long,
@@ -2867,17 +3183,29 @@ internal fun PlayerCinematicLyricsScreen(
                 onSeekTo = onSeekTo,
                 visualizerStateProvider = visualizerStateProvider,
                 isPlaying = isPlaying,
+                isVisualizerEnabled = false,
                 accentColor = accentColor
             )
 
             CompactPlaybackControlsRow(
                 isPlaying = isPlaying,
                 lifecycleState = lifecycleState,
+                isRetryable = playbackError?.retryable ?: true,
                 onPlayPause = onPlayPause,
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
                 accentColor = accentColor,
                 horizontalPadding = horizontalPadding
+            )
+
+            PlaybackErrorNotice(
+                visible = lifecycleState == PlaybackLifecycleState.FAILED,
+                error = playbackError,
+                onRetry = onPlayPause,
+                onDismiss = onDismissPlaybackError,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 2.dp)
             )
         }
     }
@@ -3136,84 +3464,6 @@ private fun QueueTrackRow(
                 )
             }
         }
-    }
-}
-
-/**
- * Visualizer canvas wrapper.
- */
-@Composable
-private fun VisualizerCanvas(
-    visualizerStateProvider: () -> VisualizerState,
-    isPlaying: Boolean,
-    mode: VisualizerMode,
-    modifier: Modifier = Modifier
-) {
-    val accent = ArcluneTheme.colors.accent
-    val secondary = ArcluneTheme.colors.accentBright
-
-    Canvas(modifier = modifier) {
-        val state = visualizerStateProvider()
-        val bands = state.bands
-        if (bands.isEmpty()) return@Canvas
-
-        val barCount = bands.size
-        val canvasWidth = this.size.width
-        val canvasHeight = this.size.height
-        val barWidth = canvasWidth / (barCount * 1.5f)
-        val spacing = barWidth * 0.5f
-
-        for (i in 0 until barCount) {
-            val magnitude = if (isPlaying) bands[i] else 0.05f
-            val barHeight = canvasHeight * magnitude.coerceIn(0.05f, 1.0f)
-            val x = i * (barWidth + spacing)
-            val y = canvasHeight - barHeight
-
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(secondary, accent),
-                    startY = y,
-                    endY = canvasHeight
-                ),
-                topLeft = Offset(x, y),
-                size = androidx.compose.ui.geometry.Size(barWidth, barHeight)
-            )
-        }
-    }
-}
-
-/**
- * Audio halo background container.
- */
-@Composable
-private fun AudioHaloBox(
-    visualizerStateProvider: () -> VisualizerState,
-    isPlaying: Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    val accent = ArcluneTheme.colors.accent
-
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val state = visualizerStateProvider()
-            val energy = if (isPlaying) state.overallEnergy.coerceIn(0.1f, 1.0f) else 0.1f
-            val radius = (this.size.minDimension / 2f) * (0.85f + energy * 0.25f)
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accent.copy(alpha = 0.35f * energy),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = radius
-                ),
-                radius = radius,
-                center = center
-            )
-        }
-        content()
     }
 }
 

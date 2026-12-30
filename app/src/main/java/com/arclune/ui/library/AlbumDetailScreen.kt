@@ -167,10 +167,12 @@ fun AlbumDetailScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
+            contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
             topBar = {
                 CollectionDetailTopBar(
                     title = uiState.album?.title.orEmpty(),
                     showTitle = collapseMotion.showStickyBar,
+                    collapseProgress = collapseMotion.progress,
                     onBack = onBack,
                     actions = {
                         if (loadedState != null) {
@@ -229,27 +231,36 @@ fun AlbumDetailScreen(
                 )
             }
         ) { innerPadding ->
+            val topOverlayInset = innerPadding.calculateTopPadding()
             CollectionDetailCenteredBox(
                 paddingValues = innerPadding,
-                maxWidth = metrics.effectiveMaxWidth
+                maxWidth = metrics.effectiveMaxWidth,
+                applyTopPadding = false
             ) {
                 val resolutionState by viewModel.playbackResolutionState.collectAsStateWithLifecycle()
+                val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+                val hasActiveBanner = !(resolutionState is com.arclune.domain.playback.PlaybackResolutionState.Waiting && resolutionState.target == null)
+                val listTopInset = if (hasActiveBanner) 0.dp else topOverlayInset
                 Column(modifier = Modifier.fillMaxSize()) {
-                    com.arclune.ui.components.PlaybackResolutionBanner(
-                        state = resolutionState,
-                        onPlayFullSong = viewModel::playResolvedFullSong,
-                        onRetry = viewModel::retryFullSongResolution,
-                        onDismiss = viewModel::dismissResolutionBanner
-                    )
-                    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+                    if (hasActiveBanner) {
+                        Box(modifier = Modifier.padding(top = topOverlayInset)) {
+                            com.arclune.ui.components.PlaybackResolutionBanner(
+                                state = resolutionState,
+                                onPlayFullSong = viewModel::playResolvedFullSong,
+                                onRetry = viewModel::retryFullSongResolution,
+                                onDismiss = viewModel::dismissResolutionBanner
+                            )
+                        }
+                    }
                     com.arclune.ui.components.ArclunePullToRefreshBox(
                         isRefreshing = isRefreshing,
                         onRefresh = viewModel::refresh,
+                        indicatorTopPadding = listTopInset,
                         modifier = Modifier.weight(1f)
                     ) {
                         when (val contentState = uiState.contentState) {
                     is AlbumDetailContentState.Loading -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize().padding(top = listTopInset)) {
                             Text(
                                 text = "Finding album details…",
                                 style = MaterialTheme.typography.bodySmall,
@@ -331,8 +342,7 @@ fun AlbumDetailScreen(
                         }
                         val noticeBannerText = contentState.incompleteTracklistNote
                             ?: if (previewCount > 0 && previewCount == contentState.tracks.size) {
-                                val label = contentState.providerLabel ?: "Preview"
-                                "30s previews via $label"
+                                "30s previews available"
                             } else null
 
                         LazyColumn(
@@ -340,7 +350,10 @@ fun AlbumDetailScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = metrics.horizontalPadding),
-                            contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
+                            contentPadding = PaddingValues(
+                                top = listTopInset,
+                                bottom = ArcluneTheme.spacing.large
+                            )
                         ) {
                             item(key = "album_hero") {
                                 AlbumHeroSection(
@@ -497,10 +510,6 @@ fun AlbumDetailScreen(
                         }
                     }
                     }
-                    com.arclune.ui.components.TopEdgeFadeScrim(
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        height = 16.dp
-                    )
                     }
                 }
             }
@@ -1086,7 +1095,7 @@ private fun buildReleaseFacts(state: AlbumDetailContentState.Loaded): List<Colle
             add(CollectionMetadataFact("Featured", state.contributorCredits.take(4).joinToString(", ")))
         }
         val sourceText = buildList {
-            state.providerLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (!state.isRemoteCatalog) add("On Device") else add("Online Catalog")
             if (state.downloadedCount > 0) add("${state.downloadedCount} downloaded")
         }.joinToString(" • ")
         if (sourceText.isNotBlank()) {

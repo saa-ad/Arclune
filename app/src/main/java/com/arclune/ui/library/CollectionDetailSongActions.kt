@@ -149,6 +149,7 @@ internal class CollectionDetailSongActionHandler(
         val useCase = dependencies.toggleFavoriteUseCase ?: return
         scope.launch {
             try {
+                val wasFav = song.matchesFavoriteIds(favoriteSongIds.value)
                 RemoteSongLibraryActions.toggleFavorite(
                     song = song,
                     musicRepository = repo,
@@ -156,7 +157,18 @@ internal class CollectionDetailSongActionHandler(
                     favoriteProviderTrackUseCase = dependencies.favoriteProviderTrackUseCase,
                     knownFavoriteIds = favoriteSongIds.value
                 )
-            } catch (_: Exception) {}
+                if (wasFav) {
+                    com.arclune.ui.components.ArcluneFeedbackHub.info("Song removed from Bookmarks")
+                } else {
+                    com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Song added to Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                }
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't update Bookmark")
+            }
         }
     }
 
@@ -165,7 +177,15 @@ internal class CollectionDetailSongActionHandler(
         scope.launch {
             try {
                 useCase(playlistId, songId)
-            } catch (_: Exception) {}
+                val name = playlists.value.firstOrNull { it.id == playlistId }?.name ?: "Playlist"
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $name",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.PlaylistDetail.routeFor(playlistId)
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't add song to playlist")
+            }
         }
     }
 
@@ -179,7 +199,15 @@ internal class CollectionDetailSongActionHandler(
                     addSongToPlaylistUseCase = useCase,
                     addProviderTrackToPlaylistUseCase = dependencies.addProviderTrackToPlaylistUseCase
                 )
-            } catch (_: Exception) {}
+                val name = playlists.value.firstOrNull { it.id == playlistId }?.name ?: "Playlist"
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $name",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.PlaylistDetail.routeFor(playlistId)
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't add song to playlist")
+            }
         }
     }
 
@@ -192,23 +220,39 @@ internal class CollectionDetailSongActionHandler(
             try {
                 val newId = createUseCase(trimmed)
                 addUseCase(newId, songId)
-            } catch (_: Exception) {}
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $trimmed",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.PlaylistDetail.routeFor(newId)
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't create playlist")
+            }
         }
     }
 
     fun createPlaylistAndAddSong(name: String, song: Song) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
         val createUseCase = dependencies.createPlaylistUseCase ?: return
         val addUseCase = dependencies.addSongToPlaylistUseCase ?: return
         scope.launch {
             try {
                 RemoteSongLibraryActions.createPlaylistAndAddSong(
-                    name = name,
+                    name = trimmed,
                     song = song,
                     createPlaylistUseCase = createUseCase,
                     addSongToPlaylistUseCase = addUseCase,
                     addProviderTrackToPlaylistUseCase = dependencies.addProviderTrackToPlaylistUseCase
                 )
-            } catch (_: Exception) {}
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $trimmed",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.Playlists.route
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't create playlist")
+            }
         }
     }
 

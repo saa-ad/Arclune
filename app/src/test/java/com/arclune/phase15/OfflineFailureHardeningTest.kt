@@ -281,8 +281,10 @@ class OfflineFailureHardeningTest {
 
         val vm = searchViewModel(repo)
         vm.updateQuery("slow")
+        vm.submitSearch()
         testScheduler.advanceTimeBy(100)
         vm.updateQuery("fast")
+        vm.submitSearch()
         advanceUntilIdle()
 
         val state = vm.uiState.value
@@ -307,8 +309,10 @@ class OfflineFailureHardeningTest {
 
         val vm = searchViewModel(repo)
         vm.updateQuery("slow")
+        vm.submitSearch()
         testScheduler.advanceTimeBy(100)
         vm.updateQuery("fast")
+        vm.submitSearch()
         advanceUntilIdle()
 
         val state = vm.uiState.value

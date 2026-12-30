@@ -347,13 +347,23 @@ class HomeViewModel private constructor(
 
     fun toggleFavorite(songId: MediaId) {
         viewModelScope.launch {
-            try { toggleFavoriteUseCase(songId) } catch (_: Exception) {}
+            try {
+                toggleFavoriteUseCase(songId)
+                com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                    message = "Updated Bookmarks",
+                    actionLabel = "View",
+                    destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't update Bookmark")
+            }
         }
     }
 
     fun toggleFavorite(song: Song) {
         viewModelScope.launch {
             try {
+                val wasFav = song.matchesFavoriteIds(favoriteSongIds.value)
                 RemoteSongLibraryActions.toggleFavorite(
                     song = song,
                     musicRepository = musicRepository,
@@ -361,13 +371,34 @@ class HomeViewModel private constructor(
                     favoriteProviderTrackUseCase = favoriteProviderTrackUseCase,
                     knownFavoriteIds = favoriteSongIds.value
                 )
-            } catch (_: Exception) {}
+                if (wasFav) {
+                    com.arclune.ui.components.ArcluneFeedbackHub.info("Song removed from Bookmarks")
+                } else {
+                    com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Song added to Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                }
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't update Bookmark")
+            }
         }
     }
 
     fun addSongToPlaylist(playlistId: Long, songId: MediaId) {
         viewModelScope.launch {
-            try { addSongToPlaylistUseCase(playlistId, songId) } catch (_: Exception) {}
+            try {
+                addSongToPlaylistUseCase(playlistId, songId)
+                val plName = _uiState.value.displayedPlaylists.firstOrNull { it.id == playlistId }?.name ?: "Playlist"
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $plName",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.PlaylistDetail.routeFor(playlistId)
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't add song to playlist")
+            }
         }
     }
 
@@ -380,7 +411,15 @@ class HomeViewModel private constructor(
                     addSongToPlaylistUseCase = addSongToPlaylistUseCase,
                     addProviderTrackToPlaylistUseCase = addProviderTrackToPlaylistUseCase
                 )
-            } catch (_: Exception) {}
+                val plName = _uiState.value.displayedPlaylists.firstOrNull { it.id == playlistId }?.name ?: "Playlist"
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $plName",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.PlaylistDetail.routeFor(playlistId)
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't add song to playlist")
+            }
         }
     }
 
@@ -391,21 +430,37 @@ class HomeViewModel private constructor(
             try {
                 val newId = createPlaylistUseCase(trimmed)
                 addSongToPlaylistUseCase(newId, songId)
-            } catch (_: Exception) {}
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $trimmed",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.PlaylistDetail.routeFor(newId)
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't create playlist")
+            }
         }
     }
 
     fun createPlaylistAndAddSong(name: String, song: Song) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
         viewModelScope.launch {
             try {
                 RemoteSongLibraryActions.createPlaylistAndAddSong(
-                    name = name,
+                    name = trimmed,
                     song = song,
                     createPlaylistUseCase = createPlaylistUseCase,
                     addSongToPlaylistUseCase = addSongToPlaylistUseCase,
                     addProviderTrackToPlaylistUseCase = addProviderTrackToPlaylistUseCase
                 )
-            } catch (_: Exception) {}
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $trimmed",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.Playlists.route
+                )
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't create playlist")
+            }
         }
     }
 
@@ -497,6 +552,29 @@ class HomeViewModel private constructor(
         }
     }
 
+    fun refreshFromUser() {
+        if (_uiState.value.isUserRefreshing) return
+        _uiState.update { it.copy(isUserRefreshing = true) }
+        loadHomeData(force = false)
+        val discoveryUseCase = homeCatalogDiscoveryUseCase
+        if (discoveryUseCase == null) {
+            _uiState.update { it.copy(isUserRefreshing = false) }
+            return
+        }
+        viewModelScope.launch(defaultDispatcher) {
+            try {
+                remoteSeedMutex.withLock {
+                    lastRemoteSeedSignature = null
+                    val seeds = resolveCurrentDiscoverySeeds(discoveryUseCase)
+                    launchRemoteDiscovery(discoveryUseCase, seeds, discoveryUseCase.seedSignature(seeds), force = true)
+                }
+                remoteDiscoveryJob?.join()
+            } finally {
+                _uiState.update { it.copy(isUserRefreshing = false) }
+            }
+        }
+    }
+
     fun retryRemoteCatalog() {
         val discoveryUseCase = homeCatalogDiscoveryUseCase ?: return
         viewModelScope.launch(defaultDispatcher) {
@@ -520,7 +598,7 @@ class HomeViewModel private constructor(
             _uiState.value.recentlyAddedSongs.isNotEmpty() ||
             _uiState.value.displayedPlaylists.isNotEmpty()
         if (!hasExistingData || force) {
-            _uiState.update { it.copy(isLoading = true, hasPermission = hasAudio) }
+            _uiState.update { it.copy(isLoading = !hasExistingData || force, hasPermission = hasAudio) }
         }
 
         loadJob?.cancel()
@@ -715,7 +793,8 @@ class HomeViewModel private constructor(
         val personalFirst = discoveryUseCase.deriveSeeds(
             favoriteSongs = latestFavoriteSongs,
             recentlyPlayed = latestRecentlyPlayed,
-            curatedPlaylistSongs = emptyList()
+            curatedPlaylistSongs = emptyList(),
+            librarySongs = latestLibrarySongs
         )
         // Skip curated playlist DB reads when personal history/favorites already yield bounded seeds
         val personalOnly = (latestFavoriteSongs + latestRecentlyPlayed).isNotEmpty()
@@ -731,11 +810,12 @@ class HomeViewModel private constructor(
         } else {
             emptyList()
         }
-        return if (personalOnly || curatedSongs.isNotEmpty()) {
+        return if (personalOnly || curatedSongs.isNotEmpty() || latestLibrarySongs.isNotEmpty()) {
             discoveryUseCase.deriveSeeds(
                 favoriteSongs = latestFavoriteSongs,
                 recentlyPlayed = latestRecentlyPlayed,
-                curatedPlaylistSongs = curatedSongs
+                curatedPlaylistSongs = curatedSongs,
+                librarySongs = latestLibrarySongs
             )
         } else {
             personalFirst
@@ -815,7 +895,6 @@ class HomeViewModel private constructor(
             add(catalogAlbum.artist)
             if (catalogAlbum.year > 0) add("${catalogAlbum.year}")
             if (trackCount > 0) add(if (trackCount == 1) "1 track" else "$trackCount tracks")
-            add(candidate.providerLabel)
         }
         return FeaturedSpotlight.AlbumSpotlight(
             album = Album(

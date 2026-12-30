@@ -115,6 +115,13 @@ class PlaybackResolutionCache @Inject constructor() {
         }
     }
 
+    fun invalidateResolved(identity: RecordingIdentity) {
+        val key = cacheKey(identity)
+        synchronized(lock) {
+            resolvedCache.remove(key)
+        }
+    }
+
     fun invalidate(identity: RecordingIdentity) {
         val key = cacheKey(identity)
         synchronized(lock) {

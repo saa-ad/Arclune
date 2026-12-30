@@ -64,6 +64,7 @@ import com.arclune.domain.visualizer.VisualizerController
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.navigation.Screen
 import com.arclune.ui.navigation.collectionArtworkSharedKey
@@ -100,7 +101,7 @@ import org.robolectric.annotation.Config
 class ArtistAlbumRedesignAndMotionTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
-    private val dummyUri: Uri = Mockito.mock(Uri::class.java)
+    private val dummyUri: Uri = Uri.parse("file:///test/redesign_song.mp3")
 
     private lateinit var context: Context
     private lateinit var permissionManager: PermissionManager
@@ -411,43 +412,47 @@ class ArtistAlbumRedesignAndMotionTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    ArtistDetailScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        ArtistDetailScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
+            ) { pump ->
+                val nodes = activity.allNodes()
+                // Verified badge + progressive jump pills + categorized shelves + Popular 5-row cap
+                assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Verified artist") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("Popular") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("Albums") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("Singles & EPs") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("Compilations") }).isTrue()
+                assertThat(nodes.any { it.hasText("Show all 7 popular tracks") }).isTrue()
+                // Track 6 hidden until progressive expand
+                assertThat(nodes.any { it.hasExactText("Track 6") }).isFalse()
+                assertThat(nodes.any { it.hasExactText("Complete Catalogue") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("ABOUT & CREDITS") }).isTrue()
+                // Collaborations omitted cleanly because none exist
+                assertThat(nodes.any { it.hasExactText("Collaborations & Appearances") }).isFalse()
+
+                // Follow button reflects failed persistence honestly (no optimistic lie)
+                fakeCollectionRepo.failNextToggle = true
+                activity.clickNodeWithContentDescription("Follow Kaavish")
+                pump()
+                val afterFail = activity.allNodes()
+                assertThat(afterFail.any { it.hasText("Disk write failed") }).isTrue()
+                assertThat(activity.findNodeByContentDescription("Following Kaavish")).isNull()
+
+                // Successful persisted follow updates button cleanly
+                activity.clickNodeWithContentDescription("Follow Kaavish")
+                pump()
+                assertThat(activity.findNodeByContentDescription("Following Kaavish")).isNotNull()
+                assertThat(fakeCollectionRepo.followedArtistsFlow.value).hasSize(1)
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val nodes = activity.allNodes()
-            // Verified badge + progressive jump pills + categorized shelves + Popular 5-row cap
-            assertThat(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Verified artist") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Popular") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Albums") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Singles & EPs") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Compilations") }).isTrue()
-            assertThat(nodes.any { it.hasText("Show all 7 popular tracks") }).isTrue()
-            // Track 6 hidden until progressive expand
-            assertThat(nodes.any { it.hasExactText("Track 6") }).isFalse()
-            assertThat(nodes.any { it.hasExactText("Complete Catalogue") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("ABOUT & CREDITS") }).isTrue()
-            // Collaborations omitted cleanly because none exist
-            assertThat(nodes.any { it.hasExactText("Collaborations & Appearances") }).isFalse()
-
-            // Follow button reflects failed persistence honestly (no optimistic lie)
-            fakeCollectionRepo.failNextToggle = true
-            activity.clickNodeWithContentDescription("Follow Kaavish")
-            val afterFail = activity.allNodes()
-            assertThat(afterFail.any { it.hasText("Disk write failed") }).isTrue()
-            assertThat(activity.findNodeByContentDescription("Following Kaavish")).isNull()
-
-            // Successful persisted follow updates button cleanly
-            activity.clickNodeWithContentDescription("Follow Kaavish")
-            assertThat(activity.findNodeByContentDescription("Following Kaavish")).isNotNull()
-            assertThat(fakeCollectionRepo.followedArtistsFlow.value).hasSize(1)
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -489,7 +494,23 @@ class ArtistAlbumRedesignAndMotionTest {
             playSongUseCase = PlaySongUseCase(fakePlayback),
             defaultDispatcher = testDispatcher,
             actionDependencies = deps,
-            catalogRepository = Mockito.mock(CatalogRepository::class.java),
+            catalogRepository = object : CatalogRepository {
+                override suspend fun searchTracks(query: String, limit: Int, offset: Int, providerFilter: String?) = CatalogBatchResult<CatalogTrack>(emptyList())
+                override suspend fun searchAlbums(query: String, limitPerProvider: Int, offset: Int, providerFilter: String?) = CatalogBatchResult<CatalogAlbum>(emptyList())
+                override suspend fun searchArtists(query: String, limitPerProvider: Int, offset: Int, providerFilter: String?) = CatalogBatchResult<CatalogArtist>(emptyList())
+                override suspend fun getAlbum(providerId: String, providerAlbumId: String) =
+                    com.arclune.domain.catalog.CatalogResult.Unsupported(providerId, "getAlbum")
+                override suspend fun getArtist(providerId: String, providerArtistId: String) =
+                    com.arclune.domain.catalog.CatalogResult.Unsupported(providerId, "getArtist")
+                override suspend fun getArtistAlbums(providerId: String, providerArtistId: String, limit: Int, offset: Int) =
+                    com.arclune.domain.catalog.CatalogResult.Unsupported(providerId, "getArtistAlbums")
+                override suspend fun getArtistTracks(providerId: String, providerArtistId: String, limit: Int, offset: Int) =
+                    com.arclune.domain.catalog.CatalogResult.Unsupported(providerId, "getArtistTracks")
+                override suspend fun getRelatedTracks(providerId: String, providerTrackId: String, limit: Int, offset: Int) =
+                    com.arclune.domain.catalog.CatalogResult.Unsupported(providerId, "getRelatedTracks")
+                override fun supportsArtistDetail(providerId: String) = false
+                override fun supportsAlbumDetail(providerId: String) = false
+            },
             collectionLibraryRepository = fakeCollectionRepo
         )
         var clickedOtherEditionId: String? = null
@@ -497,34 +518,40 @@ class ArtistAlbumRedesignAndMotionTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    AlbumDetailScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false,
-                        onAlbumClick = { clickedOtherEditionId = it }
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                widthPx = 1080,
+                heightPx = 3600,
+                content = {
+                    ArcluneTheme {
+                        AlbumDetailScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false,
+                            onAlbumClick = { clickedOtherEditionId = it }
+                        )
+                    }
                 }
+            ) { pump ->
+                val nodes = activity.allNodes(height = 3600)
+                // Multi-disc grouping shown without mixing Deluxe bonus track into Standard tracklist
+                assertThat(nodes.any { it.hasExactText("Disc 1") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("Disc 2") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("Bonus Acoustic") }).isFalse()
+
+                // Other Editions shelf surfaces Deluxe distinctly and routes cleanly on click
+                assertThat(nodes.any { it.hasExactText("Other Editions") }).isTrue()
+                assertThat(nodes.any { it.hasExactText("Gunkali (Deluxe Edition)") }).isTrue()
+                activity.clickNodeWithText("Gunkali (Deluxe Edition)")
+                pump()
+                assertThat(clickedOtherEditionId).isEqualTo(dlxAlbumId)
+
+                // Persist Bookmark Album
+                activity.clickNodeWithContentDescription("Bookmark Gunkali")
+                pump()
+                assertThat(activity.findNodeByContentDescription("Bookmarked Gunkali")).isNotNull()
+                assertThat(fakeCollectionRepo.savedAlbumsFlow.value.map { it.title }).containsExactly("Gunkali")
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val nodes = activity.allNodes(height = 3600)
-            // Multi-disc grouping shown without mixing Deluxe bonus track into Standard tracklist
-            assertThat(nodes.any { it.hasExactText("Disc 1") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Disc 2") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Bonus Acoustic") }).isFalse()
-
-            // Other Editions shelf surfaces Deluxe distinctly and routes cleanly on click
-            assertThat(nodes.any { it.hasExactText("Other Editions") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Gunkali (Deluxe Edition)") }).isTrue()
-            activity.clickNodeWithText("Gunkali (Deluxe Edition)")
-            assertThat(clickedOtherEditionId).isEqualTo(dlxAlbumId)
-
-            // Persist Bookmark Album
-            activity.clickNodeWithContentDescription("Bookmark Gunkali")
-            assertThat(activity.findNodeByContentDescription("Bookmarked Gunkali")).isNotNull()
-            assertThat(fakeCollectionRepo.savedAlbumsFlow.value.map { it.title }).containsExactly("Gunkali")
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -604,10 +631,11 @@ class ArtistAlbumRedesignAndMotionTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val nodes = activity.allNodes(height = 3600)
-            assertThat(nodes.any { it.hasExactText("Metadata Source") }).isTrue()
-            assertThat(nodes.any { it.hasExactText("Playback Source") }).isTrue()
-            assertThat(nodes.any { it.hasText("Apple Music") }).isTrue()
-            assertThat(nodes.any { it.hasText("JioSaavn") }).isTrue()
+            assertThat(nodes.any { it.hasExactText("Credits") }).isTrue()
+            assertThat(nodes.any { it.hasExactText("Playback") }).isTrue()
+            assertThat(nodes.any { it.hasExactText("Online Stream") }).isTrue()
+            assertThat(nodes.any { it.hasText("Apple Music") }).isFalse()
+            assertThat(nodes.any { it.hasText("JioSaavn") }).isFalse()
         } finally {
             vmStore.clear()
             controller.pause().stop().destroy()

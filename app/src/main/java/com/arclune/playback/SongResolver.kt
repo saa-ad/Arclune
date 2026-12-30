@@ -5,13 +5,17 @@ import com.arclune.domain.model.PlaybackCapability
 import com.arclune.domain.model.PlaybackFailureCategory
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
+import com.arclune.domain.playback.RecordingIdentityMatcher
+import com.arclune.domain.playback.toRecordingIdentity
 import com.arclune.domain.provider.MusicProvider
 import com.arclune.domain.provider.ProviderFormatter
 import com.arclune.domain.provider.StreamResolutionResult
 import com.arclune.domain.provider.TypedStreamResolutionCapable
+import com.arclune.domain.search.RecordingVariantClassifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -35,6 +39,7 @@ class SongResolver(
     private val providers: List<@JvmSuppressWildcards MusicProvider>,
     private val ioDispatcher: CoroutineDispatcher
 ) {
+    private val identityMatcher = RecordingIdentityMatcher()
 
     private sealed interface InternalResolution {
         data class Full(val song: Song) : InternalResolution
@@ -132,14 +137,22 @@ class SongResolver(
         if (needsProviderResolution) return resolveSavedProviderTrackInternal(song)
 
         if (song.hasLocalFileReference && song.providerId != null && song.providerTrackId != null) {
-            val fileMissing = withContext(ioDispatcher) {
+            val fileMissingOrEmpty = withContext(ioDispatcher) {
                 try {
-                    song.uri.scheme == "file" && (song.uri.path == null || !java.io.File(song.uri.path!!).exists())
+                    if (song.uri.scheme != "file") {
+                        false
+                    } else {
+                        val path = song.uri.path
+                        if (path.isNullOrBlank()) true else {
+                            val file = java.io.File(path)
+                            !file.exists() || !file.isFile || file.length() <= 0L
+                        }
+                    }
                 } catch (_: Exception) {
                     false
                 }
             }
-            if (fileMissing) {
+            if (fileMissingOrEmpty) {
                 return when (val streamed = resolveSavedProviderTrackInternal(song)) {
                     is InternalResolution.Full -> {
                         if (streamed.song.uri != Uri.EMPTY && streamed.song.uri != song.uri) {
@@ -231,6 +244,38 @@ class SongResolver(
             return InternalResolution.Full(song)
         }
 
+        // Fast path for typed stream providers (e.g., YTM/NetEase): resolve stream capability
+        // directly from existing Song metadata first instead of forcing an extra getTrack HTTP call.
+        if (provider is TypedStreamResolutionCapable) {
+            val fastTrack = com.arclune.domain.provider.ProviderTrack(
+                providerId = providerId,
+                providerTrackId = providerTrackId,
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                durationMs = song.durationMs,
+                isrc = song.isrc
+            )
+            val fastOutcome = resolveCapabilityWithRetry(provider, fastTrack)
+            val mappedFast = mapResolutionOutcome(song, fastTrack, fastOutcome, getTrackFailed = false)
+            if (mappedFast is InternalResolution.Full) {
+                return mappedFast
+            }
+            if (mappedFast is InternalResolution.Failed && !mappedFast.retryable &&
+                fastOutcome is StreamResolutionResult.Unavailable
+            ) {
+                // Fall through to getTrack / cross-provider fallback below.
+            }
+            if (fastOutcome is StreamResolutionResult.PreviewOnly ||
+                fastOutcome is StreamResolutionResult.RetryableError
+            ) {
+                // Try cross-provider full-track fallback before returning preview/error.
+                val fallback = tryCrossProviderFallback(song, excludedProviderId = providerId)
+                if (fallback != null) return fallback
+                return mappedFast
+            }
+        }
+
         // Get the track from the provider to resolve the stream URL with a bounded timeout.
         var getTrackFailed = false
         val trackResult = try {
@@ -241,23 +286,11 @@ class SongResolver(
             }
         } catch (e: TimeoutCancellationException) {
             getTrackFailed = true
-            if (provider !is TypedStreamResolutionCapable) {
-                return InternalResolution.Failed(
-                    PlaybackFailureCategory.RESOLVER_ERROR,
-                    retryable = true
-                )
-            }
             com.arclune.core.common.Result.Error(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             getTrackFailed = true
-            if (provider !is TypedStreamResolutionCapable) {
-                return InternalResolution.Failed(
-                    PlaybackFailureCategory.RESOLVER_ERROR,
-                    retryable = true
-                )
-            }
             com.arclune.core.common.Result.Error(e)
         }
 
@@ -265,68 +298,188 @@ class SongResolver(
             is com.arclune.core.common.Result.Success -> trackResult.data
             is com.arclune.core.common.Result.Error -> {
                 getTrackFailed = true
-                if (provider !is TypedStreamResolutionCapable) {
-                    return InternalResolution.Failed(
-                        PlaybackFailureCategory.RESOLVER_ERROR,
-                        retryable = true
-                    )
-                }
                 null
             }
             else -> null
         }
 
-        val providerTrack = resolvedTrackFromGet ?: if (provider is TypedStreamResolutionCapable) {
-            com.arclune.domain.provider.ProviderTrack(
-                providerId = providerId,
-                providerTrackId = providerTrackId,
-                title = song.title,
-                artist = song.artist,
-                album = song.album,
-                durationMs = song.durationMs
-            )
-        } else {
+        val providerTrack = resolvedTrackFromGet ?: run {
+            tryCrossProviderFallback(song, excludedProviderId = providerId)?.let { return it }
             return InternalResolution.Failed(
-                PlaybackFailureCategory.UNAVAILABLE_SOURCE,
+                if (getTrackFailed) PlaybackFailureCategory.RESOLVER_ERROR else PlaybackFailureCategory.UNAVAILABLE_SOURCE,
                 retryable = true
             )
         }
 
-        val resolutionOutcome = try {
-            withTimeout(PROVIDER_RESOLUTION_TIMEOUT_MS) {
-                if (provider is TypedStreamResolutionCapable) {
-                    provider.resolvePlaybackCapability(providerTrack)
-                } else {
-                    when (val cap = provider.getPlaybackCapability(providerTrack)) {
-                        is PlaybackCapability.FullPlayback -> StreamResolutionResult.Success(cap)
-                        is PlaybackCapability.PreviewOnly -> StreamResolutionResult.PreviewOnly(cap)
-                        PlaybackCapability.NotPlayable -> StreamResolutionResult.Unavailable
+        val resolutionOutcome = resolveCapabilityWithRetry(provider, providerTrack)
+        val primaryResult = mapResolutionOutcome(song, providerTrack, resolutionOutcome, getTrackFailed)
+        if (primaryResult is InternalResolution.Full) return primaryResult
+
+        // When the original matched provider (e.g., for an imported Spotify track) fails or is
+        // unavailable, attempt a strict confidence-gated fallback across alternate providers.
+        tryCrossProviderFallback(song, excludedProviderId = providerId)?.let { return it }
+        return primaryResult
+    }
+
+    private suspend fun resolveCapabilityWithRetry(
+        provider: MusicProvider,
+        providerTrack: com.arclune.domain.provider.ProviderTrack
+    ): StreamResolutionResult {
+        var attempt = 0
+        var lastOutcome: StreamResolutionResult = StreamResolutionResult.Unavailable
+        while (attempt < 2) {
+            attempt++
+            lastOutcome = try {
+                withTimeout(PROVIDER_RESOLUTION_TIMEOUT_MS) {
+                    if (provider is TypedStreamResolutionCapable) {
+                        provider.resolvePlaybackCapability(providerTrack)
+                    } else {
+                        when (val cap = provider.getPlaybackCapability(providerTrack)) {
+                            is PlaybackCapability.FullPlayback -> StreamResolutionResult.Success(cap)
+                            is PlaybackCapability.PreviewOnly -> StreamResolutionResult.PreviewOnly(cap)
+                            PlaybackCapability.NotPlayable -> StreamResolutionResult.Unavailable
+                        }
                     }
                 }
+            } catch (e: TimeoutCancellationException) {
+                StreamResolutionResult.RetryableError("Timeout")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                StreamResolutionResult.RetryableError(e.message ?: "Resolver error")
             }
-        } catch (e: TimeoutCancellationException) {
-            return InternalResolution.Failed(
-                PlaybackFailureCategory.RESOLVER_ERROR,
-                retryable = true
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return InternalResolution.Failed(
+            if (lastOutcome !is StreamResolutionResult.RetryableError || attempt >= 2) {
+                return lastOutcome
+            }
+            delay(250L)
+        }
+        return lastOutcome
+    }
+
+    private fun mapResolutionOutcome(
+        song: Song,
+        providerTrack: com.arclune.domain.provider.ProviderTrack,
+        resolutionOutcome: StreamResolutionResult,
+        getTrackFailed: Boolean
+    ): InternalResolution = when (resolutionOutcome) {
+        is StreamResolutionResult.Success -> {
+            val streamUrl = resolutionOutcome.capability.streamUrl.trim()
+            if (streamUrl.isBlank()) {
+                InternalResolution.Failed(
+                    PlaybackFailureCategory.UNAVAILABLE_SOURCE,
+                    retryable = true
+                )
+            } else {
+                InternalResolution.Full(
+                    song.copy(
+                        source = if (song.source == SongSource.PREVIEW) SongSource.ARCLUNE_DOWNLOAD else song.source,
+                        uri = Uri.parse(streamUrl)
+                    )
+                )
+            }
+        }
+        is StreamResolutionResult.PreviewOnly -> {
+            val previewUrl = resolutionOutcome.capability.previewUrl.trim()
+            if (previewUrl.isBlank()) {
+                InternalResolution.Failed(
+                    PlaybackFailureCategory.UNSUPPORTED_OR_PREVIEW_ONLY,
+                    retryable = false
+                )
+            } else {
+                InternalResolution.PreviewOnlyFallback(
+                    song.copy(
+                        source = SongSource.PREVIEW,
+                        uri = Uri.parse(previewUrl)
+                    )
+                )
+            }
+        }
+        is StreamResolutionResult.RetryableError -> {
+            InternalResolution.Failed(
                 PlaybackFailureCategory.RESOLVER_ERROR,
                 retryable = true
             )
         }
-        return when (resolutionOutcome) {
-            is StreamResolutionResult.Success -> {
-                val streamUrl = resolutionOutcome.capability.streamUrl.trim()
-                if (streamUrl.isBlank()) {
-                    InternalResolution.Failed(
-                        PlaybackFailureCategory.UNAVAILABLE_SOURCE,
-                        retryable = true
+        StreamResolutionResult.Unavailable -> {
+            val fallbackStream = (providerTrack.streamUri
+                ?: providerTrack.extra["streamUri"]
+                ?: providerTrack.extra["streamUrl"]
+                ?: providerTrack.extra["audioUrl"])
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            when {
+                fallbackStream == null && getTrackFailed -> InternalResolution.Failed(
+                    PlaybackFailureCategory.RESOLVER_ERROR,
+                    retryable = true
+                )
+                fallbackStream == null -> InternalResolution.Failed(
+                    PlaybackFailureCategory.UNSUPPORTED_OR_PREVIEW_ONLY,
+                    retryable = false
+                )
+                fallbackStream.contains("itunes.apple.com", ignoreCase = true) ->
+                    InternalResolution.PreviewOnlyFallback(
+                        song.copy(
+                            source = SongSource.PREVIEW,
+                            uri = Uri.parse(fallbackStream)
+                        )
                     )
-                } else {
-                    InternalResolution.Full(
+                else -> InternalResolution.Full(song.copy(uri = Uri.parse(fallbackStream)))
+            }
+        }
+    }
+
+    private suspend fun tryCrossProviderFallback(
+        song: Song,
+        excludedProviderId: String
+    ): InternalResolution.Full? {
+        if (song.title.isBlank() || song.artist.isBlank() ||
+            song.artist.equals("Unknown Artist", ignoreCase = true)
+        ) {
+            return null
+        }
+        val canonicalExcluded = ProviderFormatter.canonicalProviderId(excludedProviderId)
+            .ifBlank { excludedProviderId.trim().lowercase() }
+        val alternates = providers.filter { candidate ->
+            val pid = ProviderFormatter.canonicalProviderId(candidate.providerId)
+                .ifBlank { candidate.providerId.trim().lowercase() }
+            pid != canonicalExcluded && pid != "itunes" && pid != "local"
+        }
+        if (alternates.isEmpty()) return null
+
+        val identity = song.toRecordingIdentity()
+        val (cleanTitle, _) = RecordingVariantClassifier.extractTitleAndFeaturedArtists(song.title)
+        val query = listOf(
+            cleanTitle.ifBlank { song.title }.replace('\u00A0', ' ').trim(),
+            song.artist.replace('\u00A0', ' ').substringBefore(',').trim()
+        ).filter { it.isNotBlank() }.joinToString(" ")
+        if (query.isBlank()) return null
+
+        for (altProvider in alternates) {
+            val searchResult = try {
+                withTimeout(FALLBACK_SEARCH_TIMEOUT_MS) {
+                    withContext(ioDispatcher) {
+                        altProvider.search(query, limit = 6)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                continue
+            }
+            val candidates = (searchResult as? com.arclune.core.common.Result.Success)?.data.orEmpty()
+            val bestMatch = candidates
+                .mapNotNull { track ->
+                    val eval = identityMatcher.evaluate(identity, track)
+                    if (eval.isAccepted) track to eval.confidence else null
+                }
+                .maxByOrNull { it.second }
+                ?.first ?: continue
+
+            val outcome = resolveCapabilityWithRetry(altProvider, bestMatch)
+            if (outcome is StreamResolutionResult.Success) {
+                val streamUrl = outcome.capability.streamUrl.trim()
+                if (streamUrl.isNotBlank()) {
+                    return InternalResolution.Full(
                         song.copy(
                             source = if (song.source == SongSource.PREVIEW) SongSource.ARCLUNE_DOWNLOAD else song.source,
                             uri = Uri.parse(streamUrl)
@@ -334,59 +487,13 @@ class SongResolver(
                     )
                 }
             }
-            is StreamResolutionResult.PreviewOnly -> {
-                val previewUrl = resolutionOutcome.capability.previewUrl.trim()
-                if (previewUrl.isBlank()) {
-                    InternalResolution.Failed(
-                        PlaybackFailureCategory.UNSUPPORTED_OR_PREVIEW_ONLY,
-                        retryable = false
-                    )
-                } else {
-                    InternalResolution.PreviewOnlyFallback(
-                        song.copy(
-                            source = SongSource.PREVIEW,
-                            uri = Uri.parse(previewUrl)
-                        )
-                    )
-                }
-            }
-            is StreamResolutionResult.RetryableError -> {
-                InternalResolution.Failed(
-                    PlaybackFailureCategory.RESOLVER_ERROR,
-                    retryable = true
-                )
-            }
-            StreamResolutionResult.Unavailable -> {
-                val fallbackStream = (providerTrack.streamUri
-                    ?: providerTrack.extra["streamUri"]
-                    ?: providerTrack.extra["streamUrl"]
-                    ?: providerTrack.extra["audioUrl"])
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() }
-                when {
-                    fallbackStream == null && getTrackFailed -> InternalResolution.Failed(
-                        PlaybackFailureCategory.RESOLVER_ERROR,
-                        retryable = true
-                    )
-                    fallbackStream == null -> InternalResolution.Failed(
-                        PlaybackFailureCategory.UNSUPPORTED_OR_PREVIEW_ONLY,
-                        retryable = false
-                    )
-                    fallbackStream.contains("itunes.apple.com", ignoreCase = true) ->
-                        InternalResolution.PreviewOnlyFallback(
-                            song.copy(
-                                source = SongSource.PREVIEW,
-                                uri = Uri.parse(fallbackStream)
-                            )
-                        )
-                    else -> InternalResolution.Full(song.copy(uri = Uri.parse(fallbackStream)))
-                }
-            }
         }
+        return null
     }
 
     companion object {
         private const val PROVIDER_RESOLUTION_TIMEOUT_MS = 12_000L
+        private const val FALLBACK_SEARCH_TIMEOUT_MS = 6_000L
 
         fun findProvider(providers: List<MusicProvider>, providerId: String?): MusicProvider? {
             val id = providerId?.trim()?.takeIf { it.isNotEmpty() } ?: return null

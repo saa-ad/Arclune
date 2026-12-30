@@ -420,7 +420,7 @@ class AlbumDetailViewModel private constructor(
                         _uiState.update {
                             it.copy(
                                 contentState = AlbumDetailContentState.Error(
-                                    "${ProviderFormatter.format(result.providerId)} does not support album details"
+                                    "Album details are not available for this catalog entry"
                                 )
                             )
                         }
@@ -480,9 +480,9 @@ class AlbumDetailViewModel private constructor(
         val reportedCount = catalogAlbum.trackCount.takeIf { it > 0 }?.coerceAtLeast(trackEntries.size)
             ?: trackEntries.size
         val incompleteNote = when {
-            trackEntries.isEmpty() -> "Tracklist not provided by ${ProviderFormatter.format(catalogAlbum.providerId)}"
+            trackEntries.isEmpty() -> "Tracklist unavailable right now"
             catalogAlbum.trackCount > trackEntries.size ->
-                "Showing ${trackEntries.size} of ${catalogAlbum.trackCount} tracks from ${ProviderFormatter.format(catalogAlbum.providerId)}"
+                "Showing ${trackEntries.size} of ${catalogAlbum.trackCount} tracks"
             else -> null
         }
 
@@ -608,7 +608,7 @@ class AlbumDetailViewModel private constructor(
                             val totalDurationMs = TimeUtils.sumKnownDurationsMs(mergedTracks.map { it.durationMs })
                             val reported = cur.reportedTrackCount.coerceAtLeast(mergedTracks.size)
                             val updatedNote = if (reported > mergedTracks.size) {
-                                "Showing ${mergedTracks.size} of $reported tracks from ${cur.providerLabel ?: ProviderFormatter.format(providerId)}"
+                                "Showing ${mergedTracks.size} of $reported tracks"
                             } else {
                                 null
                             }
@@ -710,23 +710,29 @@ class AlbumDetailViewModel private constructor(
                     else -> AlbumDetailContentState.Empty
                 }
                 _uiState.update { it.copy(contentState = nextState) }
+                _isRefreshing.value = false
                 if (nextState is AlbumDetailContentState.Loaded) {
                     ensureSaveObservation(nextState)
                     scheduleRemoteAlbumEnrichment(nextState, generation = loadGeneration)
                 }
             }
         } catch (e: SecurityException) {
+            _isRefreshing.value = false
             _uiState.update { it.copy(contentState = AlbumDetailContentState.PermissionRequired) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            _isRefreshing.value = false
             _uiState.update { current ->
                 if (current.contentState is AlbumDetailContentState.Loaded) {
                     current
                 } else {
                     current.copy(
                         contentState = AlbumDetailContentState.Error(
-                            e.localizedMessage ?: "Unable to load album"
+                            com.arclune.ui.components.UserFriendlyErrorFormatter.format(
+                                e,
+                                "Unable to load album"
+                            )
                         )
                     )
                 }
@@ -757,6 +763,15 @@ class AlbumDetailViewModel private constructor(
                             saveError = null
                         )
                     )
+                }
+                if (persisted) {
+                    com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Album added to Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                } else {
+                    com.arclune.ui.components.ArcluneFeedbackHub.info("Album removed from Bookmarks")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -906,33 +921,48 @@ class AlbumDetailViewModel private constructor(
         val matchingTrack = catalogTracksByKey.values.firstOrNull { ct ->
             ct.providerTrackId == song.providerTrackId && ct.providerId == song.providerId
         }
+        val context = com.arclune.domain.model.PlaybackContext.album(
+            albumId = albumId.ifBlank { _uiState.value.album?.id?.value },
+            title = _uiState.value.album?.title
+        )
         CollectionDetailSupport.launchCollectionSongPlay(
             scope = viewModelScope,
             playSongUseCase = playSongUseCase,
             song = song,
             collectionSongs = _uiState.value.songs,
             resolutionCoordinator = resolutionCoordinator,
-            explicitIdentity = matchingTrack?.toRecordingIdentity()
+            explicitIdentity = matchingTrack?.toRecordingIdentity(),
+            context = context
         )
     }
 
     fun playAll() {
+        val context = com.arclune.domain.model.PlaybackContext.album(
+            albumId = albumId.ifBlank { _uiState.value.album?.id?.value },
+            title = _uiState.value.album?.title
+        )
         CollectionDetailSupport.launchCollectionPlayAll(
             scope = viewModelScope,
             playSongUseCase = playSongUseCase,
             collectionSongs = _uiState.value.songs,
             resolutionCoordinator = resolutionCoordinator,
-            catalogTracks = catalogTracksByKey
+            catalogTracks = catalogTracksByKey,
+            context = context
         )
     }
 
     fun shuffleAll() {
+        val context = com.arclune.domain.model.PlaybackContext.album(
+            albumId = albumId.ifBlank { _uiState.value.album?.id?.value },
+            title = _uiState.value.album?.title
+        )
         CollectionDetailSupport.launchCollectionShuffle(
             scope = viewModelScope,
             playSongUseCase = playSongUseCase,
             collectionSongs = _uiState.value.songs,
             resolutionCoordinator = resolutionCoordinator,
-            catalogTracks = catalogTracksByKey
+            catalogTracks = catalogTracksByKey,
+            context = context
         )
     }
 

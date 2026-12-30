@@ -723,7 +723,7 @@ class ArtistDetailViewModel private constructor(
         loadMoreAlbumsJob?.cancel()
         loadMoreTracksJob?.cancel()
         localRemoteLookupJob?.cancel()
-        val generation = ++albumsGeneration
+        val refreshGen = ++albumsGeneration
         tracksGeneration++
         observeJob = viewModelScope.launch {
             try {
@@ -752,9 +752,7 @@ class ArtistDetailViewModel private constructor(
                 }
             }
             } finally {
-                if (albumsGeneration == generation) {
-                    _isRefreshing.value = false
-                }
+                _isRefreshing.value = false
             }
         }
     }
@@ -831,7 +829,7 @@ class ArtistDetailViewModel private constructor(
                         else _uiState.update {
                             it.copy(
                                 contentState = ArtistDetailContentState.Error(
-                                    "${ProviderFormatter.format(coreRes.providerId)} does not support artist details"
+                                    "Artist details are not available for this catalog entry"
                                 )
                             )
                         }
@@ -873,7 +871,7 @@ class ArtistDetailViewModel private constructor(
                         _uiState.update {
                             it.copy(
                                 contentState = ArtistDetailContentState.Error(
-                                    "${ProviderFormatter.format(result.providerId)} does not support artist details"
+                                    "Artist details are not available for this catalog entry"
                                 )
                             )
                         }
@@ -1079,23 +1077,29 @@ class ArtistDetailViewModel private constructor(
                     else -> ArtistDetailContentState.Empty
                 }
                 _uiState.update { it.copy(contentState = nextState) }
+                _isRefreshing.value = false
                 if (nextState is ArtistDetailContentState.Loaded) {
                     ensureFollowObservation(nextState)
                     scheduleRemoteArtistEnrichment(nextState)
                 }
             }
         } catch (e: SecurityException) {
+            _isRefreshing.value = false
             _uiState.update { it.copy(contentState = ArtistDetailContentState.PermissionRequired) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            _isRefreshing.value = false
             _uiState.update { current ->
                 if (current.contentState is ArtistDetailContentState.Loaded) {
                     current
                 } else {
                     current.copy(
                         contentState = ArtistDetailContentState.Error(
-                            e.localizedMessage ?: "Unable to load artist"
+                            com.arclune.ui.components.UserFriendlyErrorFormatter.format(
+                                e,
+                                "Unable to load artist"
+                            )
                         )
                     )
                 }
@@ -1120,6 +1124,15 @@ class ArtistDetailViewModel private constructor(
                         isFollowUpdating = false,
                         followError = null
                     )
+                }
+                if (persistedState) {
+                    com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Artist added to Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                } else {
+                    com.arclune.ui.components.ArcluneFeedbackHub.info("Artist removed from Bookmarks")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1232,33 +1245,48 @@ class ArtistDetailViewModel private constructor(
         val matchingTrack = catalogTracksByKey.values.firstOrNull { ct ->
             ct.providerTrackId == song.providerTrackId && ct.providerId == song.providerId
         }
+        val context = com.arclune.domain.model.PlaybackContext.artist(
+            artistId = artistId.ifBlank { _uiState.value.artist?.id?.value },
+            title = _uiState.value.artist?.name
+        )
         CollectionDetailSupport.launchCollectionSongPlay(
             scope = viewModelScope,
             playSongUseCase = playSongUseCase,
             song = song,
             collectionSongs = _uiState.value.songs,
             resolutionCoordinator = resolutionCoordinator,
-            explicitIdentity = matchingTrack?.toRecordingIdentity()
+            explicitIdentity = matchingTrack?.toRecordingIdentity(),
+            context = context
         )
     }
 
     fun playAll() {
+        val context = com.arclune.domain.model.PlaybackContext.artist(
+            artistId = artistId.ifBlank { _uiState.value.artist?.id?.value },
+            title = _uiState.value.artist?.name
+        )
         CollectionDetailSupport.launchCollectionPlayAll(
             scope = viewModelScope,
             playSongUseCase = playSongUseCase,
             collectionSongs = _uiState.value.songs,
             resolutionCoordinator = resolutionCoordinator,
-            catalogTracks = catalogTracksByKey
+            catalogTracks = catalogTracksByKey,
+            context = context
         )
     }
 
     fun shuffleAll() {
+        val context = com.arclune.domain.model.PlaybackContext.artist(
+            artistId = artistId.ifBlank { _uiState.value.artist?.id?.value },
+            title = _uiState.value.artist?.name
+        )
         CollectionDetailSupport.launchCollectionShuffle(
             scope = viewModelScope,
             playSongUseCase = playSongUseCase,
             collectionSongs = _uiState.value.songs,
             resolutionCoordinator = resolutionCoordinator,
-            catalogTracks = catalogTracksByKey
+            catalogTracks = catalogTracksByKey,
+            context = context
         )
     }
 

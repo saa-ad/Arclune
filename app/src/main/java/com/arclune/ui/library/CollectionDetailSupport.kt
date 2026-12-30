@@ -439,7 +439,8 @@ internal object CollectionDetailSupport {
         song: Song,
         collectionSongs: List<Song>,
         resolutionCoordinator: PlaybackResolutionCoordinator? = null,
-        explicitIdentity: RecordingIdentity? = null
+        explicitIdentity: RecordingIdentity? = null,
+        context: com.arclune.domain.model.PlaybackContext = com.arclune.domain.model.PlaybackContext.None
     ) {
         launchGuardedCollectionAction(scope) { isCurrent ->
             val identity = explicitIdentity ?: song.toRecordingIdentity()
@@ -447,7 +448,8 @@ internal object CollectionDetailSupport {
             if (shouldResolveFull) {
                 resolutionCoordinator?.startResolution(identity, scope)
             }
-            val queue = if (collectionSongs.any { it.id == song.id }) {
+            val selectedIndex = collectionSongs.indexOfFirst { it.id == song.id }
+            val queue = if (selectedIndex >= 0) {
                 collectionSongs
             } else {
                 listOf(song)
@@ -465,8 +467,17 @@ internal object CollectionDetailSupport {
                 song
             }
             if (!isCurrent()) return@launchGuardedCollectionAction
-            val updatedQueue = queue.map { if (it.id == song.id) targetSong else it }
-            playSongUseCase(targetSong, updatedQueue)
+            val updatedQueue = if (selectedIndex >= 0) {
+                queue.toMutableList().apply { this[selectedIndex] = targetSong }
+            } else {
+                listOf(targetSong)
+            }
+            val effectiveIndex = if (selectedIndex >= 0) selectedIndex else 0
+            if (context.type != com.arclune.domain.model.PlaybackContextType.NONE) {
+                playSongUseCase(targetSong, updatedQueue, context, selectedIndex = effectiveIndex)
+            } else {
+                playSongUseCase(targetSong, updatedQueue)
+            }
         }
     }
 
@@ -475,7 +486,8 @@ internal object CollectionDetailSupport {
         playSongUseCase: PlaySongUseCase,
         collectionSongs: List<Song>,
         resolutionCoordinator: PlaybackResolutionCoordinator? = null,
-        catalogTracks: Map<String, CatalogTrack> = emptyMap()
+        catalogTracks: Map<String, CatalogTrack> = emptyMap(),
+        context: com.arclune.domain.model.PlaybackContext = com.arclune.domain.model.PlaybackContext.None
     ) {
         val first = collectionSongs.firstOrNull() ?: return
         if (first.isPreviewOnly && resolutionCoordinator != null) {
@@ -488,8 +500,12 @@ internal object CollectionDetailSupport {
                 val outcome = resolutionCoordinator.resolveForPlayback(identity)
                 if (!isCurrent()) return@launchGuardedCollectionAction
                 val targetSong = (outcome as? PlaybackResolutionOutcome.Resolved)?.song ?: first
-                val queue = collectionSongs.map { if (it.id == first.id) targetSong else it }
-                playSongUseCase(targetSong, queue)
+                val queue = collectionSongs.toMutableList().apply { this[0] = targetSong }
+                if (context.type != com.arclune.domain.model.PlaybackContextType.NONE) {
+                    playSongUseCase(targetSong, queue, context, selectedIndex = 0)
+                } else {
+                    playSongUseCase(targetSong, queue)
+                }
             }
             return
         }
@@ -497,7 +513,8 @@ internal object CollectionDetailSupport {
             scope = scope,
             playSongUseCase = playSongUseCase,
             song = first,
-            collectionSongs = collectionSongs
+            collectionSongs = collectionSongs,
+            context = context
         )
     }
 
@@ -506,7 +523,8 @@ internal object CollectionDetailSupport {
         playSongUseCase: PlaySongUseCase,
         collectionSongs: List<Song>,
         resolutionCoordinator: PlaybackResolutionCoordinator? = null,
-        catalogTracks: Map<String, CatalogTrack> = emptyMap()
+        catalogTracks: Map<String, CatalogTrack> = emptyMap(),
+        context: com.arclune.domain.model.PlaybackContext = com.arclune.domain.model.PlaybackContext.None
     ) {
         if (collectionSongs.isEmpty()) return
         launchGuardedCollectionAction(scope) { isCurrent ->
@@ -522,9 +540,9 @@ internal object CollectionDetailSupport {
                 if (!isCurrent()) return@launchGuardedCollectionAction
                 val resolvedStart = (outcome as? PlaybackResolutionOutcome.Resolved)?.song ?: startSong
                 val queue = collectionSongs.mapIndexed { idx, s -> if (idx == startIdx) resolvedStart else s }
-                playSongUseCase.playShuffled(queue, startIndex = startIdx)
+                playSongUseCase.playShuffled(queue, startIndex = startIdx, context = context)
             } else {
-                playSongUseCase.playShuffled(collectionSongs, startIndex = startIdx)
+                playSongUseCase.playShuffled(collectionSongs, startIndex = startIdx, context = context)
             }
         }
     }

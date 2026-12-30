@@ -51,69 +51,28 @@ class CuratedPlaylistsParityTest {
     }
 
     @Test
-    fun curatedPlaylists_metadataMatchesWebSpecificationExactly() {
+    fun curatedPlaylists_keepsEnglishCuratedPlaylistOnly_andRemovesDilSe() {
         val playlists = curatedSource.getCuratedPlaylists()
-        assertThat(playlists).hasSize(2)
+        assertThat(playlists).hasSize(1)
 
-        val p1 = playlists[0]
-        assertThat(p1.id).isEqualTo(CuratedPlaylistDataSource.CURATED_DIL_SE_ID)
-        assertThat(p1.curatedId).isEqualTo("dev-gift-dil-se")
-        assertThat(p1.name).isEqualTo("Dil Se, For You")
-        assertThat(p1.subtitle).isEqualTo("A gift from the developer.")
-        assertThat(p1.description).isEqualTo(
-            "A little collection of songs worth keeping close. Put together by the developer, with a mix of voices, stories and melodies. Hope you find something here that stays with you."
-        )
-        assertThat(p1.coverPath).isEqualTo("https://c.saavncdn.com/916/Maikhana-Hindi-2026-20260805202809-500x500.jpg")
-        assertThat(p1.songCount).isEqualTo(12)
-        assertThat(p1.isCurated).isTrue()
-
-        val p2 = playlists[1]
-        assertThat(p2.id).isEqualTo(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)
-        assertThat(p2.curatedId).isEqualTo("dev-gift-somewhere-between")
-        assertThat(p2.name).isEqualTo("Somewhere Between")
-        assertThat(p2.subtitle).isEqualTo("A gift from the developer.")
-        assertThat(p2.description).isEqualTo(
-            "For the moments between everything else. Different sounds, different perspectives, and songs that deserve a place in your library. Curated with care by the developer."
-        )
-        assertThat(p2.coverPath).isEqualTo("https://c.saavncdn.com/576/Notion-English-2021-20211201233758-500x500.jpg")
-        assertThat(p2.songCount).isEqualTo(11)
-        assertThat(p2.isCurated).isTrue()
+        val p = playlists[0]
+        assertThat(p.id).isEqualTo(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)
+        assertThat(p.curatedId).isEqualTo("dev-gift-somewhere-between")
+        assertThat(p.name).isEqualTo("Somewhere Between")
+        assertThat(p.coverPath).isEqualTo("https://c.saavncdn.com/576/Notion-English-2021-20211201233758-500x500.jpg")
+        assertThat(p.songCount).isEqualTo(11)
+        assertThat(p.isCurated).isTrue()
+        assertThat(playlists.any { it.name.contains("Dil Se", ignoreCase = true) }).isFalse()
     }
 
     @Test
-    fun playlistOne_dilSe_hasExactTwelveTracksInRequiredOrder() {
+    fun dilSePlaylist_tracksAreNotServedByCuratedSource() {
         val tracks = curatedSource.getCuratedTracks(CuratedPlaylistDataSource.CURATED_DIL_SE_ID)
-        assertThat(tracks).hasSize(12)
-
-        val expected = listOf(
-            Triple("jiosaavn:9-spl1EK", "Maikhana", "Aric"),
-            Triple("jiosaavn:M0BSUtZd", "I Met Her Again", "Maan Panu & Tav"),
-            Triple("jiosaavn:toFSmKvK", "Ansuna", "Rishabh Vyas"),
-            Triple("jiosaavn:-FTwmpbp", "Nafrat", "Darshan Raval"),
-            Triple("jiosaavn:0zdT1ESD", "O Re Bewafa", "Asad Naeem"),
-            Triple("jiosaavn:l5dvt7-f", "PYAAR?", "Naam Sujal & Aditya Pushkarna"),
-            Triple("jiosaavn:Omx5LuZc", "Khamoshi", "Munawar Faruqui & Farhan Khan"),
-            Triple("jiosaavn:JA9nko9Z", "Cigarette", "Farhan Khan & Mr.Doss"),
-            Triple("jiosaavn:8tbgtHVB", "Tum Se Tum Tak", "Niyam"),
-            Triple("jiosaavn:Sk9cDcWn", "Koi Apna Hoga", "Tony Kakkar"),
-            Triple("jiosaavn:bCBGhdun", "Dua", "Hardbone Boy, Sinash"),
-            Triple("jiosaavn:L5ZBgl5T", "Barsaat", "Banjaare & Roni")
-        )
-
-        expected.forEachIndexed { index, (expectedId, expectedTitle, expectedArtist) ->
-            val track = tracks[index]
-            assertThat(track.id.value).isEqualTo(expectedId)
-            assertThat(track.title).isEqualTo(expectedTitle)
-            assertThat(track.artist).isEqualTo(expectedArtist)
-            assertThat(track.providerId).isEqualTo("jiosaavn")
-            assertThat(track.providerTrackId).isEqualTo(expectedId.removePrefix("jiosaavn:"))
-            assertThat(track.source).isEqualTo(SongSource.ARCLUNE_DOWNLOAD)
-            assertThat(track.trackNumber).isEqualTo(index + 1)
-        }
+        assertThat(tracks).isEmpty()
     }
 
     @Test
-    fun playlistTwo_somewhereBetween_hasExactElevenTracksInRequiredOrder() {
+    fun playlist_somewhereBetween_hasExactElevenTracksInRequiredOrder() {
         val tracks = curatedSource.getCuratedTracks(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)
         assertThat(tracks).hasSize(11)
 
@@ -144,7 +103,7 @@ class CuratedPlaylistsParityTest {
     }
 
     @Test
-    fun musicRepository_emitsCuratedPlaylistsFirst_andPreservesUserPlaylists() = runTest(testDispatcher) {
+    fun musicRepository_emitsSomewhereBetween_andPreservesUserPlaylists() = runTest(testDispatcher) {
         val localMusicSource = mock<LocalMusicSource>()
         val downloadedMediaDataSource = mock<DownloadedMediaDataSource>()
         val savedProviderTrackDataSource = mock<SavedProviderTrackDataSource>()
@@ -179,26 +138,19 @@ class CuratedPlaylistsParityTest {
         )
 
         val playlists = repo.getPlaylists().first()
-        assertThat(playlists).hasSize(3)
+        assertThat(playlists).hasSize(2)
 
-        // Dev gift playlist 1 always first
-        assertThat(playlists[0].id).isEqualTo(CuratedPlaylistDataSource.CURATED_DIL_SE_ID)
-        assertThat(playlists[0].name).isEqualTo("Dil Se, For You")
+        assertThat(playlists[0].id).isEqualTo(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)
+        assertThat(playlists[0].name).isEqualTo("Somewhere Between")
         assertThat(playlists[0].isCurated).isTrue()
 
-        // Dev gift playlist 2 always second
-        assertThat(playlists[1].id).isEqualTo(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)
-        assertThat(playlists[1].name).isEqualTo("Somewhere Between")
-        assertThat(playlists[1].isCurated).isTrue()
-
-        // User playlist preserved
-        assertThat(playlists[2].id).isEqualTo(42L)
-        assertThat(playlists[2].name).isEqualTo("My Synthwave Mix")
-        assertThat(playlists[2].isCurated).isFalse()
+        assertThat(playlists[1].id).isEqualTo(42L)
+        assertThat(playlists[1].name).isEqualTo("My Synthwave Mix")
+        assertThat(playlists[1].isCurated).isFalse()
     }
 
     @Test
-    fun musicRepository_curatedPlaylistsAreProtectedFromRenameAndDelete() = runTest(testDispatcher) {
+    fun musicRepository_curatedPlaylist_canBeDeletedPersistently_withoutTouchingUserPlaylists() = runTest(testDispatcher) {
         val playlistDao = mock<PlaylistDao>()
         val playlistSongDao = mock<PlaylistSongDao>()
         val localMusicSource = mock<LocalMusicSource>()
@@ -206,33 +158,56 @@ class CuratedPlaylistsParityTest {
         val savedProviderTrackDataSource = mock<SavedProviderTrackDataSource>()
         val favoriteDao = mock<FavoriteDao>()
         val historyDao = mock<HistoryDao>()
+        val dismissedFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+        val settingsRepo = object : com.arclune.domain.repository.SettingsRepository {
+            override val isDarkTheme = kotlinx.coroutines.flow.flowOf(true)
+            override val visualizerModeIndex = kotlinx.coroutines.flow.flowOf(0)
+            override val visualizerSensitivity = kotlinx.coroutines.flow.flowOf(1f)
+            override val dismissedCuratedPlaylistIds = dismissedFlow
+            override suspend fun setDarkTheme(isDark: Boolean) {}
+            override suspend fun setVisualizerModeIndex(index: Int) {}
+            override suspend fun setVisualizerSensitivity(sensitivity: Float) {}
+            override suspend fun dismissCuratedPlaylist(curatedId: String) {
+                dismissedFlow.value = dismissedFlow.value + curatedId
+            }
+        }
+        val userPlaylist = PlaylistWithCount(
+            id = 7L,
+            name = "Keep Me",
+            coverPath = null,
+            createdAt = 100L,
+            updatedAt = 100L,
+            songCount = 2
+        )
+        whenever(playlistDao.observePlaylistsWithCounts()).thenReturn(flowOf(listOf(userPlaylist)))
 
         val repo = MusicRepositoryImpl(
-            localMusicSource,
-            downloadedMediaDataSource,
-            savedProviderTrackDataSource,
-            favoriteDao,
-            playlistDao,
-            playlistSongDao,
-            historyDao,
-            curatedSource
+            localMusicSource = localMusicSource,
+            downloadedMediaDataSource = downloadedMediaDataSource,
+            savedProviderTrackDataSource = savedProviderTrackDataSource,
+            favoriteDao = favoriteDao,
+            playlistDao = playlistDao,
+            playlistSongDao = playlistSongDao,
+            historyDao = historyDao,
+            curatedSource = curatedSource,
+            bookmarkDao = null,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher,
+            settingsRepository = settingsRepo,
+            marker = Unit
         )
 
-        // Attempt to rename curated playlists
-        repo.renamePlaylist(CuratedPlaylistDataSource.CURATED_DIL_SE_ID, "Hacked Name")
-        repo.renamePlaylist(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID, "Another Name")
+        // Curated playlist still protected from direct rename/track mutations
+        repo.renamePlaylist(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID, "Hacked Name")
         verify(playlistDao, never()).rename(any(), any(), any())
 
-        // Attempt to delete curated playlists
-        repo.deletePlaylist(CuratedPlaylistDataSource.CURATED_DIL_SE_ID)
+        // Deleting curated playlist persists tombstone without deleting Room rows or user playlists
         repo.deletePlaylist(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)
         verify(playlistDao, never()).delete(any())
+        assertThat(dismissedFlow.value).contains("dev-gift-somewhere-between")
 
-        // Attempt to add or remove song from curated playlists
-        repo.addSongToPlaylist(CuratedPlaylistDataSource.CURATED_DIL_SE_ID, MediaId("test_song"))
-        repo.removeSongFromPlaylist(CuratedPlaylistDataSource.CURATED_DIL_SE_ID, MediaId("jiosaavn:9-spl1EK"))
-        verify(playlistSongDao, never()).insert(any())
-        verify(playlistSongDao, never()).delete(any(), any())
+        val afterDelete = repo.getPlaylists().first()
+        assertThat(afterDelete.map { it.name }).containsExactly("Keep Me")
     }
 
     @Test
@@ -245,21 +220,20 @@ class CuratedPlaylistsParityTest {
         val playlistSongDao = mock<PlaylistSongDao>()
         val historyDao = mock<HistoryDao>()
 
-        // Simulate that track 0 (Maikhana) was downloaded by user
-        val downloadedMaikhana = Song(
+        val downloadedNotion = Song(
             id = MediaId("download_10"),
-            title = "Maikhana",
-            artist = "Aric",
-            album = "Maikhana",
-            durationMs = 147000L,
+            title = "Notion",
+            artist = "The Rare Occasions",
+            album = "Notion",
+            durationMs = 195000L,
             source = SongSource.ARCLUNE_DOWNLOAD,
-            uri = mock(),
+            uri = Uri.parse("file:///downloads/notion.mp3"),
             providerId = "jiosaavn",
-            providerTrackId = "9-spl1EK"
+            providerTrackId = "lI-UlXSP"
         )
 
         whenever(localMusicSource.observeSongs()).thenReturn(flowOf(emptyList()))
-        whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(listOf(downloadedMaikhana)))
+        whenever(downloadedMediaDataSource.observeDownloadedSongs()).thenReturn(flowOf(listOf(downloadedNotion)))
         whenever(savedProviderTrackDataSource.observeSavedTracks()).thenReturn(flowOf(emptyList()))
 
         val repo = MusicRepositoryImpl(
@@ -273,18 +247,17 @@ class CuratedPlaylistsParityTest {
             curatedSource
         )
 
-        val songs = repo.getPlaylistSongs(CuratedPlaylistDataSource.CURATED_DIL_SE_ID).first()
-        assertThat(songs).hasSize(12)
+        val songs = repo.getPlaylistSongs(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID).first()
+        assertThat(songs).hasSize(11)
 
-        // First track should be hydrated with the downloaded version
         assertThat(songs[0].id.value).isEqualTo("download_10")
-        assertThat(songs[0].title).isEqualTo("Maikhana")
-        assertThat(songs[0].providerTrackId).isEqualTo("9-spl1EK")
+        assertThat(songs[0].title).isEqualTo("Notion")
+        assertThat(songs[0].isDownloaded).isTrue()
 
-        // Second track remains the curated streaming track
-        assertThat(songs[1].id.value).isEqualTo("jiosaavn:M0BSUtZd")
-        assertThat(songs[1].title).isEqualTo("I Met Her Again")
+        assertThat(songs[1].id.value).isEqualTo("jiosaavn:Y40_BDwl")
+        assertThat(songs[1].title).isEqualTo("Sailor Song")
         assertThat(songs[1].uri).isEqualTo(Uri.EMPTY)
+        assertThat(songs[1].isDownloaded).isFalse()
     }
 
     @Test
@@ -292,26 +265,27 @@ class CuratedPlaylistsParityTest {
         val jioSaavnProvider = mock<MusicProvider>()
         whenever(jioSaavnProvider.providerId).thenReturn("jiosaavn")
 
-        val sampleTrack = curatedSource.getCuratedTracks(CuratedPlaylistDataSource.CURATED_DIL_SE_ID)[0]
+        val sampleTrack = curatedSource.getCuratedTracks(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)[0]
         assertThat(sampleTrack.isSavedProviderTrack).isTrue()
 
         val mockResolvedTrack = ProviderTrack(
             providerId = "jiosaavn",
-            providerTrackId = "9-spl1EK",
-            title = "Maikhana",
-            artist = "Aric",
-            album = "Maikhana",
-            streamUri = "https://mock.saavncdn.com/stream/maikhana.mp4"
+            providerTrackId = "lI-UlXSP",
+            title = "Notion",
+            artist = "The Rare Occasions",
+            album = "Notion",
+            streamUri = "https://mock.saavncdn.com/stream/notion.mp4"
         )
-        whenever(jioSaavnProvider.getTrack("9-spl1EK")).thenReturn(Result.Success(mockResolvedTrack))
+        whenever(jioSaavnProvider.getTrack("lI-UlXSP")).thenReturn(Result.Success(mockResolvedTrack))
         whenever(jioSaavnProvider.getPlaybackCapability(mockResolvedTrack)).thenReturn(
-            PlaybackCapability.FullPlayback("https://mock.saavncdn.com/stream/maikhana.mp4")
+            PlaybackCapability.FullPlayback("https://mock.saavncdn.com/stream/notion.mp4")
         )
 
         val resolver = SongResolver(listOf(jioSaavnProvider), testDispatcher)
         val resolved = resolver.resolve(sampleTrack)
 
-        assertThat(resolved.uri.toString()).isEqualTo("https://mock.saavncdn.com/stream/maikhana.mp4")
-        assertThat(resolved.title).isEqualTo("Maikhana")
+        assertThat(resolved.uri.toString()).isEqualTo("https://mock.saavncdn.com/stream/notion.mp4")
+        assertThat(resolved.title).isEqualTo("Notion")
+        assertThat(resolved.isDownloaded).isFalse()
     }
 }

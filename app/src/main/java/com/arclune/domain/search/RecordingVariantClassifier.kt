@@ -19,16 +19,19 @@ data class RecordingVariantProfile(
     val isTribute: Boolean = false,
     val isParody: Boolean = false,
     val isExtendedOrEdit: Boolean = false,
-    val isMusicVideo: Boolean = false
+    val isMusicVideo: Boolean = false,
+    val isExplicit: Boolean? = null,
+    val isDemo: Boolean = false,
+    val isAcapella: Boolean = false
 ) {
     val hasAlternateRecordingVariant: Boolean
         get() = isRemix || isCover || isLive || isAcoustic || isInstrumental ||
-            isKaraoke || isSpedUpOrSlowed || isTribute || isParody
+            isKaraoke || isSpedUpOrSlowed || isTribute || isParody || isDemo || isAcapella
 
     val variantFlagCount: Int
         get() = listOf(
             isRemix, isCover, isLive, isAcoustic, isInstrumental,
-            isKaraoke, isSpedUpOrSlowed, isTribute, isParody
+            isKaraoke, isSpedUpOrSlowed, isTribute, isParody, isDemo, isAcapella
         ).count { it }
 }
 
@@ -60,8 +63,12 @@ object RecordingVariantClassifier {
     private val SPED_SLOWED_REGEX = Regex("""(?i)\b(?:sped\s*up|slowed(?:\s*(?:\+|&|and)?\s*reverb)?|nightcore|8d\s*audio|8d)\b""")
     private val TRIBUTE_REGEX = Regex("""(?i)\btribute\b""")
     private val PARODY_REGEX = Regex("""(?i)\bparody\b""")
-    private val EDIT_EXTENDED_REGEX = Regex("""(?i)\b(?:radio\s*edit|extended(?:\s*(?:mix|version))?|short\s*edit|clean\s*edit)\b""")
+    private val EDIT_EXTENDED_REGEX = Regex("""(?i)\b(?:radio\s*edit|extended(?:\s*(?:mix|version))?|short\s*edit|clean\s*edit|tv\s*size)\b""")
     private val MUSIC_VIDEO_REGEX = Regex("""(?i)\b(?:official\s+music\s+video|music\s+video|m/v|mv)\b""")
+    private val EXPLICIT_TAG_REGEX = Regex("""(?i)[\(\[\{]\s*explicit\s*[\)\]\}]|\bexplicit\s+version\b""")
+    private val CLEAN_TAG_REGEX = Regex("""(?i)[\(\[\{]\s*clean\s*[\)\]\}]|\bclean\s+(?:version|edit)\b""")
+    private val DEMO_REGEX = Regex("""(?i)\bdemo(?:\s+version)?\b""")
+    private val ACAPELLA_REGEX = Regex("""(?i)\b(?:a\s*cappella|acapella)\b""")
 
     private val ARTIST_SPLIT_REGEX = Regex("""(?i)\s*(?:[,&/×]|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)\s*|(?<=\S{2})\s+x\s+(?=\S{2})""")
 
@@ -73,18 +80,29 @@ object RecordingVariantClassifier {
             rawAlbum?.takeIf { it.isNotBlank() }
         ).joinToString(" ")
 
-        // Detect variant flags on the full title (and tribute/karaoke/cover hints in artist/album)
-        val isRemix = REMIX_REGEX.containsMatchIn(title)
+        // Detect variant flags on the full title (and album / artist hints where reliable)
+        val titleAndAlbum = listOfNotNull(
+            title.takeIf { it.isNotBlank() },
+            rawAlbum?.takeIf { it.isNotBlank() }
+        ).joinToString(" ")
+        val isRemix = REMIX_REGEX.containsMatchIn(titleAndAlbum)
         val isCover = COVER_REGEX.containsMatchIn(combinedText)
-        val isLive = LIVE_REGEX.containsMatchIn(title) || LIVE_REGEX.containsMatchIn(rawAlbum.orEmpty())
-        val isAcoustic = ACOUSTIC_REGEX.containsMatchIn(title)
-        val isInstrumental = INSTRUMENTAL_REGEX.containsMatchIn(title)
+        val isLive = LIVE_REGEX.containsMatchIn(titleAndAlbum)
+        val isAcoustic = ACOUSTIC_REGEX.containsMatchIn(titleAndAlbum)
+        val isInstrumental = INSTRUMENTAL_REGEX.containsMatchIn(titleAndAlbum)
         val isKaraoke = KARAOKE_REGEX.containsMatchIn(combinedText)
-        val isSpedUpOrSlowed = SPED_SLOWED_REGEX.containsMatchIn(title)
+        val isSpedUpOrSlowed = SPED_SLOWED_REGEX.containsMatchIn(titleAndAlbum)
         val isTribute = TRIBUTE_REGEX.containsMatchIn(combinedText)
         val isParody = PARODY_REGEX.containsMatchIn(combinedText)
         val isExtendedOrEdit = EDIT_EXTENDED_REGEX.containsMatchIn(title)
         val isMusicVideo = MUSIC_VIDEO_REGEX.containsMatchIn(title)
+        val isDemo = DEMO_REGEX.containsMatchIn(title)
+        val isAcapella = ACAPELLA_REGEX.containsMatchIn(title)
+        val isExplicit = when {
+            EXPLICIT_TAG_REGEX.containsMatchIn(title) -> true
+            CLEAN_TAG_REGEX.containsMatchIn(title) -> false
+            else -> null
+        }
 
         val cleaned = stripPresentationNoise(title)
         val normCleaned = SearchQueryNormalizer.normalizeString(cleaned)
@@ -104,7 +122,10 @@ object RecordingVariantClassifier {
             isTribute = isTribute,
             isParody = isParody,
             isExtendedOrEdit = isExtendedOrEdit,
-            isMusicVideo = isMusicVideo
+            isMusicVideo = isMusicVideo,
+            isExplicit = isExplicit,
+            isDemo = isDemo,
+            isAcapella = isAcapella
         )
     }
 
@@ -160,7 +181,9 @@ object RecordingVariantClassifier {
             a.isKaraoke == b.isKaraoke &&
             a.isSpedUpOrSlowed == b.isSpedUpOrSlowed &&
             a.isTribute == b.isTribute &&
-            a.isParody == b.isParody
+            a.isParody == b.isParody &&
+            a.isDemo == b.isDemo &&
+            a.isAcapella == b.isAcapella
     }
 
     fun queryRequestsVariant(queryTokens: List<String>, variant: RecordingVariantProfile): Boolean {

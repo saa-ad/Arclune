@@ -171,10 +171,12 @@ fun ArtistDetailScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
+            contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
             topBar = {
                 CollectionDetailTopBar(
                     title = uiState.artist?.name.orEmpty(),
                     showTitle = collapseMotion.showStickyBar,
+                    collapseProgress = collapseMotion.progress,
                     onBack = onBack,
                     actions = {
                         if (loadedArtist != null) {
@@ -233,27 +235,36 @@ fun ArtistDetailScreen(
                 )
             }
         ) { innerPadding ->
+            val topOverlayInset = innerPadding.calculateTopPadding()
             CollectionDetailCenteredBox(
                 paddingValues = innerPadding,
-                maxWidth = metrics.effectiveMaxWidth
+                maxWidth = metrics.effectiveMaxWidth,
+                applyTopPadding = false
             ) {
                 val resolutionState by viewModel.playbackResolutionState.collectAsStateWithLifecycle()
+                val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+                val hasActiveBanner = !(resolutionState is com.arclune.domain.playback.PlaybackResolutionState.Waiting && resolutionState.target == null)
+                val listTopInset = if (hasActiveBanner) 0.dp else topOverlayInset
                 Column(modifier = Modifier.fillMaxSize()) {
-                    com.arclune.ui.components.PlaybackResolutionBanner(
-                        state = resolutionState,
-                        onPlayFullSong = viewModel::playResolvedFullSong,
-                        onRetry = viewModel::retryFullSongResolution,
-                        onDismiss = viewModel::dismissResolutionBanner
-                    )
-                    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+                    if (hasActiveBanner) {
+                        Box(modifier = Modifier.padding(top = topOverlayInset)) {
+                            com.arclune.ui.components.PlaybackResolutionBanner(
+                                state = resolutionState,
+                                onPlayFullSong = viewModel::playResolvedFullSong,
+                                onRetry = viewModel::retryFullSongResolution,
+                                onDismiss = viewModel::dismissResolutionBanner
+                            )
+                        }
+                    }
                     com.arclune.ui.components.ArclunePullToRefreshBox(
                         isRefreshing = isRefreshing,
                         onRefresh = viewModel::refresh,
+                        indicatorTopPadding = listTopInset,
                         modifier = Modifier.weight(1f)
                     ) {
                         when (val contentState = uiState.contentState) {
                     is ArtistDetailContentState.Loading -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize().padding(top = listTopInset)) {
                             Text(
                                 text = "Loading artist information…",
                                 style = MaterialTheme.typography.bodySmall,
@@ -389,7 +400,10 @@ fun ArtistDetailScreen(
                                 .fillMaxSize()
                                 .padding(horizontal = metrics.horizontalPadding)
                                 .then(containerEntranceModifier),
-                            contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
+                            contentPadding = PaddingValues(
+                                top = listTopInset,
+                                bottom = ArcluneTheme.spacing.large
+                            )
                         ) {
                             item(key = "artist_hero") {
                                 ArtistHeroSection(
@@ -668,10 +682,6 @@ fun ArtistDetailScreen(
                         }
                     }
                     }
-                    com.arclune.ui.components.TopEdgeFadeScrim(
-                        modifier = Modifier.align(Alignment.TopCenter),
-                        height = 16.dp
-                    )
                     }
                 }
             }
@@ -865,8 +875,8 @@ private fun ArtistHeroSection(
             totalDurationMs = totalDurationMs
         )
     }
-    val subMetadata = remember(genres, providerLabel) {
-        (genres.take(2) + listOfNotNull(providerLabel?.takeIf { it.isNotBlank() })).joinToString(" • ")
+    val subMetadata = remember(genres) {
+        genres.take(2).joinToString(" • ")
     }
 
     val avatarParallaxModifier = Modifier.graphicsLayer {
@@ -1462,9 +1472,7 @@ private fun buildArtistAboutFacts(state: ArtistDetailContentState.Loaded): List<
         if (state.genres.isNotEmpty()) {
             add(CollectionMetadataFact("Genres", state.genres.take(4).joinToString(" • ")))
         }
-        state.providerLabel?.takeIf { it.isNotBlank() }?.let {
-            add(CollectionMetadataFact("Source", it))
-        }
+        add(CollectionMetadataFact("Source", if (state.isRemoteCatalog) "Online Catalog" else "On Device"))
     }
 }
 

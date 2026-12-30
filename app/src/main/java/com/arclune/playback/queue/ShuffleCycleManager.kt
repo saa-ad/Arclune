@@ -286,6 +286,101 @@ class ShuffleCycleManager(
         }
     }
 
+    fun appendUniqueSongs(songs: List<Song>): List<Song> {
+        synchronized(lock) {
+            if (songs.isEmpty()) return emptyList()
+            val existingIds = originalQueue.mapTo(HashSet()) { canonicalKey(it) }
+            val added = mutableListOf<Song>()
+            for (song in songs) {
+                val key = canonicalKey(song)
+                if (existingIds.add(key)) {
+                    originalQueue.add(song)
+                    if (isShuffleEnabled) {
+                        currentCycle.add(song)
+                    }
+                    added.add(song)
+                }
+            }
+            return added
+        }
+    }
+
+    fun replaceSongByMediaId(expectedMediaId: String, replacement: Song): Boolean {
+        synchronized(lock) {
+            var replaced = false
+            val origIdx = if (!isShuffleEnabled && cycleIndex in originalQueue.indices &&
+                originalQueue[cycleIndex].id.value == expectedMediaId
+            ) {
+                cycleIndex
+            } else {
+                originalQueue.indexOfFirst { it.id.value == expectedMediaId }
+            }
+            if (origIdx >= 0) {
+                originalQueue[origIdx] = replacement
+                replaced = true
+            }
+            val cycleIdx = if (isShuffleEnabled && cycleIndex in currentCycle.indices &&
+                currentCycle[cycleIndex].id.value == expectedMediaId
+            ) {
+                cycleIndex
+            } else {
+                currentCycle.indexOfFirst { it.id.value == expectedMediaId }
+            }
+            if (cycleIdx >= 0) {
+                currentCycle[cycleIdx] = replacement
+                replaced = true
+            }
+            if (replaced && lastPlayedSongId == expectedMediaId) {
+                lastPlayedSongId = replacement.id.value
+            }
+            return replaced
+        }
+    }
+
+    fun replaceOrderPreservingActive(newOrder: List<Song>, activeMediaId: String?): Boolean {
+        synchronized(lock) {
+            if (newOrder.isEmpty()) return false
+            originalQueue = newOrder.toMutableList()
+            if (!isShuffleEnabled) {
+                currentCycle = newOrder.toMutableList()
+                cycleIndex = if (activeMediaId != null) {
+                    originalQueue.indexOfFirst { it.id.value == activeMediaId }.let { idx ->
+                        if (idx >= 0) idx else cycleIndex.coerceIn(0, originalQueue.lastIndex)
+                    }
+                } else {
+                    cycleIndex.coerceIn(0, originalQueue.lastIndex)
+                }
+                lastPlayedSongId = currentSong?.id?.value
+            } else {
+                val activeSong = activeMediaId?.let { id ->
+                    currentCycle.firstOrNull { it.id.value == id }
+                        ?: originalQueue.firstOrNull { it.id.value == id }
+                }
+                val activeKey = activeSong?.let { canonicalKey(it) }
+                val newOrderKeys = newOrder.mapTo(HashSet()) { canonicalKey(it) }
+                currentCycle.removeAll { canonicalKey(it) !in newOrderKeys && canonicalKey(it) != activeKey }
+                val existingCycleKeys = currentCycle.mapTo(HashSet()) { canonicalKey(it) }
+                for (song in newOrder) {
+                    if (existingCycleKeys.add(canonicalKey(song))) {
+                        currentCycle.add(song)
+                    }
+                }
+                if (activeMediaId != null) {
+                    val idx = currentCycle.indexOfFirst { it.id.value == activeMediaId }
+                    if (idx >= 0) cycleIndex = idx
+                }
+                lastPlayedSongId = currentSong?.id?.value
+            }
+            return true
+        }
+    }
+
+    private fun canonicalKey(song: Song): String {
+        val pid = com.arclune.domain.provider.ProviderFormatter.canonicalProviderId(song.providerId)
+        val ptid = song.providerTrackId?.trim()?.takeIf { it.isNotEmpty() }
+        return if (pid.isNotEmpty() && ptid != null) "p:$pid:$ptid" else "id:${song.id.value}"
+    }
+
     fun removeAt(index: Int): Song? {
         synchronized(lock) {
             val list = if (isShuffleEnabled) currentCycle else originalQueue

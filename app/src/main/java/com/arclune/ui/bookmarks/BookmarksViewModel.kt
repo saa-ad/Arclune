@@ -43,20 +43,22 @@ class BookmarksViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(BookmarksUiState())
     val uiState: StateFlow<BookmarksUiState> = _uiState.asStateFlow()
+    private var observeJob: kotlinx.coroutines.Job? = null
 
     init {
         observeBookmarks()
     }
 
     private fun observeBookmarks() {
-        viewModelScope.launch {
+        observeJob?.cancel()
+        observeJob = viewModelScope.launch {
             bookmarksRepository.observeBookmarks()
-                .catch { e ->
+                .catch {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
-                            error = e.message ?: "Unable to load bookmarks"
+                            error = "Unable to load bookmarks right now. Pull to retry."
                         )
                     }
                 }
@@ -121,7 +123,8 @@ class BookmarksViewModel @Inject constructor(
     }
 
     fun refresh() {
-        _uiState.update { it.copy(isRefreshing = true) }
+        if (_uiState.value.isRefreshing) return
+        _uiState.update { it.copy(isRefreshing = true, error = null) }
         observeBookmarks()
     }
 

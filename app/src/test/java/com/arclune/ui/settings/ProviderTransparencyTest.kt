@@ -48,12 +48,13 @@ class ProviderTransparencyTest {
     }
 
     @Test
-    fun legalTitle_isPlayfulButContentStaysFactual() {
-        assertThat(ProviderTransparency.LEGAL_TITLE).isEqualTo("Pls Don't Sue Me")
+    fun legalTitle_andContent_areProfessionalAndFactual() {
+        assertThat(ProviderTransparency.LEGAL_TITLE).isEqualTo("Sources, Attribution & Licensing")
+        assertThat(ProviderTransparency.LEGAL_TITLE.lowercase()).doesNotContain("sue")
         val body = ProviderTransparency.legalParagraphs.joinToString("\n")
         assertThat(body).contains("does not own")
         assertThat(body).contains("trademarks")
-        assertThat(body).contains("not legal advice")
+        assertThat(body).contains("open-source licenses")
     }
 
     @Test

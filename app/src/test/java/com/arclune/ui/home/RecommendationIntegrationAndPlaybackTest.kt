@@ -57,6 +57,7 @@ import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.SongResolver
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.theme.ArcluneTheme
 import com.google.common.truth.Truth.assertThat
@@ -589,30 +590,32 @@ class RecommendationIntegrationAndPlaybackTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    HomeScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withComposeSuspend(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        HomeScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
+            ) { pump ->
+                val coldNodes = activity.allSemanticsNodes()
+                assertThat(coldNodes.any { it.hasText("Picked for You") }).isTrue()
+                assertThat(coldNodes.any { it.hasText("From your library") }).isTrue()
+
+                favoritesFlow.value = setOf(s1.id)
+                withTimeout(5_000L) {
+                    while (vm.uiState.value.isColdStartRecommendations) delay(20L)
+                }
+                pump()
+
+                val personalNodes = activity.allSemanticsNodes()
+                assertThat(personalNodes.any { it.hasText("Picked for You") }).isTrue()
+                assertThat(personalNodes.any { it.hasText("From your library & recent listening") }).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val coldNodes = activity.allSemanticsNodes()
-            assertThat(coldNodes.any { it.hasText("Picked for You") }).isTrue()
-            assertThat(coldNodes.any { it.hasText("From your library") }).isTrue()
-
-            favoritesFlow.value = setOf(s1.id)
-            withTimeout(5_000L) {
-                while (vm.uiState.value.isColdStartRecommendations) delay(20L)
-            }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val personalNodes = activity.allSemanticsNodes()
-            assertThat(personalNodes.any { it.hasText("Picked for You") }).isTrue()
-            assertThat(personalNodes.any { it.hasText("From your library & recent listening") }).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()

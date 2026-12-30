@@ -6,6 +6,7 @@ import coil.Coil
 import coil.request.ImageRequest
 import com.arclune.core.common.ArcluneDispatchers
 import com.arclune.core.common.Dispatcher
+import com.arclune.domain.model.RepeatMode
 import com.arclune.domain.model.Song
 import com.arclune.playback.SongResolver
 import com.arclune.ui.components.ARTWORK_CAROUSEL_SIZE_PX
@@ -46,19 +47,27 @@ class PreloadManager private constructor(
     private val songResolver: SongResolver,
     private val ioDispatcher: CoroutineDispatcher,
     private val context: Context?,
+    private val streamCacheManager: com.arclune.playback.cache.PlaybackStreamCacheManager?,
     @Suppress("UNUSED_PARAMETER") marker: Unit
 ) {
     @Inject
     constructor(
         songResolver: SongResolver,
         @Dispatcher(ArcluneDispatchers.IO) ioDispatcher: CoroutineDispatcher,
-        @ApplicationContext context: Context
-    ) : this(songResolver, ioDispatcher, context, Unit)
+        @ApplicationContext context: Context,
+        streamCacheManager: com.arclune.playback.cache.PlaybackStreamCacheManager
+    ) : this(songResolver, ioDispatcher, context, streamCacheManager as com.arclune.playback.cache.PlaybackStreamCacheManager?, Unit)
+
+    constructor(
+        songResolver: SongResolver,
+        ioDispatcher: CoroutineDispatcher,
+        context: Context
+    ) : this(songResolver, ioDispatcher, context, null, Unit)
 
     constructor(
         songResolver: SongResolver,
         ioDispatcher: CoroutineDispatcher
-    ) : this(songResolver, ioDispatcher, null, Unit)
+    ) : this(songResolver, ioDispatcher, null, null, Unit)
 
     private data class PreloadedEntry(
         val song: Song,
@@ -69,50 +78,78 @@ class PreloadManager private constructor(
     private var activePreloadJob: Job? = null
     private var activeArtworkPreloadJob: Job? = null
     private val resolvedCache = ConcurrentHashMap<String, PreloadedEntry>()
+    private val inFlightResolutions = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Song>>()
 
     /**
      * Schedules resolution of the next up to [MAX_PRELOADED_TRACKS] tracks following [currentIndex].
      * Track N+1 is prioritized synchronously before N+2 and N+3 are prepared concurrently.
      * Also schedules thumbnail artwork preloading for the rolling window or small queue.
      */
-    fun schedulePreload(queue: List<Song>, currentIndex: Int) {
+    fun schedulePreload(
+        queue: List<Song>,
+        currentIndex: Int,
+        repeatMode: RepeatMode = RepeatMode.OFF
+    ) {
         scheduleArtworkPreload(queue, currentIndex)
         activePreloadJob?.cancel()
         if (queue.isEmpty() || currentIndex < 0 || currentIndex >= queue.size) return
 
-        activePreloadJob = scope.launch {
-            val upcomingIndices = mutableListOf<Int>()
+        val upcomingIndices = mutableListOf<Int>()
+        if (repeatMode != RepeatMode.REPEAT_ONE) {
             for (offset in 1..MAX_PRELOADED_TRACKS) {
-                val nextIndex = currentIndex + offset
-                if (nextIndex < queue.size) {
-                    upcomingIndices.add(nextIndex)
+                val rawIdx = currentIndex + offset
+                val resolvedIdx = when {
+                    rawIdx < queue.size -> rawIdx
+                    repeatMode == RepeatMode.REPEAT_ALL && queue.size > 1 -> rawIdx % queue.size
+                    else -> -1
+                }
+                if (resolvedIdx >= 0 && resolvedIdx != currentIndex && resolvedIdx !in upcomingIndices) {
+                    upcomingIndices.add(resolvedIdx)
                 }
             }
+        }
 
-            if (upcomingIndices.isEmpty()) return@launch
+        // Bounded memory & active work: cancel stale in-flight resolutions not in current window
+        val currentId = queue[currentIndex].id.value
+        val retainedIds = upcomingIndices.map { queue[it].id.value }.toSet() + currentId
+        resolvedCache.keys.retainAll(retainedIds)
+        val staleInFlight = inFlightResolutions.keys.filter { it !in retainedIds }
+        for (staleKey in staleInFlight) {
+            inFlightResolutions.remove(staleKey)?.cancel()
+        }
 
-            // Bounded memory: retain only currently playing song and upcoming targets
-            val currentId = queue[currentIndex].id.value
-            val upcomingIds = upcomingIndices.map { queue[it].id.value }.toSet()
-            resolvedCache.keys.retainAll(upcomingIds + currentId)
+        if (upcomingIndices.isEmpty()) return
 
+        activePreloadJob = scope.launch {
             // 1. High priority: Resolve N+1 immediately for instant transition readiness
             val nextTrackIdx = upcomingIndices.first()
             val nextSong = queue[nextTrackIdx]
-            if (getFreshCachedEntry(nextSong.id.value) == null) {
+            val nextCached = getFreshCachedEntry(nextSong.id.value)?.song
+            if (nextCached == null) {
                 try {
-                    val resolved = songResolver.resolve(nextSong)
+                    val resolved = resolveCoalesced(nextSong)
                     if (isActive && resolved.uri != android.net.Uri.EMPTY) {
-                        resolvedCache[nextSong.id.value] = PreloadedEntry(
-                            song = resolved,
-                            expiresAtMs = System.currentTimeMillis() + ttlForSong(resolved)
-                        )
                         Log.i(TAG, "PRELOAD_PRIORITY_COMPLETED index=$nextTrackIdx title=\"${resolved.title}\" id=${resolved.id.value}")
+                        if (!resolved.isPreviewOnly && streamCacheManager != null) {
+                            runCatching {
+                                streamCacheManager.prefetchStreamHead(
+                                    streamUri = resolved.uri,
+                                    cacheKey = resolved.id.value.takeIf { it.isNotBlank() }
+                                )
+                            }
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Priority preload failed for track: ${nextSong.title}", e)
+                }
+            } else if (!nextCached.isPreviewOnly && nextCached.uri != android.net.Uri.EMPTY && streamCacheManager != null) {
+                runCatching {
+                    streamCacheManager.prefetchStreamHead(
+                        streamUri = nextCached.uri,
+                        cacheKey = nextCached.id.value.takeIf { it.isNotBlank() }
+                    )
                 }
             }
 
@@ -130,12 +167,8 @@ class PreloadManager private constructor(
                             semaphore.withPermit {
                                 if (!isActive) return@withPermit
                                 try {
-                                    val resolved = songResolver.resolve(song)
+                                    val resolved = resolveCoalesced(song)
                                     if (isActive && resolved.uri != android.net.Uri.EMPTY) {
-                                        resolvedCache[song.id.value] = PreloadedEntry(
-                                            song = resolved,
-                                            expiresAtMs = System.currentTimeMillis() + ttlForSong(resolved)
-                                        )
                                         Log.i(TAG, "PRELOAD_CONCURRENT_COMPLETED index=$idx title=\"${resolved.title}\" id=${resolved.id.value}")
                                     }
                                 } catch (e: CancellationException) {
@@ -176,12 +209,18 @@ class PreloadManager private constructor(
                 if (!isActive) break
                 val artworkUri = queue[idx].artworkUri
                 if (artworkUri != null && artworkUri != android.net.Uri.EMPTY) {
-                    val request = ImageRequest.Builder(ctx)
+                    val thumbRequest = ImageRequest.Builder(ctx)
+                        .data(artworkUri)
+                        .size(ARTWORK_THUMBNAIL_SIZE_PX, ARTWORK_THUMBNAIL_SIZE_PX)
+                        .memoryCacheKey(artworkMemoryCacheKey(artworkUri, ARTWORK_THUMBNAIL_SIZE_PX))
+                        .build()
+                    imageLoader.enqueue(thumbRequest)
+                    val carouselRequest = ImageRequest.Builder(ctx)
                         .data(artworkUri)
                         .size(ARTWORK_CAROUSEL_SIZE_PX, ARTWORK_CAROUSEL_SIZE_PX)
                         .memoryCacheKey(artworkMemoryCacheKey(artworkUri, ARTWORK_CAROUSEL_SIZE_PX))
                         .build()
-                    imageLoader.enqueue(request)
+                    imageLoader.enqueue(carouselRequest)
                     if (ArtworkPaletteExtractor.getCached(artworkUri.toString()) == null) {
                         uncachedPaletteUris.add(artworkUri)
                     }
@@ -201,9 +240,55 @@ class PreloadManager private constructor(
         return getFreshCachedEntry(song.id.value)?.song ?: song
     }
 
+    /**
+     * Resolves [song] once across concurrent callers (e.g. PreloadManager and queue resolution)
+     * so duplicate provider network lookups are eliminated.
+     */
+    suspend fun getOrResolve(song: Song): Song {
+        getFreshCachedEntry(song.id.value)?.let { return it.song }
+        return resolveCoalesced(song)
+    }
+
+    /**
+     * Awaits an already-in-flight resolution for [songId] if one exists, returning null otherwise.
+     * Lets direct playback initiation coalesce with background preloading instead of issuing
+     * duplicate provider network calls.
+     */
+    suspend fun awaitInFlightIfAny(songId: String): Song? {
+        val pending = inFlightResolutions[songId] ?: return null
+        return try {
+            pending.await().takeIf { it.uri != android.net.Uri.EMPTY }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun resolveCoalesced(song: Song): Song {
+        val key = song.id.value
+        val created = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val resolved = songResolver.resolve(song)
+                if (resolved.uri != android.net.Uri.EMPTY) {
+                    resolvedCache[key] = PreloadedEntry(
+                        song = resolved,
+                        expiresAtMs = System.currentTimeMillis() + ttlForSong(resolved)
+                    )
+                }
+                resolved
+            } finally {
+                inFlightResolutions.remove(key)
+            }
+        }
+        val active = inFlightResolutions.putIfAbsent(key, created) ?: created.also { it.start() }
+        return active.await()
+    }
+
     fun invalidate(songId: String?) {
         val clean = songId?.trim()?.takeIf { it.isNotBlank() } ?: return
         resolvedCache.remove(clean)
+        inFlightResolutions.remove(clean)?.cancel()
     }
 
     private fun getFreshCachedEntry(songId: String): PreloadedEntry? {
@@ -229,6 +314,8 @@ class PreloadManager private constructor(
     fun invalidate() {
         activePreloadJob?.cancel()
         activeArtworkPreloadJob?.cancel()
+        inFlightResolutions.values.forEach { it.cancel() }
+        inFlightResolutions.clear()
         resolvedCache.clear()
     }
 

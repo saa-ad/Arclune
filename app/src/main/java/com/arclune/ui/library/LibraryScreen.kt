@@ -197,6 +197,7 @@ fun LibraryScreen(
     }
 
     val isReducedMotion = ArcluneTheme.isReducedMotion
+    val libraryListState = rememberLazyListState()
     val loadedPlaylists = (uiState.contentState as? LibraryContentState.Loaded)?.playlists
     val displayPlaylists = remember(loadedPlaylists, livePlaylists) {
         val raw = if (!loadedPlaylists.isNullOrEmpty()) loadedPlaylists else livePlaylists
@@ -441,10 +442,15 @@ fun LibraryScreen(
                         val albumRows = remember(state.albums, albumGridColumns) {
                             state.albums.chunked(albumGridColumns)
                         }
-                        val listState = rememberLazyListState()
+                        val uniqueSongs = remember(state.songs) {
+                            state.songs.distinctBy { it.id.value }
+                        }
+                        val uniqueDownloadedSongs = remember(downloadedSongs) {
+                            downloadedSongs.distinctBy { it.id.value }
+                        }
 
                         LazyColumn(
-                            state = listState,
+                            state = libraryListState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = ArcluneTheme.spacing.large)
                         ) {
@@ -501,7 +507,7 @@ fun LibraryScreen(
                                             )
                                         }
                                         items(
-                                            items = state.songs,
+                                            items = uniqueSongs,
                                             key = { it.id.value }
                                         ) { song ->
                                             val isCurrent = currentPlayingSongId == song.id.value
@@ -632,7 +638,7 @@ fun LibraryScreen(
                                             )
                                         }
                                         items(
-                                            items = downloadedSongs,
+                                            items = uniqueDownloadedSongs,
                                             key = { "dl_${it.id.value}" }
                                         ) { song ->
                                             val isCurrent = currentPlayingSongId == song.id.value
@@ -1537,12 +1543,15 @@ private fun LibrarySortHeaderBar(
                 maxLines = 1
             )
 
+            val sortHeaderInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .sizeIn(minHeight = 48.dp)
-                    .arcluneDesktopHover()
+                    .arclunePress(interactionSource = sortHeaderInteraction, pressedScale = 0.96f)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(
+                        interactionSource = sortHeaderInteraction,
+                        indication = androidx.compose.foundation.LocalIndication.current,
                         role = Role.Button,
                         onClickLabel = if (sortExpanded) "Hide sort options" else "Show sort options",
                         onClick = {
@@ -1619,14 +1628,19 @@ private fun LibrarySortHeaderBar(
                         animationSpec = if (isReducedMotion) snap() else tween(150, easing = EaseOutCubic),
                         label = "sortChipBorder"
                     )
+                    val chipInteraction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .sizeIn(minHeight = 48.dp)
-                            .arcluneDesktopHover()
+                            .arclunePress(interactionSource = chipInteraction, pressedScale = 0.96f)
                             .clip(chipShape)
                             .background(chipBg)
                             .border(1.dp, chipBorder, chipShape)
-                            .clickable(role = Role.RadioButton) {
+                            .clickable(
+                                interactionSource = chipInteraction,
+                                indication = androidx.compose.foundation.LocalIndication.current,
+                                role = Role.RadioButton
+                            ) {
                                 ArcluneHaptics.click(haptic)
                                 onSelectSort(option)
                                 sortExpanded = false

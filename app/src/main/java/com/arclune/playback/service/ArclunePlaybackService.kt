@@ -61,6 +61,7 @@ class ArclunePlaybackService : MediaSessionService() {
     @Inject lateinit var settingsRepository: com.arclune.domain.repository.SettingsRepository
     @Inject lateinit var queueManager: com.arclune.playback.queue.QueueManager
     @Inject lateinit var ytmStreamResolver: com.arclune.data.discovery.ytm.YouTubeMusicStreamResolver
+    @Inject lateinit var streamCacheManager: com.arclune.playback.cache.PlaybackStreamCacheManager
 
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
@@ -71,7 +72,90 @@ class ArclunePlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sessionMonitorJob: Job? = null
     private var widgetRefreshJob: Job? = null
+    private var crossfadeJob: Job? = null
     @Volatile private var isVisualizerEnabledPref: Boolean = true
+    @Volatile private var crossfadeDurationMsPref: Int = 0
+    @Volatile private var fadeOutStartedForMediaId: String? = null
+
+    private fun cancelCrossfadeAndRestoreVolume() {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        fadeOutStartedForMediaId = null
+        player?.let { if (it.volume != 1.0f) it.volume = 1.0f }
+    }
+
+    /**
+     * Lightweight single-engine audio fade transition driven by `crossfadeDurationMs`.
+     * Preserves AGENTS.md single-ExoPlayer invariant (zero second player, zero duplicated audio,
+     * zero queue mutation). Immediately cancels and restores 1.0f volume on pause, seek, manual
+     * skip, error, or destroy.
+     */
+    private fun startFadeInIfAppropriate() {
+        val activePlayer = player ?: return
+        val fadeInMs = (crossfadeDurationMsPref / 2).coerceIn(0, 800)
+        if (fadeInMs <= 0) {
+            cancelCrossfadeAndRestoreVolume()
+            return
+        }
+        crossfadeJob?.cancel()
+        fadeOutStartedForMediaId = null
+        crossfadeJob = serviceScope.launch {
+            val steps = 12
+            val stepDelay = (fadeInMs / steps).toLong().coerceAtLeast(16L)
+            activePlayer.volume = 0.08f
+            for (i in 1..steps) {
+                if (!isActive || !activePlayer.isPlaying) {
+                    activePlayer.volume = 1.0f
+                    return@launch
+                }
+                activePlayer.volume = (0.08f + (0.92f * i / steps)).coerceIn(0f, 1.0f)
+                delay(stepDelay)
+            }
+            activePlayer.volume = 1.0f
+        }
+    }
+
+    private fun scheduleOutgoingFadeMonitor() {
+        val activePlayer = player ?: return
+        val fadeOutMs = (crossfadeDurationMsPref / 2).coerceIn(0, 1200)
+        if (fadeOutMs <= 0 || !activePlayer.isPlaying) return
+        if (crossfadeJob?.isActive == true) return
+        crossfadeJob = serviceScope.launch {
+            while (isActive && activePlayer.isPlaying) {
+                val duration = activePlayer.duration
+                val position = activePlayer.currentPosition
+                val mediaId = activePlayer.currentMediaItem?.mediaId
+                val canFadeOut = fadeOutMs > 0 &&
+                    activePlayer.hasNextMediaItem() &&
+                    activePlayer.repeatMode != Player.REPEAT_MODE_ONE &&
+                    duration > fadeOutMs * 4L &&
+                    position > 0L &&
+                    mediaId != null &&
+                    fadeOutStartedForMediaId != mediaId
+                if (canFadeOut) {
+                    val remaining = duration - position
+                    if (remaining <= fadeOutMs) {
+                        fadeOutStartedForMediaId = mediaId
+                        val steps = 12
+                        val stepDelay = (remaining / steps).coerceAtLeast(16L)
+                        for (i in 1..steps) {
+                            if (!isActive || !activePlayer.isPlaying || activePlayer.currentMediaItem?.mediaId != mediaId) {
+                                activePlayer.volume = 1.0f
+                                return@launch
+                            }
+                            activePlayer.volume = (1.0f - (0.92f * i / steps)).coerceIn(0.08f, 1.0f)
+                            delay(stepDelay)
+                        }
+                        return@launch
+                    }
+                    delay(((remaining - fadeOutMs) / 2L).coerceIn(100L, 1_000L))
+                } else {
+                    delay(400L)
+                }
+            }
+            activePlayer.volume = 1.0f
+        }
+    }
 
     private fun updateWidgets() {
         val mediaId = player?.currentMediaItem?.mediaId
@@ -127,8 +211,10 @@ class ArclunePlaybackService : MediaSessionService() {
             scheduleWidgetPcmFollowUp(isPlaying)
             if (isPlaying) {
                 startSessionIdMonitor()
+                scheduleOutgoingFadeMonitor()
             } else {
                 stopSessionIdMonitor()
+                cancelCrossfadeAndRestoreVolume()
             }
         }
 
@@ -141,10 +227,10 @@ class ArclunePlaybackService : MediaSessionService() {
                 scheduleWidgetPcmFollowUp(true)
             }
 
-            // Non-overlapping gapless playback: maintain full volume steadily across transitions
-            val activePlayer = player
-            if (activePlayer != null) {
-                activePlayer.volume = 1.0f
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && crossfadeDurationMsPref > 0) {
+                startFadeInIfAppropriate()
+            } else {
+                cancelCrossfadeAndRestoreVolume()
             }
         }
 
@@ -156,15 +242,18 @@ class ArclunePlaybackService : MediaSessionService() {
             // Seeks must discard stale PCM history so the spectrogram/waveform
             // never display pre-seek audio as though it belongs to the new position.
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                cancelCrossfadeAndRestoreVolume()
                 visualizerController.onSeek()
                 updateWidgets()
                 if (player?.isPlaying == true) {
                     scheduleWidgetPcmFollowUp(true)
+                    scheduleOutgoingFadeMonitor()
                 }
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            cancelCrossfadeAndRestoreVolume()
             logPlaybackFailure("Player.Listener", error)
         }
     }
@@ -244,6 +333,16 @@ class ArclunePlaybackService : MediaSessionService() {
             .setCache(streamCache)
             .setUpstreamDataSourceFactory(upstreamDefaultFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        streamCacheManager.attach(streamCache, cacheFactory)
+        streamCacheManager.attachYtmPrefetchResolver { uri ->
+            val videoId = ytmStreamResolver.parseVideoId(uri) ?: return@attachYtmPrefetchResolver null
+            val resolved = ytmStreamResolver.resolveBlocking(videoId) ?: return@attachYtmPrefetchResolver null
+            com.arclune.playback.cache.PlaybackStreamCacheManager.ResolvedStreamTarget(
+                uri = android.net.Uri.parse(resolved.url),
+                cacheKey = "ytm:$videoId",
+                headers = mapOf("User-Agent" to resolved.userAgent)
+            )
+        }
         val resolvingFactory = ResolvingDataSource.Factory(cacheFactory) { dataSpec ->
             val scheme = dataSpec.uri.scheme?.lowercase()
             if (scheme == "file" || scheme == "content") {
@@ -380,6 +479,21 @@ class ArclunePlaybackService : MediaSessionService() {
                     }
             } catch (_: Exception) {}
         }
+
+        serviceScope.launch {
+            try {
+                settingsRepository.crossfadeDurationMs
+                    .distinctUntilChanged()
+                    .collect { durationMs ->
+                        crossfadeDurationMsPref = durationMs.coerceIn(0, 5000)
+                        if (crossfadeDurationMsPref == 0) {
+                            cancelCrossfadeAndRestoreVolume()
+                        } else if (player?.isPlaying == true) {
+                            scheduleOutgoingFadeMonitor()
+                        }
+                    }
+            } catch (_: Exception) {}
+        }
     }
 
     /**
@@ -475,6 +589,8 @@ class ArclunePlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         Log.d(TAG, "onDestroy")
+        cancelCrossfadeAndRestoreVolume()
+        streamCacheManager.detachYtmPrefetchResolver()
         widgetRefreshJob?.cancel()
         widgetRefreshJob = null
         visualizerController.release()
@@ -510,6 +626,7 @@ class ArclunePlaybackService : MediaSessionService() {
             Log.e(TAG, "Failed to release media session", e)
         }
         try {
+            playbackCache?.let { streamCacheManager.detach(it) }
             playbackCache?.release()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to release playback stream cache", e)

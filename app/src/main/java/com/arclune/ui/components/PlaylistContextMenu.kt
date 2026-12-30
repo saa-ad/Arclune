@@ -111,16 +111,16 @@ fun PlaylistContextMenuDialog(
                         }
                     )
                 }
-                PlaylistContextRow(
-                    icon = Icons.Outlined.Delete,
-                    label = "Delete",
-                    destructive = true,
-                    onClick = {
-                        onDelete()
-                        dismiss()
-                    }
-                )
             }
+            PlaylistContextRow(
+                icon = Icons.Outlined.Delete,
+                label = "Delete",
+                destructive = true,
+                onClick = {
+                    onDelete()
+                    dismiss()
+                }
+            )
             Spacer(modifier = Modifier.size(8.dp))
         }
     }
