@@ -82,6 +82,44 @@ class QueueManager @Inject constructor() {
         _queueFlow.value = shuffleCycleManager.currentQueue
     }
 
+    /**
+     * Appends songs not already present in the queue (matched by canonical mediaId or
+     * provider identity) without disturbing the currently playing song or index.
+     * Returns the newly appended songs in order.
+     */
+    fun appendUniqueSongs(songs: List<Song>): List<Song> = synchronized(lock) {
+        if (songs.isEmpty()) return emptyList()
+        val added = shuffleCycleManager.appendUniqueSongs(songs)
+        if (added.isNotEmpty()) {
+            _queueFlow.value = shuffleCycleManager.currentQueue
+        }
+        added
+    }
+
+    /**
+     * Replaces an existing song matched by [expectedMediaId] (typically a preview → full upgrade)
+     * while preserving queue ordering, shuffle cycle, and [currentIndex].
+     */
+    fun replaceSongByMediaId(expectedMediaId: String, replacement: Song): Boolean = synchronized(lock) {
+        val replaced = shuffleCycleManager.replaceSongByMediaId(expectedMediaId, replacement)
+        if (replaced) {
+            _queueFlow.value = shuffleCycleManager.currentQueue
+        }
+        replaced
+    }
+
+    /**
+     * Updates the unshuffled queue order to match [newOrder] (e.g., after persisting a playlist
+     * reorder) while keeping [activeMediaId] as the current item when present.
+     */
+    fun replaceOrderPreservingActive(newOrder: List<Song>, activeMediaId: String?): Boolean = synchronized(lock) {
+        val updated = shuffleCycleManager.replaceOrderPreservingActive(newOrder, activeMediaId)
+        if (updated) {
+            _queueFlow.value = shuffleCycleManager.currentQueue
+        }
+        updated
+    }
+
     fun removeAt(index: Int): Song? = synchronized(lock) {
         val removed = shuffleCycleManager.removeAt(index)
         _queueFlow.value = shuffleCycleManager.currentQueue
@@ -95,14 +133,22 @@ class QueueManager @Inject constructor() {
     }
 
     fun getNextSong(repeatMode: RepeatMode): Song? = synchronized(lock) {
+        val before = shuffleCycleManager.currentQueue
         val nextSong = shuffleCycleManager.next(repeatMode)
-        _queueFlow.value = shuffleCycleManager.currentQueue
+        val after = shuffleCycleManager.currentQueue
+        if (before != after) {
+            _queueFlow.value = after
+        }
         nextSong
     }
 
     fun getPreviousSong(currentPositionMs: Long, repeatMode: RepeatMode): Song? = synchronized(lock) {
+        val before = shuffleCycleManager.currentQueue
         val prevSong = shuffleCycleManager.previous(currentPositionMs, repeatMode)
-        _queueFlow.value = shuffleCycleManager.currentQueue
+        val after = shuffleCycleManager.currentQueue
+        if (before != after) {
+            _queueFlow.value = after
+        }
         prevSong
     }
 

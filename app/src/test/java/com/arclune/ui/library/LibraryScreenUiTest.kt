@@ -43,6 +43,7 @@ import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.playback.PlaybackController
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.theme.ArcluneTheme
 import com.google.common.truth.Truth.assertThat
@@ -76,7 +77,7 @@ import kotlin.math.abs
 class LibraryScreenUiTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
-    private val dummyUri: Uri = Mockito.mock(Uri::class.java)
+    private val dummyUri: Uri = Uri.parse("file:///test/library_song.mp3")
 
     private lateinit var context: Context
     private lateinit var fakeMusicRepo: FakeMusicRepository
@@ -257,39 +258,46 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false,
-                        onNavigateToSearch = { openedSearch = true },
-                        onNavigateToFavorites = { openedFavorites = true },
-                        onNavigateToPlaylists = { openedPlaylists = true },
-                        onNavigateToPlaylistDetail = { openedPlaylistDetailId = it }
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false,
+                            onNavigateToSearch = { openedSearch = true },
+                            onNavigateToFavorites = { openedFavorites = true },
+                            onNavigateToPlaylists = { openedPlaylists = true },
+                            onNavigateToPlaylistDetail = { openedPlaylistDetailId = it }
+                        )
+                    }
                 }
+            ) { pump ->
+                assertThat(activity.allNodes().any { it.hasText("2 saved items") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("1 playlist") }).isTrue()
+
+                activity.clickNodeWithText("Bookmarks")
+                pump()
+                assertThat(openedFavorites).isTrue()
+
+                activity.clickNodeWithText("1 playlist")
+                pump()
+                assertThat(openedPlaylists).isTrue()
+
+                openedPlaylists = false
+                activity.clickNodeWithText("See All")
+                pump()
+                assertThat(openedPlaylists).isTrue()
+
+                activity.clickNodeWithText("Late Night")
+                pump()
+                assertThat(openedPlaylistDetailId).isEqualTo(42L)
+
+                activity.clickNodeWithContentDescription("Search Library")
+                pump()
+                assertThat(openedSearch).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            assertThat(activity.allNodes().any { it.hasText("2 saved items") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("1 playlist") }).isTrue()
-
-            activity.clickNodeWithText("Bookmarks")
-            assertThat(openedFavorites).isTrue()
-
-            activity.clickNodeWithText("1 playlist")
-            assertThat(openedPlaylists).isTrue()
-
-            openedPlaylists = false
-            activity.clickNodeWithText("See All")
-            assertThat(openedPlaylists).isTrue()
-
-            activity.clickNodeWithText("Late Night")
-            assertThat(openedPlaylistDetailId).isEqualTo(42L)
-
-            activity.clickNodeWithContentDescription("Search Library")
-            assertThat(openedSearch).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -306,54 +314,57 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = "2",
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = "2",
+                            isPlaying = false
+                        )
+                    }
                 }
-            }
-            shadowOf(Looper.getMainLooper()).idle()
+            ) { pump ->
+                // Root-level Play / Shuffle pills are removed; primary action is tapping a song
+                assertThat(activity.allNodes().any { it.hasExactText("Play") }).isFalse()
+                assertThat(activity.allNodes().any { it.hasExactText("Shuffle") }).isFalse()
+                assertThat(activity.allNodes().any { it.hasExactText("2 tracks") }).isTrue()
 
-            // Root-level Play / Shuffle pills are removed; primary action is tapping a song
-            assertThat(activity.allNodes().any { it.hasExactText("Play") }).isFalse()
-            assertThat(activity.allNodes().any { it.hasExactText("Shuffle") }).isFalse()
-            assertThat(activity.allNodes().any { it.hasExactText("2 tracks") }).isTrue()
+                // Tapping song row plays contextual sorted Songs queue at clicked index
+                activity.clickNodeWithText("Alpha")
+                pump()
+                assertThat(fakePlayback.lastPlayedQueue.map { it.id.value }).containsExactly("1", "2").inOrder()
+                assertThat(fakePlayback.lastStartIndex).isEqualTo(0)
 
-            // Tapping song row plays contextual sorted Songs queue at clicked index
-            activity.clickNodeWithText("Alpha")
-            assertThat(fakePlayback.lastPlayedQueue.map { it.id.value }).containsExactly("1", "2").inOrder()
-            assertThat(fakePlayback.lastStartIndex).isEqualTo(0)
+                // Sort trigger exists and is clickable; ViewModel sort option updates visible label
+                assertThat(activity.findClickableNodeContainingText("Sort: Title")).isNotNull()
+                vm.setSortOption(SongSortOption.ARTIST)
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Sort: Artist") }).isTrue()
 
-            // Sort trigger exists and is clickable; ViewModel sort option updates visible label
-            assertThat(activity.findClickableNodeContainingText("Sort: Title")).isNotNull()
-            vm.setSortOption(SongSortOption.ARTIST)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Sort: Artist") }).isTrue()
+                // Paused active row retains Selected semantics
+                assertThat(
+                    activity.allNodes().any {
+                        it.config.getOrNull(SemanticsProperties.StateDescription) == "Selected"
+                    }
+                ).isTrue()
 
-            // Paused active row retains Selected semantics
-            assertThat(
-                activity.allNodes().any {
-                    it.config.getOrNull(SemanticsProperties.StateDescription) == "Selected"
+                // MoreVert overflow and row long-press semantics remain intact
+                val moreNode = activity.findNodeByContentDescription("More options for Alpha")
+                assertThat(moreNode).isNotNull()
+
+                val songZetaNode = activity.allNodes().firstOrNull { node ->
+                    node.findAllNodes().any { it.hasText("Zeta") } &&
+                        node.config.getOrNull(SemanticsActions.OnLongClick) != null
                 }
-            ).isTrue()
+                assertThat(songZetaNode).isNotNull()
 
-            // MoreVert overflow and row long-press semantics remain intact
-            val moreNode = activity.findNodeByContentDescription("More options for Alpha")
-            assertThat(moreNode).isNotNull()
-
-            val songZetaNode = activity.allNodes().firstOrNull { node ->
-                node.findAllNodes().any { it.hasText("Zeta") } &&
-                    node.config.getOrNull(SemanticsActions.OnLongClick) != null
+                // Touch height >= 48dp verified on Filter chip
+                val density = activity.resources.displayMetrics.density
+                val songsChip = activity.findNodeByContentDescription("Songs, 2")!!
+                assertThat(songsChip.boundsInRoot.height / density).isAtLeast(48f)
             }
-            assertThat(songZetaNode).isNotNull()
-
-            // Touch height >= 48dp verified on Filter chip
-            val density = activity.resources.displayMetrics.density
-            val songsChip = activity.findNodeByContentDescription("Songs, 2")!!
-            assertThat(songsChip.boundsInRoot.height / density).isAtLeast(48f)
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -363,7 +374,7 @@ class LibraryScreenUiTest {
     @Test
     fun quickPlaylistRail_longPressOpensSharedContextMenu_forUserAndCuratedPlaylists() {
         val userPlaylist = Playlist(id = 42L, name = "Late Night", songCount = 7, isCurated = false)
-        val curatedPlaylist = Playlist(id = -101L, name = "Dil Se, For You", songCount = 5, isCurated = true)
+        val curatedPlaylist = Playlist(id = -102L, name = "Somewhere Between", songCount = 5, isCurated = true)
         fakeMusicRepo.songsFlow.value = listOf(makeSong("1", "Aurora", "Kiasmos", "Blurred"))
         fakeMusicRepo.playlistsFlow.value = listOf(userPlaylist, curatedPlaylist)
         val vm = createViewModel()
@@ -372,58 +383,64 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false,
-                        onNavigateToPlaylistDetail = { openedPlaylistId = it }
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false,
+                            onNavigateToPlaylistDetail = { openedPlaylistId = it }
+                        )
+                    }
                 }
+            ) { pump ->
+                // Long-pressing user playlist opens shared context menu with full management options
+                val userCard = activity.findLongClickableNodeContainingText("Late Night")
+                assertThat(userCard).isNotNull()
+                userCard!!.config[SemanticsActions.OnLongClick].action?.invoke()
+                pump()
+
+                val userMenuNodes = RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
+                assertThat(userMenuNodes.any { it.hasExactText("Open Playlist") }).isTrue()
+                assertThat(userMenuNodes.any { it.hasExactText("Rename") }).isTrue()
+                assertThat(userMenuNodes.any { it.hasExactText("Change cover") }).isTrue()
+                assertThat(userMenuNodes.any { it.hasExactText("Delete") }).isTrue()
+
+                // Selecting Open Playlist navigates cleanly to PlaylistDetail
+                clickWindowNodeWithExactText(activity, "Open Playlist")
+                pump()
+                assertThat(openedPlaylistId).isEqualTo(42L)
+
+                // Long-press again -> Delete -> confirm removes playlist via DeletePlaylistUseCase
+                activity.findLongClickableNodeContainingText("Late Night")!!
+                    .config[SemanticsActions.OnLongClick].action?.invoke()
+                pump()
+                clickWindowNodeWithExactText(activity, "Delete")
+                pump()
+                val deleteNodes = RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
+                assertThat(deleteNodes.any { it.hasText("Delete playlist?") }).isTrue()
+                clickWindowNodeWithExactText(activity, "Delete")
+                pump()
+                assertThat(fakeMusicRepo.deletedPlaylistIds).containsExactly(42L)
+
+                // Long-pressing curated playlist hides Rename / Change cover, keeps Delete (curated parity), and opens detail
+                val curatedCard = activity.findLongClickableNodeContainingText("Somewhere Between")
+                assertThat(curatedCard).isNotNull()
+                curatedCard!!.config[SemanticsActions.OnLongClick].action?.invoke()
+                pump()
+
+                val curatedMenuNodes = RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
+                assertThat(curatedMenuNodes.any { it.hasExactText("Open Playlist") }).isTrue()
+                assertThat(curatedMenuNodes.any { it.hasExactText("Rename") }).isFalse()
+                assertThat(curatedMenuNodes.any { it.hasExactText("Change cover") }).isFalse()
+                assertThat(curatedMenuNodes.any { it.hasExactText("Delete") }).isTrue()
+
+                clickWindowNodeWithExactText(activity, "Open Playlist")
+                pump()
+                assertThat(openedPlaylistId).isEqualTo(-102L)
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            // Long-pressing user playlist opens shared context menu with full management options
-            val userCard = activity.findLongClickableNodeContainingText("Late Night")
-            assertThat(userCard).isNotNull()
-            userCard!!.config[SemanticsActions.OnLongClick].action?.invoke()
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val userMenuNodes = allWindowSemanticsNodes()
-            assertThat(userMenuNodes.any { it.hasExactText("Open Playlist") }).isTrue()
-            assertThat(userMenuNodes.any { it.hasExactText("Rename") }).isTrue()
-            assertThat(userMenuNodes.any { it.hasExactText("Change cover") }).isTrue()
-            assertThat(userMenuNodes.any { it.hasExactText("Delete") }).isTrue()
-
-            // Selecting Open Playlist navigates cleanly to PlaylistDetail
-            clickWindowNodeWithExactText("Open Playlist")
-            assertThat(openedPlaylistId).isEqualTo(42L)
-
-            // Long-press again -> Delete -> confirm removes playlist via DeletePlaylistUseCase
-            activity.findLongClickableNodeContainingText("Late Night")!!
-                .config[SemanticsActions.OnLongClick].action?.invoke()
-            shadowOf(Looper.getMainLooper()).idle()
-            clickWindowNodeWithExactText("Delete")
-            val deleteNodes = allWindowSemanticsNodes()
-            assertThat(deleteNodes.any { it.hasText("Delete playlist?") }).isTrue()
-            clickWindowNodeWithExactText("Delete")
-            assertThat(fakeMusicRepo.deletedPlaylistIds).containsExactly(42L)
-
-            // Long-pressing curated playlist hides Rename / Change cover / Delete and still opens detail
-            val curatedCard = activity.findLongClickableNodeContainingText("Dil Se, For You")
-            assertThat(curatedCard).isNotNull()
-            curatedCard!!.config[SemanticsActions.OnLongClick].action?.invoke()
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val curatedMenuNodes = allWindowSemanticsNodes()
-            assertThat(curatedMenuNodes.any { it.hasExactText("Open Playlist") }).isTrue()
-            assertThat(curatedMenuNodes.any { it.hasExactText("Rename") }).isFalse()
-            assertThat(curatedMenuNodes.any { it.hasExactText("Change cover") }).isFalse()
-            assertThat(curatedMenuNodes.any { it.hasExactText("Delete") }).isFalse()
-
-            clickWindowNodeWithExactText("Open Playlist")
-            assertThat(openedPlaylistId).isEqualTo(-101L)
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -444,42 +461,48 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false,
-                        onNavigateToAlbumDetail = { navigatedAlbums.add(it) },
-                        onNavigateToArtistDetail = { navigatedArtists.add(it) }
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false,
+                            onNavigateToAlbumDetail = { navigatedAlbums.add(it) },
+                            onNavigateToArtistDetail = { navigatedArtists.add(it) }
+                        )
+                    }
                 }
+            ) { pump ->
+                // Switch to Albums via chip -> identical-title albums from distinct artists appear separately
+                activity.clickNodeWithContentDescription("Albums, 3")
+                pump()
+                assertThat(vm.uiState.value.selectedTab).isEqualTo(LibraryTab.ALBUMS)
+                assertThat(activity.allNodes().any { it.hasText("Queen") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Journey") }).isTrue()
+
+                // Tapping an album card navigates directly with canonical album ID; no preview sheet opens
+                activity.clickNodeWithText("Journey")
+                pump()
+                assertThat(navigatedAlbums).containsExactly(LocalMusicSource.canonicalAlbumId(c1).value)
+                assertThat(activity.findNodeByContentDescription("Close album preview")).isNull()
+                assertThat(activity.allNodes().any { it.hasText("Separate Ways") }).isFalse()
+
+                // Switch to Artists via chip -> artist rows appear with track/album summary
+                activity.clickNodeWithContentDescription("Artists, 2")
+                pump()
+                assertThat(vm.uiState.value.selectedTab).isEqualTo(LibraryTab.ARTISTS)
+                assertThat(activity.allNodes().any { it.hasText("Queen") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("3 tracks • 2 albums") }).isTrue()
+
+                // Tapping an artist row navigates directly with canonical artist ID; no preview sheet opens
+                activity.clickNodeWithText("Queen")
+                pump()
+                assertThat(navigatedArtists).containsExactly(LocalMusicSource.canonicalArtistId("Queen").value)
+                assertThat(activity.findNodeByContentDescription("Close artist preview")).isNull()
+                assertThat(activity.allNodes().any { it.hasText("News Track") }).isFalse()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            // Switch to Albums via chip -> identical-title albums from distinct artists appear separately
-            activity.clickNodeWithContentDescription("Albums, 3")
-            assertThat(vm.uiState.value.selectedTab).isEqualTo(LibraryTab.ALBUMS)
-            assertThat(activity.allNodes().any { it.hasText("Queen") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Journey") }).isTrue()
-
-            // Tapping an album card navigates directly with canonical album ID; no preview sheet opens
-            activity.clickNodeWithText("Journey")
-            assertThat(navigatedAlbums).containsExactly(LocalMusicSource.canonicalAlbumId(c1).value)
-            assertThat(activity.findNodeByContentDescription("Close album preview")).isNull()
-            assertThat(activity.allNodes().any { it.hasText("Separate Ways") }).isFalse()
-
-            // Switch to Artists via chip -> artist rows appear with track/album summary
-            activity.clickNodeWithContentDescription("Artists, 2")
-            assertThat(vm.uiState.value.selectedTab).isEqualTo(LibraryTab.ARTISTS)
-            assertThat(activity.allNodes().any { it.hasText("Queen") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("3 tracks • 2 albums") }).isTrue()
-
-            // Tapping an artist row navigates directly with canonical artist ID; no preview sheet opens
-            activity.clickNodeWithText("Queen")
-            assertThat(navigatedArtists).containsExactly(LocalMusicSource.canonicalArtistId("Queen").value)
-            assertThat(activity.findNodeByContentDescription("Close artist preview")).isNull()
-            assertThat(activity.allNodes().any { it.hasText("News Track") }).isFalse()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -507,43 +530,48 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false,
-                        onNavigateToDownloads = { openedDownloadsManager = true }
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false,
+                            onNavigateToDownloads = { openedDownloadsManager = true }
+                        )
+                    }
                 }
+            ) { pump ->
+                activity.clickNodeWithContentDescription("Downloads, 0")
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Download Manager") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("1 downloading") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("No offline downloads yet") }).isTrue()
+
+                activity.clickNodeWithText("Download Manager")
+                pump()
+                assertThat(openedDownloadsManager).isTrue()
+
+                val downloaded = makeSong(
+                    id = "download_7",
+                    title = "Offline Hit",
+                    artist = "Artist",
+                    album = "Album",
+                    source = SongSource.ARCLUNE_DOWNLOAD
+                )
+                fakeMusicRepo.songsFlow.value = listOf(local, downloaded)
+                pump()
+                assertThat(activity.allNodes().any { it.hasExactText("Play") }).isFalse()
+                assertThat(activity.allNodes().any { it.hasExactText("Shuffle") }).isFalse()
+                assertThat(activity.allNodes().any { it.hasText("1 track") }).isTrue()
+                assertThat(activity.findClickableNodeContainingText("Sort: Title")).isNotNull()
+                assertThat(activity.allNodes().any { it.hasText("Offline Hit") }).isTrue()
+
+                activity.clickNodeWithText("Offline Hit")
+                pump()
+                assertThat(fakePlayback.lastPlayedQueue.map { it.id.value }).containsExactly("download_7")
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            activity.clickNodeWithContentDescription("Downloads, 0")
-            assertThat(activity.allNodes().any { it.hasText("Download Manager") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("1 downloading") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("No offline downloads yet") }).isTrue()
-
-            activity.clickNodeWithText("Download Manager")
-            assertThat(openedDownloadsManager).isTrue()
-
-            val downloaded = makeSong(
-                id = "download_7",
-                title = "Offline Hit",
-                artist = "Artist",
-                album = "Album",
-                source = SongSource.ARCLUNE_DOWNLOAD
-            )
-            fakeMusicRepo.songsFlow.value = listOf(local, downloaded)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasExactText("Play") }).isFalse()
-            assertThat(activity.allNodes().any { it.hasExactText("Shuffle") }).isFalse()
-            assertThat(activity.allNodes().any { it.hasText("1 track") }).isTrue()
-            assertThat(activity.findClickableNodeContainingText("Sort: Title")).isNotNull()
-            assertThat(activity.allNodes().any { it.hasText("Offline Hit") }).isTrue()
-
-            activity.clickNodeWithText("Offline Hit")
-            assertThat(fakePlayback.lastPlayedQueue.map { it.id.value }).containsExactly("download_7")
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -557,35 +585,38 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(viewModel = loadingVm, currentPlayingSongId = null, isPlaying = false)
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(viewModel = loadingVm, currentPlayingSongId = null, isPlaying = false)
+                    }
                 }
+            ) { pump ->
+                assertThat(activity.findNodeByContentDescription("Loading songs")).isNotNull()
+
+                fakeMusicRepo.delaySongs = false
+                fakeMusicRepo.songsFlow.value = emptyList()
+                fakeMusicRepo.playlistsFlow.value = listOf(
+                    Playlist(id = 10L, name = "Saved Mix", songCount = 3)
+                )
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("No music found on device") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Saved Mix") }).isTrue()
+
+                fakeMusicRepo.failSongs = true
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Unable to load library") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Disk read failure") }).isTrue()
+
+                grantAudioPermission(false)
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Audio Permission Required") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Grant Access") }).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.findNodeByContentDescription("Loading songs")).isNotNull()
-
-            fakeMusicRepo.delaySongs = false
-            fakeMusicRepo.songsFlow.value = emptyList()
-            fakeMusicRepo.playlistsFlow.value = listOf(
-                Playlist(id = 10L, name = "Saved Mix", songCount = 3)
-            )
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("No music found on device") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Saved Mix") }).isTrue()
-
-            fakeMusicRepo.failSongs = true
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Unable to load library") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Disk read failure") }).isTrue()
-
-            grantAudioPermission(false)
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Audio Permission Required") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Grant Access") }).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -645,50 +676,57 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                widthPx = 1080,
+                heightPx = 1200,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+                    }
                 }
+            ) { pump ->
+                val initialNodes = activity.allNodes(height = 1200)
+
+                val headerNode = initialNodes.first { it.hasExactText("Library") }
+                val favoritesNode = initialNodes.first { it.hasExactText("Bookmarks") }
+                val filterNode = initialNodes.first { it.hasText("Songs · 30") }
+                val firstSongNode = initialNodes.first { it.hasExactText("Track 1") }
+
+                // Preserve original section ordering: Header -> Hub -> Filter Row -> Content
+                assertThat(headerNode.boundsInRoot.top).isLessThan(favoritesNode.boundsInRoot.top)
+                assertThat(favoritesNode.boundsInRoot.top).isLessThan(filterNode.boundsInRoot.top)
+                assertThat(filterNode.boundsInRoot.top).isLessThan(firstSongNode.boundsInRoot.top)
+
+                // Scroll down to later tracks
+                val scrollableNode = initialNodes.first {
+                    it.config.contains(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex)
+                }
+                scrollableNode.config[androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex]
+                    .action?.invoke(20)
+                pump()
+
+                val scrolledNodes = activity.allNodes(height = 1200)
+                assertThat(scrolledNodes.any { it.hasExactText("Library") }).isFalse()
+                assertThat(scrolledNodes.any { it.hasExactText("Bookmarks") }).isFalse()
+                assertThat(scrolledNodes.any { it.hasText("Songs · 30") }).isFalse()
+                // Track titles sort lexicographically ("Track 1", "Track 10".."Track 19", "Track 2", "Track 20".."Track 24"),
+                // so LazyColumn index 20 (after header/hub/filter/sort items) lands on "Track 24".
+                assertThat(scrolledNodes.any { it.hasExactText("Track 24") }).isTrue()
+
+                // Scroll back to top and verify header, hub, and filter row are restored
+                val scrolledListNode = scrolledNodes.first {
+                    it.config.contains(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex)
+                }
+                scrolledListNode.config[androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex]
+                    .action?.invoke(0)
+                pump()
+
+                val restoredNodes = activity.allNodes(height = 1200)
+                assertThat(restoredNodes.any { it.hasExactText("Library") }).isTrue()
+                assertThat(restoredNodes.any { it.hasExactText("Bookmarks") }).isTrue()
+                assertThat(restoredNodes.any { it.hasText("Songs · 30") }).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-            val initialNodes = activity.allNodes()
-
-            val headerNode = initialNodes.first { it.hasExactText("Library") }
-            val favoritesNode = initialNodes.first { it.hasExactText("Bookmarks") }
-            val filterNode = initialNodes.first { it.hasText("Songs · 30") }
-            val firstSongNode = initialNodes.first { it.hasExactText("Track 1") }
-
-            // Preserve original section ordering: Header -> Hub -> Filter Row -> Content
-            assertThat(headerNode.boundsInRoot.top).isLessThan(favoritesNode.boundsInRoot.top)
-            assertThat(favoritesNode.boundsInRoot.top).isLessThan(filterNode.boundsInRoot.top)
-            assertThat(filterNode.boundsInRoot.top).isLessThan(firstSongNode.boundsInRoot.top)
-
-            // Scroll down to later tracks
-            val scrollableNode = initialNodes.first {
-                it.config.contains(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex)
-            }
-            scrollableNode.config[androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex]
-                .action?.invoke(20)
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val scrolledNodes = activity.allNodes()
-            assertThat(scrolledNodes.any { it.hasExactText("Library") }).isFalse()
-            assertThat(scrolledNodes.any { it.hasExactText("Bookmarks") }).isFalse()
-            assertThat(scrolledNodes.any { it.hasText("Songs · 30") }).isFalse()
-            assertThat(scrolledNodes.any { it.hasExactText("Track 20") }).isTrue()
-
-            // Scroll back to top and verify header, hub, and filter row are restored
-            val scrolledListNode = scrolledNodes.first {
-                it.config.contains(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex)
-            }
-            scrolledListNode.config[androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex]
-                .action?.invoke(0)
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val restoredNodes = activity.allNodes()
-            assertThat(restoredNodes.any { it.hasExactText("Library") }).isTrue()
-            assertThat(restoredNodes.any { it.hasExactText("Bookmarks") }).isTrue()
-            assertThat(restoredNodes.any { it.hasText("Songs · 30") }).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -777,9 +815,9 @@ class LibraryScreenUiTest {
         return roots.flatMap { it.semanticsOwner.rootSemanticsNode.findAllNodes() }
     }
 
-    private fun clickWindowNodeWithExactText(text: String) {
+    private fun clickWindowNodeWithExactText(activity: ComponentActivity, text: String) {
         val target = checkNotNull(
-            allWindowSemanticsNodes().lastOrNull { node ->
+            RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).lastOrNull { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     node.findAllNodes().any { it.hasExactText(text) }
             }
@@ -842,26 +880,30 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+                    }
                 }
+            ) { pump ->
+                // Inline options are collapsed initially
+                assertThat(activity.allNodes().any { it.hasExactText("Duration") }).isFalse()
+
+                // Tapping Sort trigger expands options inline instead of opening a floating menu
+                activity.clickNodeWithText("Sort: Title")
+                pump()
+                assertThat(activity.allNodes().any { it.hasExactText("Duration") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasExactText("Recently Added") }).isTrue()
+
+                // Tapping Duration updates sort option and collapses inline panel
+                activity.clickNodeWithExactText("Duration")
+                pump()
+                assertThat(vm.uiState.value.sortOption).isEqualTo(SongSortOption.DURATION)
+                assertThat(activity.allNodes().any { it.hasText("Sort: Duration") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasExactText("Recently Added") }).isFalse()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            // Inline options are collapsed initially
-            assertThat(activity.allNodes().any { it.hasExactText("Duration") }).isFalse()
-
-            // Tapping Sort trigger expands options inline instead of opening a floating menu
-            activity.clickNodeWithText("Sort: Title")
-            assertThat(activity.allNodes().any { it.hasExactText("Duration") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasExactText("Recently Added") }).isTrue()
-
-            // Tapping Duration updates sort option and collapses inline panel
-            activity.clickNodeWithExactText("Duration")
-            assertThat(vm.uiState.value.sortOption).isEqualTo(SongSortOption.DURATION)
-            assertThat(activity.allNodes().any { it.hasText("Sort: Duration") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasExactText("Recently Added") }).isFalse()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -877,24 +919,28 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+                    }
                 }
+            ) { pump ->
+                // Open shared song context menu via overflow button
+                activity.clickNodeWithContentDescription("More options for Aurora")
+                pump()
+                val menuNodes = RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
+                assertThat(menuNodes.any { it.hasExactText("Play") }).isTrue()
+                assertThat(menuNodes.any { it.hasExactText("Add to Playlist") }).isTrue()
+                assertThat(menuNodes.any { it.hasExactText("Bookmark") }).isTrue()
+                assertThat(menuNodes.any { it.hasExactText("View Data") }).isTrue()
+
+                // Triggering bookmark emits pulse confirmation banner
+                clickWindowNodeWithExactText(activity, "Bookmark")
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Added to Bookmarks") }).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            // Open shared song context menu via overflow button
-            activity.clickNodeWithContentDescription("More options for Aurora")
-            val menuNodes = allWindowSemanticsNodes()
-            assertThat(menuNodes.any { it.hasExactText("Play") }).isTrue()
-            assertThat(menuNodes.any { it.hasExactText("Add to Playlist") }).isTrue()
-            assertThat(menuNodes.any { it.hasExactText("Bookmark") }).isTrue()
-            assertThat(menuNodes.any { it.hasExactText("View Data") }).isTrue()
-
-            // Triggering bookmark emits pulse confirmation banner
-            clickWindowNodeWithExactText("Bookmark")
-            assertThat(activity.allNodes().any { it.hasText("Added to Bookmarks") }).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -908,19 +954,22 @@ class LibraryScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(viewModel = vm, currentPlayingSongId = null, isPlaying = false)
+                    }
                 }
-            }
-            shadowOf(Looper.getMainLooper()).idle()
-            fakeMusicRepo.delaySongs = false
-            fakeMusicRepo.songsFlow.value = listOf(makeSong("1", "Aurora"))
-            vm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
+            ) { pump ->
+                fakeMusicRepo.delaySongs = false
+                fakeMusicRepo.songsFlow.value = listOf(makeSong("1", "Aurora"))
+                vm.refresh()
+                pump()
 
-            // Immediately after fast refresh completes, no flashing spinner remains
-            assertThat(activity.findNodeByContentDescription("Refreshing Library")).isNull()
+                // Immediately after fast refresh completes, no flashing spinner remains
+                assertThat(activity.findNodeByContentDescription("Refreshing Library")).isNull()
+            }
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()

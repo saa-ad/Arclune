@@ -25,38 +25,15 @@ if (!fs.existsSync(webSourcePath)) {
 const jiti = require(jitiPath)(projectRoot);
 const devGiftModule = jiti(webSourcePath);
 
-const playlist1 = devGiftModule.INITIAL_DEVELOPER_GIFT_PLAYLIST_1;
 const playlist2 = devGiftModule.INITIAL_DEVELOPER_GIFT_PLAYLIST_2;
 
-if (!playlist1 || !playlist2) {
-  console.error('[sync-curated-playlists] Error: Could not find INITIAL_DEVELOPER_GIFT_PLAYLIST_1 or INITIAL_DEVELOPER_GIFT_PLAYLIST_2');
+if (!playlist2) {
+  console.error('[sync-curated-playlists] Error: Could not find INITIAL_DEVELOPER_GIFT_PLAYLIST_2');
   process.exit(1);
 }
 
+// Keep English curated playlists only ("Dil Se, For You" removed per product decision).
 const curatedPlaylists = [
-  {
-    id: playlist1.id,
-    title: playlist1.title,
-    subtitle: playlist1.subtitle,
-    description: playlist1.description,
-    coverUrl: playlist1.coverUrl,
-    isPinned: playlist1.isPinned,
-    isCurated: playlist1.isCurated,
-    createdAt: playlist1.createdAt,
-    updatedAt: playlist1.updatedAt,
-    tracks: playlist1.tracks.map(t => ({
-      id: t.id,
-      title: t.title,
-      artist: t.artist,
-      album: t.album,
-      durationMs: t.durationMs,
-      artworkUrl: t.artworkUrl,
-      provider: t.provider,
-      providerTrackId: t.providerTrackId,
-      playbackType: t.playbackType,
-      capabilities: t.capabilities || []
-    }))
-  },
   {
     id: playlist2.id,
     title: playlist2.title,
@@ -96,9 +73,8 @@ const resourceFile = path.join(androidResourceDir, 'curated_playlists.json');
 fs.writeFileSync(assetFile, jsonOutput + '\n', 'utf8');
 fs.writeFileSync(resourceFile, jsonOutput + '\n', 'utf8');
 
-console.log(`[sync-curated-playlists] Successfully synced 2 curated playlists:`);
-console.log(`  1. "${playlist1.title}" (${playlist1.tracks.length} tracks) -> ID: ${playlist1.id}`);
-console.log(`  2. "${playlist2.title}" (${playlist2.tracks.length} tracks) -> ID: ${playlist2.id}`);
+console.log(`[sync-curated-playlists] Successfully synced ${curatedPlaylists.length} curated playlist(s):`);
+console.log(`  1. "${playlist2.title}" (${playlist2.tracks.length} tracks) -> ID: ${playlist2.id}`);
 console.log(`  Saved to:`);
 console.log(`    - ${assetFile}`);
 console.log(`    - ${resourceFile}`);

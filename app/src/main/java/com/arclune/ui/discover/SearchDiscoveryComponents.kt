@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -292,8 +293,9 @@ internal fun SearchAtmosphereBackdrop(
 /**
  * Polished ARCLUNE Search header integrating naturally with edge-to-edge status bars.
  *
- * - Landing mode: compact eyebrow + "Search" editorial title + dominant glass pill bar.
- * - Results mode: tight single-row back arrow + editable search pill keeping vertical space for results.
+ * - Landing mode: compact header row with "Search" title and integrated Search icon trigger.
+ * - Expanded / Results mode: smoothly reveals the balanced glass input pill without forcing
+ *   a permanently tall top section over the scrollable discovery feed.
  */
 @Composable
 internal fun SearchHeader(
@@ -308,13 +310,19 @@ internal fun SearchHeader(
     onSubmit: () -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSearchBarExpanded: Boolean = true,
+    topScrimAlpha: Float = 0f,
+    onExpandSearch: () -> Unit = {},
+    onCollapseSearch: () -> Unit = {}
 ) {
     val colors = ArcluneTheme.colors
+    val isReducedMotion = ArcluneTheme.isReducedMotion
+    val showInput = isSearchBarExpanded || isResultsMode || query.isNotBlank()
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
             .padding(horizontal = ArcluneTheme.spacing.medium)
             .padding(top = 8.dp, bottom = 6.dp)
     ) {
@@ -322,77 +330,88 @@ internal fun SearchHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (showScreenBackButton) {
-                    ArcluneIconButton(
-                        onClick = onBack,
-                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        customButtonSize = 40.dp,
-                        customIconSize = 20.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "SEARCH & DISCOVER",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            letterSpacing = 1.8.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = colors.accent
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (showScreenBackButton) {
+                        ArcluneIconButton(
+                            onClick = onBack,
+                            icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            customButtonSize = 44.dp,
+                            customIconSize = 20.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     Text(
                         text = "Search",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 26.sp,
-                            lineHeight = 30.sp,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 24.sp,
+                            lineHeight = 28.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp
+                            letterSpacing = (-0.3).sp
                         ),
                         color = colors.textPrimary,
                         maxLines = 1
                     )
                 }
-            }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (isResultsMode) {
                 ArcluneIconButton(
-                    onClick = onBack,
-                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Back to search",
+                    onClick = { if (showInput) onCollapseSearch() else onExpandSearch() },
+                    icon = if (showInput) Icons.Outlined.Close else Icons.Outlined.Search,
+                    contentDescription = if (showInput) "Close search bar" else "Open search",
                     customButtonSize = 44.dp,
-                    customIconSize = 20.dp
+                    customIconSize = 20.dp,
+                    tint = if (showInput) colors.textSecondary else colors.accent
                 )
             }
-
-            SearchGlassInputPill(
-                query = query,
-                isFocused = isSearchFocused,
-                highlightSubmit = showPendingEditHint,
-                focusRequester = focusRequester,
-                onQueryChange = onQueryChange,
-                onFocusChange = onFocusChange,
-                onSubmit = onSubmit,
-                onClear = onClear,
-                modifier = Modifier.weight(1f)
-            )
         }
 
         AnimatedVisibility(
-            visible = showPendingEditHint,
-            enter = if (ArcluneTheme.isReducedMotion) fadeIn(tween(0)) else fadeIn(tween(150)),
-            exit = if (ArcluneTheme.isReducedMotion) fadeOut(tween(0)) else fadeOut(tween(120))
+            visible = showInput,
+            enter = if (isReducedMotion) fadeIn(tween(0)) else fadeIn(tween(150)) + androidx.compose.animation.expandVertically(tween(180)),
+            exit = if (isReducedMotion) fadeOut(tween(0)) else fadeOut(tween(120)) + androidx.compose.animation.shrinkVertically(tween(150))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (isResultsMode) 0.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (isResultsMode) {
+                    ArcluneIconButton(
+                        onClick = onBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back to search",
+                        customButtonSize = 44.dp,
+                        customIconSize = 20.dp
+                    )
+                }
+
+                SearchGlassInputPill(
+                    query = query,
+                    isFocused = isSearchFocused,
+                    highlightSubmit = showPendingEditHint,
+                    focusRequester = focusRequester,
+                    onQueryChange = onQueryChange,
+                    onFocusChange = onFocusChange,
+                    onSubmit = onSubmit,
+                    onClear = onClear,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showInput && showPendingEditHint,
+            enter = if (isReducedMotion) fadeIn(tween(0)) else fadeIn(tween(150)),
+            exit = if (isReducedMotion) fadeOut(tween(0)) else fadeOut(tween(120))
         ) {
             Row(
                 modifier = Modifier
@@ -433,7 +452,7 @@ private fun SearchGlassInputPill(
     modifier: Modifier = Modifier
 ) {
     val colors = ArcluneTheme.colors
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     val borderColor = if (isFocused || highlightSubmit) {
         colors.accent.copy(alpha = 0.85f)
     } else {
@@ -447,7 +466,7 @@ private fun SearchGlassInputPill(
 
     Row(
         modifier = modifier
-            .height(52.dp)
+            .heightIn(min = 50.dp)
             .clip(shape)
             .background(containerColor, shape)
             .border(1.dp, borderColor, shape)
@@ -458,18 +477,23 @@ private fun SearchGlassInputPill(
             imageVector = Icons.Outlined.Search,
             contentDescription = null,
             tint = if (isFocused) colors.accent else colors.textSecondary,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
         Spacer(modifier = Modifier.width(10.dp))
 
         Box(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 10.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             if (query.isEmpty()) {
                 Text(
                     text = "Songs, artists, albums, or moods",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    ),
                     color = colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -482,6 +506,7 @@ private fun SearchGlassInputPill(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = colors.textPrimary,
                     fontSize = 15.sp,
+                    lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium
                 ),
                 cursorBrush = SolidColor(colors.accent),
@@ -500,7 +525,7 @@ private fun SearchGlassInputPill(
         if (query.isNotBlank()) {
             IconButton(
                 onClick = onClear,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
@@ -511,7 +536,7 @@ private fun SearchGlassInputPill(
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(
                         if (highlightSubmit) colors.accent else colors.accent.copy(alpha = 0.16f)
@@ -1780,7 +1805,7 @@ internal fun SearchResultsAlbumShelf(
             val routeId = remote.routeId
             AlbumResultCard(
                 title = remote.album.title,
-                subtitle = "${remote.album.artist} • ${remote.providerLabel}",
+                subtitle = remote.album.artist,
                 artworkUri = remote.album.artworkUrl?.let(Uri::parse),
                 enabled = !routeId.isNullOrBlank(),
                 onClick = { routeId?.let(onAlbumClick) }

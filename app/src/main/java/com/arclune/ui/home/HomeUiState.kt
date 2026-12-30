@@ -72,6 +72,7 @@ data class HomeRemoteTrackItem(
 
 data class HomeUiState(
     val isLoading: Boolean = false,
+    val isUserRefreshing: Boolean = false,
     val hasPermission: Boolean = false,
     val totalSongs: Int = 0,
     val totalAlbums: Int = 0,

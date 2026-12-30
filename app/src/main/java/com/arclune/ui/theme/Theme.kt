@@ -130,6 +130,7 @@ object ArcluneTheme {
 fun ArcluneTheme(
     variant: ArcluneThemeVariant = ArcluneThemeVariant.CRIMSON,
     darkTheme: Boolean = true,
+    userReducedMotion: Boolean = false,
     spacing: ArcluneSpacing = ArcluneSpacing(),
     shapes: ArcluneShapes = ArcluneShapes(),
     dimensions: ArcluneDimensions = ArcluneDimensions(),
@@ -209,7 +210,7 @@ fun ArcluneTheme(
         false
     }
 
-    val effectiveReducedMotion = systemReducedMotion || LocalArcluneThemeConfig.current.reducedMotion
+    val effectiveReducedMotion = systemReducedMotion || userReducedMotion || LocalArcluneThemeConfig.current.reducedMotion
 
     if (!view.isInEditMode) {
         SideEffect {

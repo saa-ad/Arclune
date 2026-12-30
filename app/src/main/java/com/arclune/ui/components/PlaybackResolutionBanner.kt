@@ -53,11 +53,20 @@ fun PlaybackResolutionBanner(
     modifier: Modifier = Modifier
 ) {
     val visible = !(state is PlaybackResolutionState.Waiting && state.target == null)
+    val isReducedMotion = ArcluneTheme.isReducedMotion
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
+        enter = if (isReducedMotion) {
+            fadeIn(androidx.compose.animation.core.tween(0))
+        } else {
+            fadeIn(androidx.compose.animation.core.tween(160)) + expandVertically(androidx.compose.animation.core.tween(180))
+        },
+        exit = if (isReducedMotion) {
+            fadeOut(androidx.compose.animation.core.tween(0))
+        } else {
+            fadeOut(androidx.compose.animation.core.tween(120)) + shrinkVertically(androidx.compose.animation.core.tween(140))
+        },
         modifier = modifier
     ) {
         val target = state.target ?: return@AnimatedVisibility
@@ -90,11 +99,20 @@ fun PlaybackResolutionBanner(
                     is PlaybackResolutionState.Waiting,
                     is PlaybackResolutionState.Searching,
                     is PlaybackResolutionState.MatchingCandidate -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = ArcluneTheme.colors.accent
-                        )
+                        if (isReducedMotion) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Searching",
+                                tint = ArcluneTheme.colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = ArcluneTheme.colors.accent
+                            )
+                        }
                     }
                     is PlaybackResolutionState.FullVersionFound,
                     is PlaybackResolutionState.PlaybackReady -> {
@@ -127,16 +145,24 @@ fun PlaybackResolutionBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                     val subtitle = when (state) {
-                        is PlaybackResolutionState.Waiting -> "Preparing full-song lookup..."
-                        is PlaybackResolutionState.Searching -> "Searching for full recording..."
-                        is PlaybackResolutionState.MatchingCandidate -> "Verifying matching studio version..."
-                        is PlaybackResolutionState.FullVersionFound -> "Full song ready"
-                        is PlaybackResolutionState.PlaybackReady -> "Playing full song"
+                        is PlaybackResolutionState.Waiting -> "Preparing full-song check..."
+                        is PlaybackResolutionState.Searching -> if (state.totalProviders > 0) {
+                            "Checking sources (${state.checkedProviders}/${state.totalProviders})..."
+                        } else {
+                            "Checking available sources..."
+                        }
+                        is PlaybackResolutionState.MatchingCandidate -> if (state.candidateCount > 0) {
+                            "Verifying ${state.candidateCount} matching recording${if (state.candidateCount == 1) "" else "s"}..."
+                        } else {
+                            "Verifying matching recording..."
+                        }
+                        is PlaybackResolutionState.FullVersionFound -> "Full version ready"
+                        is PlaybackResolutionState.PlaybackReady -> "Playing full version"
                         is PlaybackResolutionState.Retry -> state.message
                         is PlaybackResolutionState.NotFound -> if (state.previewAvailable) {
                             "No full match found. 30s preview available."
                         } else {
-                            "No matching full song found."
+                            "No matching full version found."
                         }
                     }
                     Text(
@@ -206,7 +232,7 @@ fun PlaybackResolutionBanner(
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,

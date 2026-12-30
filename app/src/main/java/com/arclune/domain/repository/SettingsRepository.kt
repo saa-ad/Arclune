@@ -16,8 +16,15 @@ interface SettingsRepository {
     val visualizerSensitivity: Flow<Float>
     val hasCompletedOnboarding: Flow<Boolean> get() = flowOf(false)
     val crossfadeDurationMs: Flow<Int> get() = flowOf(2000)
+    /** User preference for automatically queuing similar songs on isolated single-song playback. */
+    val autoQueueSimilarEnabled: Flow<Boolean> get() = flowOf(true)
+    /** Optional in-app reduced motion toggle (OR'd with system animator duration scale). */
+    val reducedMotionEnabled: Flow<Boolean> get() = flowOf(false)
+    /** Persisted IDs of curated playlists that the user has deleted/dismissed. */
+    val dismissedCuratedPlaylistIds: Flow<Set<String>> get() = flowOf(emptySet())
 
     fun isCompletedOnboardingSync(): Boolean = false
+    fun isReducedMotionEnabledSync(): Boolean = false
 
     suspend fun setThemeMode(mode: String) {}
     suspend fun setDarkTheme(isDark: Boolean)
@@ -26,4 +33,7 @@ interface SettingsRepository {
     suspend fun setVisualizerSensitivity(sensitivity: Float)
     suspend fun setCompletedOnboarding(completed: Boolean) {}
     suspend fun setCrossfadeDurationMs(durationMs: Int) {}
+    suspend fun setAutoQueueSimilarEnabled(enabled: Boolean) {}
+    suspend fun setReducedMotionEnabled(enabled: Boolean) {}
+    suspend fun dismissCuratedPlaylist(curatedId: String) {}
 }

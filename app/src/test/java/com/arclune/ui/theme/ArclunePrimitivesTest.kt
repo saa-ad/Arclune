@@ -668,10 +668,10 @@ class ArclunePrimitivesTest {
         val allNodes = rootNode.findAllNodes()
 
         val addNode = allNodes.firstOrNull {
-            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Add to favorites") == true
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Bookmark") == true
         }
         val removeNode = allNodes.firstOrNull {
-            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remove from favorites") == true
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remove bookmark") == true
         }
 
         assertThat(addNode).isNotNull()

@@ -41,6 +41,7 @@ import com.arclune.domain.usecase.ObserveDownloadsUseCase
 import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.playback.PlaybackController
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.navigation.Screen
 import com.arclune.ui.theme.ArcluneTheme
@@ -76,7 +77,7 @@ import org.robolectric.annotation.Config
 class ArtistDetailScreenUiTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
-    private val dummyUri: Uri = Mockito.mock(Uri::class.java)
+    private val dummyUri: Uri = Uri.parse("file:///test/artist_song.mp3")
 
     private lateinit var context: Context
     private lateinit var fakeMusicRepo: FakeMusicRepository
@@ -372,30 +373,40 @@ class ArtistDetailScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    ArtistDetailScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        ArtistDetailScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
+            ) { pump ->
+                activity.clickNodeWithContentDescription("More options for Sunson")
+                pump()
+                clickWindowNodeWithExactText(activity, "Bookmark")
+                pump()
+                assertThat(fakeMusicRepo.favoriteIdsFlow.value).contains(MediaId("s1"))
+
+                activity.clickNodeWithContentDescription("More options for Sunson")
+                pump()
+                clickWindowNodeWithExactText(activity, "Add to Playlist")
+                pump()
+                clickWindowNodeWithText(activity, "Piano Focus")
+                pump()
+                assertThat(fakeMusicRepo.addedToPlaylistCalls).containsExactly(12L to MediaId("s1"))
+
+                activity.clickNodeWithContentDescription("More options for Sunson")
+                pump()
+                clickWindowNodeWithExactText(activity, "View Data")
+                pump()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Song Metadata") }).isTrue()
+                clickWindowNodeWithExactText(activity, "Close")
+                pump()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            activity.clickNodeWithContentDescription("More options for Sunson")
-            clickWindowNodeWithExactText("Bookmark")
-            assertThat(fakeMusicRepo.favoriteIdsFlow.value).contains(MediaId("s1"))
-
-            activity.clickNodeWithContentDescription("More options for Sunson")
-            clickWindowNodeWithExactText("Add to Playlist")
-            clickWindowNodeWithText("Piano Focus")
-            assertThat(fakeMusicRepo.addedToPlaylistCalls).containsExactly(12L to MediaId("s1"))
-
-            activity.clickNodeWithContentDescription("More options for Sunson")
-            clickWindowNodeWithExactText("View Data")
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Song Metadata") }).isTrue()
-            clickWindowNodeWithExactText("Close")
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -410,37 +421,40 @@ class ArtistDetailScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    ArtistDetailScreen(
-                        viewModel = loadingVm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        ArtistDetailScreen(
+                            viewModel = loadingVm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
+            ) { pump ->
+                assertThat(activity.findNodeByContentDescription("Loading artist details")).isNotNull()
+
+                fakeMusicRepo.delaySongs = false
+                fakeMusicRepo.songsFlow.value = emptyList()
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Artist not found") }).isTrue()
+
+                fakeMusicRepo.failSongs = true
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Unable to load artist") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Corrupt index") }).isTrue()
+
+                fakeMusicRepo.failSongs = false
+                grantAudioPermission(false)
+                fakeMusicRepo.throwSecurity = true
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Audio Permission Required") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Grant Access") }).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.findNodeByContentDescription("Loading artist details")).isNotNull()
-
-            fakeMusicRepo.delaySongs = false
-            fakeMusicRepo.songsFlow.value = emptyList()
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Artist not found") }).isTrue()
-
-            fakeMusicRepo.failSongs = true
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Unable to load artist") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Corrupt index") }).isTrue()
-
-            fakeMusicRepo.failSongs = false
-            grantAudioPermission(false)
-            fakeMusicRepo.throwSecurity = true
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Audio Permission Required") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Grant Access") }).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -741,9 +755,9 @@ class ArtistDetailScreenUiTest {
         return roots.flatMap { it.semanticsOwner.rootSemanticsNode.findAllNodes() }
     }
 
-    private fun clickWindowNodeWithExactText(text: String) {
+    private fun clickWindowNodeWithExactText(activity: ComponentActivity, text: String) {
         val target = checkNotNull(
-            allWindowSemanticsNodes().lastOrNull { node ->
+            RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).lastOrNull { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     node.findAllNodes().any { it.hasExactText(text) }
             }
@@ -752,9 +766,9 @@ class ArtistDetailScreenUiTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun clickWindowNodeWithText(text: String) {
+    private fun clickWindowNodeWithText(activity: ComponentActivity, text: String) {
         val target = checkNotNull(
-            allWindowSemanticsNodes().lastOrNull { node ->
+            RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).lastOrNull { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     node.findAllNodes().any { it.hasText(text) }
             }

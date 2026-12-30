@@ -66,7 +66,7 @@ data class LibraryUiState(
 
     val downloadedCount: Int
         get() = songs.count {
-            (it.isDownloaded && it.localAudioUri != null) ||
-                it.id.value.startsWith("download_")
+            it.isDownloaded ||
+                (it.id.value.startsWith("download_") && it.localAudioUri != null)
         }
 }

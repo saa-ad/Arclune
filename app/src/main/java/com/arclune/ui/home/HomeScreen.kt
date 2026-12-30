@@ -161,13 +161,9 @@ fun HomeScreen(
                 }
 
                 else -> {
-                    val isHomeRefreshing = uiState.remoteCatalogState is RemoteHomeCatalogState.Loading
                     com.arclune.ui.components.ArclunePullToRefreshBox(
-                        isRefreshing = isHomeRefreshing,
-                        onRefresh = {
-                            viewModel.loadHomeData(force = true)
-                            viewModel.retryRemoteCatalog()
-                        },
+                        isRefreshing = uiState.isUserRefreshing,
+                        onRefresh = viewModel::refreshFromUser,
                         modifier = centeredModifier
                     ) {
                         LazyColumn(
@@ -512,7 +508,7 @@ fun HomeScreen(
                                                 album = displayAlbum,
                                                 cardSize = metrics.shelfCardSize,
                                                 enabled = item.routeId != null,
-                                                subtitleOverride = "${item.album.artist} • ${item.providerLabel}",
+                                                subtitleOverride = item.album.artist,
                                                 onClick = { item.routeId?.let(onAlbumClick) }
                                             )
                                         }
@@ -554,7 +550,7 @@ fun HomeScreen(
                                                 artworkUri = artworkUri,
                                                 avatarSize = metrics.artistAvatarSize,
                                                 enabled = item.routeId != null,
-                                                subtitleOverride = item.providerLabel,
+                                                subtitleOverride = "Artist",
                                                 onClick = { item.routeId?.let(onArtistClick) }
                                             )
                                         }
@@ -588,7 +584,7 @@ fun HomeScreen(
                                             val trackSubtitle = if (item.isPreviewOnly) {
                                                 "${song.artist} • Preview"
                                             } else {
-                                                "${song.artist} • ${item.providerLabel}"
+                                                song.artist
                                             }
                                             EditorialTrackCard(
                                                 song = song,

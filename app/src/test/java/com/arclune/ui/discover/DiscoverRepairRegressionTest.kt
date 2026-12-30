@@ -330,6 +330,12 @@ class DiscoverRepairRegressionTest {
                     }
                 }
             ) { pump ->
+                // Tap the compact revealable search trigger first (new Search header UX).
+                collectSemanticsNodes(activity)
+                    .first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Open search") == true }
+                    .config[SemanticsActions.OnClick].action?.invoke()
+                pump()
+
                 fun findSearchField(): SemanticsNode =
                     collectSemanticsNodes(activity).first {
                         it.config.getOrNull(SemanticsActions.SetText) != null
@@ -369,6 +375,12 @@ class DiscoverRepairRegressionTest {
                 }
             }
         }
+        pumpMainLooper()
+
+        // Tap the compact revealable search trigger first (new Search header UX).
+        collectSemanticsNodes(activity)
+            .first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Open search") == true }
+            .config[SemanticsActions.OnClick].action?.invoke()
         pumpMainLooper()
 
         fun findSearchField(): SemanticsNode =

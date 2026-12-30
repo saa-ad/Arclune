@@ -159,7 +159,7 @@ fun BookmarksScreen(
                     actions = {
                         Box {
                             IconButton(
-                                onClick = { sortMenuExpanded = true },
+                                onClick = { sortMenuExpanded = !sortMenuExpanded },
                                 modifier = Modifier
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .semantics { contentDescription = "Sort bookmarks" }
@@ -197,8 +197,10 @@ fun BookmarksScreen(
                                             )
                                         },
                                         onClick = {
-                                            sortMenuExpanded = false
-                                            viewModel.selectSort(sort)
+                                            if (sortMenuExpanded) {
+                                                sortMenuExpanded = false
+                                                viewModel.selectSort(sort)
+                                            }
                                         }
                                     )
                                 }
@@ -659,8 +661,9 @@ private fun BookmarkedArtistRow(
     onClick: () -> Unit,
     onRemoveBookmark: () -> Unit
 ) {
-    val providerName = item.providerId?.let { ProviderFormatter.format(it) }?.takeIf { it.isNotBlank() }
-    val subtitle = providerName?.let { "Artist • $it" } ?: item.subtitle.ifBlank { "Artist" }
+    val subtitle = item.subtitle.takeIf {
+        it.isNotBlank() && !it.equals(item.providerId, ignoreCase = true)
+    } ?: "Artist"
 
     BookmarkRowShell(
         title = item.title,

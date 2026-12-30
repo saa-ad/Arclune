@@ -331,6 +331,7 @@ class DownloadRepositoryImpl @Inject constructor(
         val all = downloadDao.getByStatuses(listOf(DownloadStatus.COMPLETED.name))
         val coversDir = File(context.filesDir, "covers")
         for (entity in all) {
+            workManager.cancelUniqueWork(workName(entity.id))
             val file = com.arclune.core.util.FileUtils.resolveToFile(entity.destinationPath)
                 ?: com.arclune.core.util.FileUtils.resolveToFile(entity.localAudioUri)
             file?.let {
@@ -339,6 +340,7 @@ class DownloadRepositoryImpl @Inject constructor(
                 File("${pkg.audioFile.absolutePath}.tmp").delete()
                 pkg.lrcFile.delete()
                 pkg.jsonFile.delete()
+                pkg.sourceMetaFile.delete()
                 if (pkg.packageDir.name != "downloads" && pkg.packageDir.parentFile?.name == "downloads") {
                     val remaining = pkg.packageDir.listFiles()
                     if (remaining.isNullOrEmpty()) {

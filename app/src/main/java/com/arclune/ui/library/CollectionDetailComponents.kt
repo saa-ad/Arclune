@@ -48,8 +48,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -146,35 +152,132 @@ internal fun CollectionDetailTopBar(
     showTitle: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    collapseProgress: Float = if (showTitle) 1f else 0f,
+    collapseMotionProvider: (() -> ReducedMotionPolicy.HeroCollapseMotionState)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val isReducedMotion = ArcluneTheme.isReducedMotion
+    val barSurfaceColor = ArcluneTheme.colors.primaryBg
+    val hairlineColor = ArcluneTheme.colors.border
+
+    if (collapseMotionProvider != null) {
+        // Draw-phase / graphicsLayer path: zero recompositions per scroll pixel.
+        fun resolveBarAlpha(): Float {
+            val state = collapseMotionProvider()
+            return if (isReducedMotion) {
+                if (state.showStickyBar) 1f else 0f
+            } else {
+                ((state.progress.coerceIn(0f, 1f) - 0.50f) / 0.42f).coerceIn(0f, 1f)
+            }
+        }
+        fun resolveTitleAlpha(): Float {
+            val state = collapseMotionProvider()
+            return if (isReducedMotion) {
+                if (state.showStickyBar) 1f else 0f
+            } else {
+                ((state.progress.coerceIn(0f, 1f) - 0.68f) / 0.28f).coerceIn(0f, 1f)
+            }
+        }
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val alpha = resolveBarAlpha()
+                    if (alpha > 0.01f) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    barSurfaceColor.copy(alpha = 0.90f * alpha),
+                                    barSurfaceColor.copy(alpha = 0.72f * alpha),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        val strokePx = 1.dp.toPx()
+                        drawRect(
+                            color = hairlineColor.copy(alpha = 0.26f * alpha),
+                            topLeft = Offset(0f, size.height - strokePx),
+                            size = Size(size.width, strokePx)
+                        )
+                    }
+                }
+        ) {
+            TopAppBar(
+                title = {
+                    if (title.isNotBlank()) {
+                        Text(
+                            text = title,
+                            color = ArcluneTheme.colors.textPrimary,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer { alpha = resolveTitleAlpha() }
+                        )
+                    }
+                },
+                navigationIcon = {
+                    CrimsonIconButton(
+                        onClick = onBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        size = 48.dp,
+                        iconSize = 22.dp,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                },
+                actions = actions,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent
+                )
+            )
+        }
+        return
+    }
+
+    val clampedProgress = collapseProgress.coerceIn(0f, 1f)
+    // Smooth progressive transition coupled directly to hero collapse so the top bar
+    // emerges organically out of the artwork backdrop with no hard color seam or snap.
+    val targetBarAlpha = when {
+        isReducedMotion -> if (showTitle) 1f else 0f
+        else -> ((clampedProgress - 0.50f) / 0.42f).coerceIn(0f, 1f)
+    }
+    val targetTitleAlpha = when {
+        isReducedMotion -> if (showTitle) 1f else 0f
+        else -> ((clampedProgress - 0.68f) / 0.28f).coerceIn(0f, 1f)
+    }
     val barAlpha by animateFloatAsState(
-        targetValue = if (showTitle) 1f else 0f,
-        animationSpec = if (isReducedMotion) snap() else tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        targetValue = targetBarAlpha,
+        animationSpec = if (isReducedMotion) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
         label = "collectionTopBarAlpha"
     )
-    val containerColor by animateColorAsState(
-        targetValue = if (showTitle) {
-            ArcluneTheme.colors.secondaryBg.copy(alpha = 0.92f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = if (isReducedMotion) snap() else tween(durationMillis = 120, easing = FastOutSlowInEasing),
-        label = "collectionTopBarContainer"
+    val titleAlpha by animateFloatAsState(
+        targetValue = targetTitleAlpha,
+        animationSpec = if (isReducedMotion) snap() else tween(durationMillis = 80, easing = FastOutSlowInEasing),
+        label = "collectionTopBarTitleAlpha"
     )
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        barSurfaceColor.copy(alpha = 0.94f * barAlpha),
+                        barSurfaceColor.copy(alpha = 0.86f * barAlpha)
+                    )
+                )
+            )
+    ) {
         TopAppBar(
             title = {
-                if (title.isNotBlank() && (showTitle || barAlpha > 0.02f)) {
+                if (title.isNotBlank() && (showTitle || titleAlpha > 0.02f)) {
                     Text(
                         text = title,
                         color = ArcluneTheme.colors.textPrimary,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.graphicsLayer { alpha = barAlpha }
+                        modifier = Modifier.graphicsLayer { alpha = titleAlpha }
                     )
                 }
             },
@@ -190,12 +293,12 @@ internal fun CollectionDetailTopBar(
             },
             actions = actions,
             colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = containerColor
+                containerColor = Color.Transparent
             )
         )
-        if (barAlpha > 0.02f) {
+        if (barAlpha > 0.04f) {
             CrimsonHairline(
-                color = ArcluneTheme.colors.accent.copy(alpha = 0.25f * barAlpha)
+                color = hairlineColor.copy(alpha = 0.35f * barAlpha)
             )
         }
     }
@@ -206,12 +309,18 @@ internal fun CollectionDetailCenteredBox(
     paddingValues: PaddingValues,
     maxWidth: Dp,
     modifier: Modifier = Modifier,
+    applyTopPadding: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val appliedPadding = if (applyTopPadding) {
+        paddingValues
+    } else {
+        PaddingValues(bottom = paddingValues.calculateBottomPadding())
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(paddingValues),
+            .padding(appliedPadding),
         contentAlignment = Alignment.TopCenter
     ) {
         Box(
@@ -322,10 +431,20 @@ internal fun CollectionAtmosphericBackdrop(
     modifier: Modifier = Modifier,
     artworkUri: Uri? = null,
     isReducedMotion: Boolean = ArcluneTheme.isReducedMotion,
+    blendIntoParentBackdrop: Boolean = false,
     collapseMotionProvider: (() -> ReducedMotionPolicy.HeroCollapseMotionState)? = null
 ) {
     val baseBg = ArcluneTheme.colors.primaryBg
     val context = LocalContext.current
+    val artworkFadeMask = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.92f),
+            0.34f to Color.White.copy(alpha = 0.62f),
+            0.66f to Color.White.copy(alpha = 0.20f),
+            0.88f to Color.White.copy(alpha = 0.03f),
+            1f to Color.Transparent
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -352,11 +471,26 @@ internal fun CollectionAtmosphericBackdrop(
                 )
                 .graphicsLayer {
                     val motionState = collapseMotionProvider?.invoke()
-                    alpha = motionState?.artworkAmbienceAlpha ?: if (isReducedMotion) 0.48f else 0.56f
+                    val baseAlpha = motionState?.artworkAmbienceAlpha ?: if (isReducedMotion) 0.48f else 0.56f
+                    alpha = if (blendIntoParentBackdrop) (baseAlpha * 0.72f).coerceIn(0f, 0.42f) else baseAlpha
                     if (motionState != null) {
-                        translationY = motionState.backdropTranslationPx * 0.7f
+                        translationY = motionState.backdropTranslationPx * if (blendIntoParentBackdrop) 0.55f else 0.7f
+                    }
+                    if (blendIntoParentBackdrop) {
+                        // Dissolve the artwork itself to true transparency so the real screen backdrop shows through.
+                        compositingStrategy = CompositingStrategy.Offscreen
                     }
                 }
+                .then(
+                    if (blendIntoParentBackdrop) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            drawRect(brush = artworkFadeMask, blendMode = BlendMode.DstIn)
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
             SubcomposeAsyncImage(
                 model = request,
                 contentDescription = null,
@@ -366,7 +500,25 @@ internal fun CollectionAtmosphericBackdrop(
             )
         }
 
-        // Chromatic page gradient that absorbs the fading artwork cleanly on scroll.
+        // Chromatic wash: when blendIntoParentBackdrop is true, fade strictly to Color.Transparent
+        // so there is never an opaque baseBg horizontal seam over ArcluneAtmosphericBackground.
+        val gradientBrush = remember(topColor, accentColor, baseBg, artworkUri != null, blendIntoParentBackdrop) {
+            if (blendIntoParentBackdrop) {
+                Brush.verticalGradient(
+                    0f to topColor.copy(alpha = if (artworkUri != null) 0.34f else 0.48f),
+                    0.36f to accentColor.copy(alpha = if (artworkUri != null) 0.16f else 0.18f),
+                    0.70f to accentColor.copy(alpha = 0.04f),
+                    1f to Color.Transparent
+                )
+            } else {
+                Brush.verticalGradient(
+                    0f to topColor.copy(alpha = if (artworkUri != null) 0.36f else 0.84f),
+                    0.38f to accentColor.copy(alpha = if (artworkUri != null) 0.22f else 0.24f),
+                    0.72f to baseBg.copy(alpha = 0.78f),
+                    1f to baseBg
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -377,14 +529,7 @@ internal fun CollectionAtmosphericBackdrop(
                         alpha = motionState.backdropAlpha
                     }
                 }
-                .background(
-                    Brush.verticalGradient(
-                        0f to topColor.copy(alpha = if (artworkUri != null) 0.36f else 0.84f),
-                        0.38f to accentColor.copy(alpha = if (artworkUri != null) 0.22f else 0.24f),
-                        0.72f to baseBg.copy(alpha = 0.78f),
-                        1f to baseBg
-                    )
-                )
+                .background(gradientBrush)
         )
     }
 }

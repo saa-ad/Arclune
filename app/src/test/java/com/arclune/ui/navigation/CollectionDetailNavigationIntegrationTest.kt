@@ -53,6 +53,7 @@ import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.RemoveDownloadUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.playback.PlaybackController
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.library.AlbumDetailScreen
 import com.arclune.ui.library.AlbumDetailViewModel
@@ -252,161 +253,164 @@ class CollectionDetailNavigationIntegrationTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    navController = rememberNavController()
-                    val backStackEntry by navController.currentBackStackEntryAsState()
-                    val currentRoute = backStackEntry?.destination?.route
-                    val showBottomBar = currentRoute in Screen.bottomNavItems.map { it.route }
-                    bottomBarVisibilityHistory.add(showBottomBar)
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        navController = rememberNavController()
+                        val backStackEntry by navController.currentBackStackEntryAsState()
+                        val currentRoute = backStackEntry?.destination?.route
+                        val showBottomBar = currentRoute in Screen.bottomNavItems.map { it.route }
+                        bottomBarVisibilityHistory.add(showBottomBar)
 
-                    NavHost(
-                        navController = navController,
-                        startDestination = Screen.Library.route,
-                        enterTransition = { EnterTransition.None },
-                        exitTransition = { ExitTransition.None },
-                        popEnterTransition = { EnterTransition.None },
-                        popExitTransition = { ExitTransition.None }
-                    ) {
-                        composable(Screen.Library.route) {
-                            LibraryScreen(
-                                viewModel = libraryVm,
-                                currentPlayingSongId = null,
-                                isPlaying = false,
-                                onNavigateToAlbumDetail = { albumId ->
-                                    if (albumId.isNotBlank()) {
-                                        navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                        NavHost(
+                            navController = navController,
+                            startDestination = Screen.Library.route,
+                            enterTransition = { EnterTransition.None },
+                            exitTransition = { ExitTransition.None },
+                            popEnterTransition = { EnterTransition.None },
+                            popExitTransition = { ExitTransition.None }
+                        ) {
+                            composable(Screen.Library.route) {
+                                LibraryScreen(
+                                    viewModel = libraryVm,
+                                    currentPlayingSongId = null,
+                                    isPlaying = false,
+                                    onNavigateToAlbumDetail = { albumId ->
+                                        if (albumId.isNotBlank()) {
+                                            navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                                        }
+                                    },
+                                    onNavigateToArtistDetail = { artistId ->
+                                        if (artistId.isNotBlank()) {
+                                            navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                                        }
                                     }
-                                },
-                                onNavigateToArtistDetail = { artistId ->
-                                    if (artistId.isNotBlank()) {
-                                        navController.navigate(Screen.ArtistDetail.routeFor(artistId))
-                                    }
-                                }
-                            )
-                        }
-                        composable(
-                            route = Screen.AlbumDetail.route,
-                            arguments = listOf(
-                                navArgument(Screen.AlbumDetail.ARG_ALBUM_ID) { type = NavType.StringType }
-                            )
-                        ) { entry ->
-                            val vm: AlbumDetailViewModel = viewModel(viewModelStoreOwner = entry) {
-                                AlbumDetailViewModel(
-                                    savedStateHandle = createSavedStateHandle(),
-                                    getSongsUseCase = GetSongsUseCase(fakeMusicRepo),
-                                    permissionManager = permissionManager,
-                                    playSongUseCase = PlaySongUseCase(fakePlayback),
-                                    defaultDispatcher = testDispatcher,
-                                    actionDependencies = actionDeps
                                 )
                             }
-                            AlbumDetailScreen(
-                                viewModel = vm,
-                                currentPlayingSongId = null,
-                                isPlaying = false,
-                                onBack = { navController.popBackStack() },
-                                onArtistClick = { artistId ->
-                                    if (artistId.isNotBlank()) {
-                                        navController.navigate(Screen.ArtistDetail.routeFor(artistId))
-                                    }
+                            composable(
+                                route = Screen.AlbumDetail.route,
+                                arguments = listOf(
+                                    navArgument(Screen.AlbumDetail.ARG_ALBUM_ID) { type = NavType.StringType }
+                                )
+                            ) { entry ->
+                                val vm: AlbumDetailViewModel = viewModel(viewModelStoreOwner = entry) {
+                                    AlbumDetailViewModel(
+                                        savedStateHandle = createSavedStateHandle(),
+                                        getSongsUseCase = GetSongsUseCase(fakeMusicRepo),
+                                        permissionManager = permissionManager,
+                                        playSongUseCase = PlaySongUseCase(fakePlayback),
+                                        defaultDispatcher = testDispatcher,
+                                        actionDependencies = actionDeps
+                                    )
                                 }
-                            )
-                        }
-                        composable(
-                            route = Screen.ArtistDetail.route,
-                            arguments = listOf(
-                                navArgument(Screen.ArtistDetail.ARG_ARTIST_ID) { type = NavType.StringType }
-                            )
-                        ) { entry ->
-                            val vm: ArtistDetailViewModel = viewModel(viewModelStoreOwner = entry) {
-                                ArtistDetailViewModel(
-                                    savedStateHandle = createSavedStateHandle(),
-                                    getSongsUseCase = GetSongsUseCase(fakeMusicRepo),
-                                    permissionManager = permissionManager,
-                                    playSongUseCase = PlaySongUseCase(fakePlayback),
-                                    defaultDispatcher = testDispatcher,
-                                    actionDependencies = actionDeps
+                                AlbumDetailScreen(
+                                    viewModel = vm,
+                                    currentPlayingSongId = null,
+                                    isPlaying = false,
+                                    onBack = { navController.popBackStack() },
+                                    onArtistClick = { artistId ->
+                                        if (artistId.isNotBlank()) {
+                                            navController.navigate(Screen.ArtistDetail.routeFor(artistId))
+                                        }
+                                    }
                                 )
                             }
-                            ArtistDetailScreen(
-                                viewModel = vm,
-                                currentPlayingSongId = null,
-                                isPlaying = false,
-                                onBack = { navController.popBackStack() },
-                                onAlbumClick = { albumId ->
-                                    if (albumId.isNotBlank()) {
-                                        navController.navigate(Screen.AlbumDetail.routeFor(albumId))
-                                    }
+                            composable(
+                                route = Screen.ArtistDetail.route,
+                                arguments = listOf(
+                                    navArgument(Screen.ArtistDetail.ARG_ARTIST_ID) { type = NavType.StringType }
+                                )
+                            ) { entry ->
+                                val vm: ArtistDetailViewModel = viewModel(viewModelStoreOwner = entry) {
+                                    ArtistDetailViewModel(
+                                        savedStateHandle = createSavedStateHandle(),
+                                        getSongsUseCase = GetSongsUseCase(fakeMusicRepo),
+                                        permissionManager = permissionManager,
+                                        playSongUseCase = PlaySongUseCase(fakePlayback),
+                                        defaultDispatcher = testDispatcher,
+                                        actionDependencies = actionDeps
+                                    )
                                 }
-                            )
+                                ArtistDetailScreen(
+                                    viewModel = vm,
+                                    currentPlayingSongId = null,
+                                    isPlaying = false,
+                                    onBack = { navController.popBackStack() },
+                                    onAlbumClick = { albumId ->
+                                        if (albumId.isNotBlank()) {
+                                            navController.navigate(Screen.AlbumDetail.routeFor(albumId))
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
+            ) { pump ->
+                // Set non-default sort option & select Albums tab in Library
+                libraryVm.setSortOption(SongSortOption.ARTIST)
+                activity.clickNodeWithContentDescription("Albums, 3")
+                pump()
+                assertThat(libraryVm.uiState.value.selectedTab).isEqualTo(LibraryTab.ALBUMS)
+
+                // 1. Tap Queen's "Greatest Hits" card -> AlbumDetail with canonical queenGreatestId (distinct from Journey's Greatest Hits)
+                val queenGreatestCard = checkNotNull(
+                    activity.allNodes().lastOrNull { node ->
+                        node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                            node.findAllNodes().any { it.hasExactText("Greatest Hits") } &&
+                            node.findAllNodes().any { it.hasExactText("Queen") }
+                    }
+                )
+                queenGreatestCard.config[SemanticsActions.OnClick].action?.invoke()
+                pump()
+                assertThat(navController.currentDestination?.route).isEqualTo(Screen.AlbumDetail.route)
+                assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.AlbumDetail.ARG_ALBUM_ID))
+                    .isEqualTo(queenGreatestId)
+                assertThat(queenGreatestId).isNotEqualTo(journeyGreatestId)
+                assertThat(activity.allNodes().any { it.hasExactText("Bohemian") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasExactText("Faithfully") }).isFalse()
+                assertThat(bottomBarVisibilityHistory.last()).isFalse()
+
+                // 2. Tap artist attribution in AlbumDetail -> ArtistDetail with Queen's canonical ID
+                activity.clickNodeWithContentDescription("View artist Queen")
+                pump()
+                assertThat(navController.currentDestination?.route).isEqualTo(Screen.ArtistDetail.route)
+                assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.ArtistDetail.ARG_ARTIST_ID))
+                    .isEqualTo(queenArtistId)
+                assertThat(activity.allNodes().any { it.hasExactText("Hot Space") }).isTrue()
+                assertThat(bottomBarVisibilityHistory.last()).isFalse()
+
+                // 3. Tap "Hot Space" in ArtistDetail shelf -> AlbumDetail for Hot Space
+                activity.clickNodeWithExactText("Hot Space")
+                pump()
+                assertThat(navController.currentDestination?.route).isEqualTo(Screen.AlbumDetail.route)
+                assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.AlbumDetail.ARG_ALBUM_ID))
+                    .isEqualTo(queenHotSpaceId)
+                assertThat(activity.allNodes().any { it.hasExactText("Under Pressure") }).isTrue()
+
+                // 4. Back from Hot Space AlbumDetail -> returns to Queen ArtistDetail
+                activity.clickNodeWithContentDescription("Back")
+                pump()
+                assertThat(navController.currentDestination?.route).isEqualTo(Screen.ArtistDetail.route)
+                assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.ArtistDetail.ARG_ARTIST_ID))
+                    .isEqualTo(queenArtistId)
+
+                // 5. Back from Queen ArtistDetail -> returns to Greatest Hits AlbumDetail
+                activity.clickNodeWithContentDescription("Back")
+                pump()
+                assertThat(navController.currentDestination?.route).isEqualTo(Screen.AlbumDetail.route)
+                assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.AlbumDetail.ARG_ALBUM_ID))
+                    .isEqualTo(queenGreatestId)
+
+                // 6. Back from Greatest Hits AlbumDetail -> returns to Library with tab & sort preserved
+                activity.clickNodeWithContentDescription("Back")
+                pump()
+                assertThat(navController.currentDestination?.route).isEqualTo(Screen.Library.route)
+                assertThat(libraryVm.uiState.value.selectedTab).isEqualTo(LibraryTab.ALBUMS)
+                assertThat(libraryVm.uiState.value.sortOption).isEqualTo(SongSortOption.ARTIST)
+                assertThat(bottomBarVisibilityHistory.last()).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            // Set non-default sort option & select Albums tab in Library
-            libraryVm.setSortOption(SongSortOption.ARTIST)
-            activity.clickNodeWithContentDescription("Albums, 3")
-            assertThat(libraryVm.uiState.value.selectedTab).isEqualTo(LibraryTab.ALBUMS)
-
-            // 1. Tap Queen's "Greatest Hits" card -> AlbumDetail with canonical queenGreatestId (distinct from Journey's Greatest Hits)
-            val queenGreatestCard = checkNotNull(
-                activity.allNodes().lastOrNull { node ->
-                    node.config.getOrNull(SemanticsActions.OnClick) != null &&
-                        node.findAllNodes().any { it.hasExactText("Greatest Hits") } &&
-                        node.findAllNodes().any { it.hasExactText("Queen") }
-                }
-            )
-            queenGreatestCard.config[SemanticsActions.OnClick].action?.invoke()
-            activity.settleUi()
-            assertThat(navController.currentDestination?.route).isEqualTo(Screen.AlbumDetail.route)
-            assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.AlbumDetail.ARG_ALBUM_ID))
-                .isEqualTo(queenGreatestId)
-            assertThat(queenGreatestId).isNotEqualTo(journeyGreatestId)
-            assertThat(activity.allNodes().any { it.hasExactText("Bohemian") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasExactText("Faithfully") }).isFalse()
-            assertThat(bottomBarVisibilityHistory.last()).isFalse()
-
-            // 2. Tap artist attribution in AlbumDetail -> ArtistDetail with Queen's canonical ID
-            activity.clickNodeWithContentDescription("View artist Queen")
-            activity.settleUi()
-            assertThat(navController.currentDestination?.route).isEqualTo(Screen.ArtistDetail.route)
-            assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.ArtistDetail.ARG_ARTIST_ID))
-                .isEqualTo(queenArtistId)
-            assertThat(activity.allNodes().any { it.hasExactText("Hot Space") }).isTrue()
-            assertThat(bottomBarVisibilityHistory.last()).isFalse()
-
-            // 3. Tap "Hot Space" in ArtistDetail shelf -> AlbumDetail for Hot Space
-            activity.clickNodeWithExactText("Hot Space")
-            activity.settleUi()
-            assertThat(navController.currentDestination?.route).isEqualTo(Screen.AlbumDetail.route)
-            assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.AlbumDetail.ARG_ALBUM_ID))
-                .isEqualTo(queenHotSpaceId)
-            assertThat(activity.allNodes().any { it.hasExactText("Under Pressure") }).isTrue()
-
-            // 4. Back from Hot Space AlbumDetail -> returns to Queen ArtistDetail
-            activity.clickNodeWithContentDescription("Back")
-            activity.settleUi()
-            assertThat(navController.currentDestination?.route).isEqualTo(Screen.ArtistDetail.route)
-            assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.ArtistDetail.ARG_ARTIST_ID))
-                .isEqualTo(queenArtistId)
-
-            // 5. Back from Queen ArtistDetail -> returns to Greatest Hits AlbumDetail
-            activity.clickNodeWithContentDescription("Back")
-            activity.settleUi()
-            assertThat(navController.currentDestination?.route).isEqualTo(Screen.AlbumDetail.route)
-            assertThat(navController.currentBackStackEntry?.arguments?.getString(Screen.AlbumDetail.ARG_ALBUM_ID))
-                .isEqualTo(queenGreatestId)
-
-            // 6. Back from Greatest Hits AlbumDetail -> returns to Library with tab & sort preserved
-            activity.clickNodeWithContentDescription("Back")
-            activity.settleUi()
-            assertThat(navController.currentDestination?.route).isEqualTo(Screen.Library.route)
-            assertThat(libraryVm.uiState.value.selectedTab).isEqualTo(LibraryTab.ALBUMS)
-            assertThat(libraryVm.uiState.value.sortOption).isEqualTo(SongSortOption.ARTIST)
-            assertThat(bottomBarVisibilityHistory.last()).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()

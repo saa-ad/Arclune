@@ -111,16 +111,38 @@ class PlaybackLifecycleHardeningTest {
     fun errorRecovery_resetsBudgetOnSuccessfulTransition() {
         val mockController = Mockito.mock(MediaController::class.java)
         whenever(mockController.hasNextMediaItem()).thenReturn(true)
+        whenever(mockController.playbackState).thenReturn(Player.STATE_READY)
         injectController(mockController)
         val listener = playerListener()
 
         repeat(2) { listener.onPlayerError(playbackError()) }
-        // A successful track transition ends the error streak…
-        listener.onEvents(mockController, transitionEvents())
+        // A transition that reaches STATE_READY ends the error streak…
+        val readyEvents = Player.Events(
+            androidx.media3.common.FlagSet.Builder()
+                .add(Player.EVENT_MEDIA_ITEM_TRANSITION)
+                .add(Player.EVENT_PLAYBACK_STATE_CHANGED)
+                .build()
+        )
+        listener.onEvents(mockController, readyEvents)
         repeat(2) { listener.onPlayerError(playbackError()) }
 
         // …so 2 + 2 errors stay within budget: 4 recoveries, no give-up.
         Mockito.verify(mockController, Mockito.times(4)).seekToNextMediaItem()
+    }
+
+    @Test
+    fun errorRecovery_bareTransitionWithoutReady_doesNotResetBudget() {
+        val mockController = Mockito.mock(MediaController::class.java)
+        whenever(mockController.hasNextMediaItem()).thenReturn(true)
+        injectController(mockController)
+        val listener = playerListener()
+
+        repeat(2) { listener.onPlayerError(playbackError()) }
+        // Bare EVENT_MEDIA_ITEM_TRANSITION before reaching STATE_READY must NOT reset budget.
+        listener.onEvents(mockController, transitionEvents())
+        repeat(3) { listener.onPlayerError(playbackError()) }
+
+        Mockito.verify(mockController, Mockito.times(3)).seekToNextMediaItem()
     }
 
     @Test

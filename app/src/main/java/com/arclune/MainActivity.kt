@@ -81,9 +81,16 @@ class MainActivity : ComponentActivity() {
             val hasCompletedOnboarding by settingsRepository.hasCompletedOnboarding.collectAsStateWithLifecycle(
                 initialValue = settingsRepository.isCompletedOnboardingSync()
             )
+            val userReducedMotion by settingsRepository.reducedMotionEnabled.collectAsStateWithLifecycle(
+                initialValue = settingsRepository.isReducedMotionEnabledSync()
+            )
             val variant = ArcluneThemeVariant.fromPersisted(themeMode)
             val effectiveDark = if (variant == ArcluneThemeVariant.CRIMSON) isDarkTheme else variant.defaultDarkTheme
-            ArcluneTheme(variant = variant, darkTheme = effectiveDark) {
+            ArcluneTheme(
+                variant = variant,
+                darkTheme = effectiveDark,
+                userReducedMotion = userReducedMotion
+            ) {
                 if (!hasCompletedOnboarding) {
                     com.arclune.ui.onboarding.OnboardingScreen(
                         onFinish = {

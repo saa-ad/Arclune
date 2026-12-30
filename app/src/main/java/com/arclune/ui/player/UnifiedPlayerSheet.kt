@@ -152,9 +152,9 @@ fun UnifiedPlayerSheet(
             playerSheetState.dragBy(delta)
         }
 
-        // Intercept back button when sheet is expanded or transitioning (including first 5% of expand)
+        // Intercept back button when sheet is expanded or transitioning (including partial drag)
         BackHandler(
-            enabled = playerSheetState.targetValue == PlayerSheetValue.EXPANDED || progress > 0.05f
+            enabled = playerSheetState.targetValue == PlayerSheetValue.EXPANDED || progress > 0.01f
         ) {
             playerSheetState.collapse()
         }
@@ -169,8 +169,8 @@ fun UnifiedPlayerSheet(
         val isVisualizerEnabled by viewModel.isVisualizerEnabled.collectAsStateWithLifecycle()
 
         // Keep PlayerScreen mounted while transitioning so dragging around 0.10f does not destroy/recreate it.
-        var keepFullPlayerMounted by remember { mutableStateOf(playerSheetState.targetValue == PlayerSheetValue.EXPANDED || progress > 0.05f) }
-        if (playerSheetState.targetValue == PlayerSheetValue.EXPANDED || progress > 0.05f) {
+        var keepFullPlayerMounted by remember { mutableStateOf(playerSheetState.targetValue == PlayerSheetValue.EXPANDED || progress > 0.01f) }
+        if (playerSheetState.targetValue == PlayerSheetValue.EXPANDED || progress > 0.01f) {
             keepFullPlayerMounted = true
         } else if (progress <= 0.0f && playerSheetState.targetValue == PlayerSheetValue.COLLAPSED) {
             keepFullPlayerMounted = false

@@ -377,7 +377,7 @@ class LibraryViewModel internal constructor(
                 val added = toggleFavoriteUseCase(songId)
                 emitFeedback(if (added) "Added to Bookmarks" else "Removed from Bookmarks")
             } catch (_: Exception) {
-                emitFeedback("Could not update Favorites", isError = true)
+                emitFeedback("Could not update Bookmarks", isError = true)
             }
         }
     }
@@ -464,6 +464,10 @@ class LibraryViewModel internal constructor(
         deleteLocalSong(song)
     }
 
+    private var libraryJob: kotlinx.coroutines.Job? = null
+    private var sortJob: kotlinx.coroutines.Job? = null
+    private val sortGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
     init {
         checkPermissionAndLoad()
     }
@@ -483,8 +487,6 @@ class LibraryViewModel internal constructor(
             _uiState.update { it.copy(contentState = LibraryContentState.PermissionDenied) }
         }
     }
-
-    private var libraryJob: kotlinx.coroutines.Job? = null
 
     fun loadMusic(forceRefresh: Boolean = false) {
         if (forceRefresh) {
@@ -510,13 +512,13 @@ class LibraryViewModel internal constructor(
                     // Phase 1.1: groupBy + multi-sort over the full library per
                     // emission. CPU-bound (HomeViewModel already does this on
                     // IO); keep it off Main, publish the result back on Main.
-                    val sortOption = _uiState.value.sortOption
+                    val sortGenAtStart = sortGeneration.get()
                     val derived = withContext(defaultDispatcher) {
-                        Triple(
-                            LocalMusicSource.deriveAlbums(songs),
-                            LocalMusicSource.deriveArtists(songs),
-                            sortSongs(songs, sortOption)
-                        )
+                        val albums = LocalMusicSource.deriveAlbums(songs)
+                        val artists = LocalMusicSource.deriveArtists(songs)
+                        val latestSort = _uiState.value.sortOption
+                        val sortedSongs = sortSongs(songs, latestSort)
+                        Triple(albums, artists, sortedSongs)
                     }
                     val (albums, artists, sortedSongs) = derived
 
@@ -528,10 +530,15 @@ class LibraryViewModel internal constructor(
                             )
                         }
                     } else {
+                        val finalSongs = if (sortGeneration.get() != sortGenAtStart) {
+                            withContext(defaultDispatcher) { sortSongs(songs, _uiState.value.sortOption) }
+                        } else {
+                            sortedSongs
+                        }
                         _uiState.update {
                             it.copy(
                                 contentState = LibraryContentState.Loaded(
-                                    songs = sortedSongs,
+                                    songs = finalSongs,
                                     albums = albums,
                                     artists = artists,
                                     playlists = playlists
@@ -562,7 +569,10 @@ class LibraryViewModel internal constructor(
                     } else {
                         current.copy(
                             contentState = LibraryContentState.Error(
-                                e.localizedMessage ?: "Failed to load audio library"
+                                com.arclune.ui.components.UserFriendlyErrorFormatter.format(
+                                    e,
+                                    "Failed to load audio library"
+                                )
                             ),
                             isRefreshing = false
                         )
@@ -577,17 +587,37 @@ class LibraryViewModel internal constructor(
     }
 
     fun setSortOption(option: SongSortOption) {
-        val currentContent = _uiState.value.contentState
-        if (currentContent is LibraryContentState.Loaded) {
-            val sortedSongs = sortSongs(currentContent.songs, option)
-            _uiState.update {
-                it.copy(
-                    sortOption = option,
-                    contentState = currentContent.copy(songs = sortedSongs)
-                )
-            }
-        } else {
+        val gen = sortGeneration.incrementAndGet()
+        sortJob?.cancel()
+        val currentContent = _uiState.value.contentState as? LibraryContentState.Loaded
+        if (currentContent == null) {
             _uiState.update { it.copy(sortOption = option) }
+            return
+        }
+        val snapshotSongs = currentContent.songs
+        if (snapshotSongs.size <= SYNC_SORT_THRESHOLD) {
+            val sortedSongs = sortSongs(snapshotSongs, option)
+            _uiState.update { current ->
+                val latestLoaded = current.contentState as? LibraryContentState.Loaded
+                if (latestLoaded != null) {
+                    current.copy(sortOption = option, contentState = latestLoaded.copy(songs = sortedSongs))
+                } else {
+                    current.copy(sortOption = option)
+                }
+            }
+            return
+        }
+        _uiState.update { it.copy(sortOption = option) }
+        sortJob = viewModelScope.launch {
+            val sortedSongs = withContext(defaultDispatcher) {
+                sortSongs(snapshotSongs, option)
+            }
+            if (sortGeneration.get() != gen) return@launch
+            _uiState.update { current ->
+                val latestLoaded = current.contentState as? LibraryContentState.Loaded ?: return@update current
+                if (current.sortOption != option) return@update current
+                current.copy(contentState = latestLoaded.copy(songs = sortedSongs))
+            }
         }
     }
 
@@ -606,6 +636,7 @@ class LibraryViewModel internal constructor(
 
     companion object {
         private const val MAX_QUICK_RAIL_PLAYLISTS = 12
+        private const val SYNC_SORT_THRESHOLD = 250
         internal const val FEEDBACK_AUTO_DISMISS_MS = 2200L
 
         /**
@@ -626,8 +657,7 @@ class LibraryViewModel internal constructor(
         fun filterDownloadedSongs(songs: List<Song>): List<Song> {
             return songs.filter {
                 it.isDownloaded ||
-                    it.source == com.arclune.domain.model.SongSource.ARCLUNE_DOWNLOAD ||
-                    it.id.value.startsWith("download_")
+                    (it.id.value.startsWith("download_") && it.localAudioUri != null)
             }
         }
 

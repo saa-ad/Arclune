@@ -79,6 +79,15 @@ class SettingsRepositoryImpl @Inject constructor(
         sharedPrefs.getBoolean("has_completed_onboarding", false)
     )
     private val _crossfadeDurationMs = MutableStateFlow(sharedPrefs.getInt("crossfade_duration_ms", 2000))
+    private val _autoQueueSimilarEnabled = MutableStateFlow(
+        sharedPrefs.getBoolean("auto_queue_similar_enabled", true)
+    )
+    private val _reducedMotionEnabled = MutableStateFlow(
+        sharedPrefs.getBoolean("reduced_motion_enabled", false)
+    )
+    private val _dismissedCuratedPlaylistIds = MutableStateFlow(
+        sharedPrefs.getStringSet("dismissed_curated_playlists", emptySet())?.toSet().orEmpty()
+    )
 
     override val themeMode: Flow<String> = _themeMode
 
@@ -94,8 +103,18 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override val crossfadeDurationMs: Flow<Int> = _crossfadeDurationMs
 
+    override val autoQueueSimilarEnabled: Flow<Boolean> = _autoQueueSimilarEnabled
+
+    override val reducedMotionEnabled: Flow<Boolean> = _reducedMotionEnabled
+
+    override val dismissedCuratedPlaylistIds: Flow<Set<String>> = _dismissedCuratedPlaylistIds
+
     override fun isCompletedOnboardingSync(): Boolean {
         return sharedPrefs.getBoolean("has_completed_onboarding", false)
+    }
+
+    override fun isReducedMotionEnabledSync(): Boolean {
+        return sharedPrefs.getBoolean("reduced_motion_enabled", false)
     }
 
     override suspend fun setThemeMode(mode: String) {
@@ -106,8 +125,9 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setDarkTheme(isDark: Boolean) {
-        sharedPrefs.edit().putBoolean("is_dark_theme", isDark).apply()
-        _isDarkTheme.value = isDark
+        // Premium Crimson Dark-first is the only supported theme; keep dark mode locked.
+        sharedPrefs.edit().putBoolean("is_dark_theme", true).apply()
+        _isDarkTheme.value = true
     }
 
     override suspend fun setVisualizerEnabled(enabled: Boolean) {
@@ -134,5 +154,23 @@ class SettingsRepositoryImpl @Inject constructor(
         val clamped = durationMs.coerceIn(0, 10000)
         sharedPrefs.edit().putInt("crossfade_duration_ms", clamped).apply()
         _crossfadeDurationMs.value = clamped
+    }
+
+    override suspend fun setAutoQueueSimilarEnabled(enabled: Boolean) {
+        sharedPrefs.edit().putBoolean("auto_queue_similar_enabled", enabled).apply()
+        _autoQueueSimilarEnabled.value = enabled
+    }
+
+    override suspend fun setReducedMotionEnabled(enabled: Boolean) {
+        sharedPrefs.edit().putBoolean("reduced_motion_enabled", enabled).apply()
+        _reducedMotionEnabled.value = enabled
+    }
+
+    override suspend fun dismissCuratedPlaylist(curatedId: String) {
+        val clean = curatedId.trim()
+        if (clean.isBlank()) return
+        val updated = _dismissedCuratedPlaylistIds.value + clean
+        sharedPrefs.edit().putStringSet("dismissed_curated_playlists", HashSet(updated)).apply()
+        _dismissedCuratedPlaylistIds.value = updated
     }
 }

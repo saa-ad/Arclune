@@ -15,6 +15,7 @@ import com.arclune.domain.catalog.CatalogResult
 import com.arclune.domain.catalog.CatalogTrack
 import com.arclune.domain.catalog.RelatedTracksCapable
 import com.arclune.domain.catalog.TrackAvailability
+import com.arclune.domain.catalog.toCatalogTrack
 import com.arclune.domain.model.DiscoveryItem
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
@@ -373,6 +374,13 @@ class CatalogRepositoryImplTest {
 
     @Test
     fun searchTracks_delegatesToDiscovery_mapsAvailability_reconciles_andMarksPaginationUnsupportedForOffset() = runTest {
+        val audiusLockedItem = DiscoveryItem(
+            provider = "audius",
+            providerItemId = "au-300",
+            title = "Sunrise Locked",
+            artist = "Sol",
+            extra = mapOf("isStreamable" to "false")
+        )
         val discovery = FakeDiscoveryRepository { _, _ ->
             Result.Success(
                 listOf(
@@ -397,13 +405,7 @@ class CatalogRepositoryImplTest {
                             "audioDownloadAllowed" to "true"
                         )
                     ),
-                    DiscoveryItem(
-                        provider = "audius",
-                        providerItemId = "au-300",
-                        title = "Sunrise Locked",
-                        artist = "Sol",
-                        extra = mapOf("isStreamable" to "false")
-                    )
+                    audiusLockedItem
                 )
             )
         }
@@ -427,7 +429,9 @@ class CatalogRepositoryImplTest {
         val firstPage = repository.searchTracks("Sunrise")
 
         assertThat(firstPage.paginationSupported).isFalse()
-        assertThat(firstPage.succeededProviders).containsExactly("itunes", "jamendo", "audius")
+        // Confirmed-unplayable audius track (isStreamable=false, no previewUrl) is filtered out by SearchPlayabilityFilter.
+        assertThat(firstPage.succeededProviders).containsExactly("itunes", "jamendo")
+        assertThat(firstPage.items.map { it.providerTrackId }).containsExactly("it-100", "jm-200")
 
         val itunesTrack = firstPage.items.first { it.providerTrackId == "it-100" }
         assertThat(itunesTrack.providerId).isEqualTo("itunes")
@@ -438,7 +442,7 @@ class CatalogRepositoryImplTest {
         assertThat(jamendoTrack.availability).isEqualTo(TrackAvailability.Downloaded("file:///music/jm-200.mp3"))
         assertThat(jamendoTrack.matchedLocalSongId).isEqualTo(MediaId("download_jamendo:jm-200"))
 
-        val audiusLocked = firstPage.items.first { it.providerTrackId == "au-300" }
+        val audiusLocked = audiusLockedItem.toCatalogTrack()
         assertThat(audiusLocked.availability).isEqualTo(TrackAvailability.MetadataOnly)
         assertThat(audiusLocked.toPlayableSongOrNull()).isNull()
 

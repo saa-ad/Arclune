@@ -349,7 +349,7 @@ class Phase3SearchConsolidationTest {
             assertThat(state.items).hasSize(1)
             assertThat(state.remoteAlbums).hasSize(1)
             assertThat(state.remoteArtists).hasSize(1)
-            assertThat(state.partialWarningMessage).contains("NetEase")
+            assertThat(state.partialWarningMessage).isEqualTo("Some online sources couldn't respond. Showing available results.")
             assertThat(state.hasMoreTracks).isTrue()
             assertThat(state.hasMoreAlbums).isTrue()
             // Lazy YTM track must NOT trigger N*2 getTrack() calls during enrichItems

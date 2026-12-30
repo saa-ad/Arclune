@@ -120,7 +120,7 @@ class CuratedSongActionsTest {
 
     @Test
     fun curatedTrack_canBeAddedToFavorites() = runTest(testDispatcher) {
-        val curatedSongId = MediaId("jiosaavn:9-spl1EK") // Maikhana
+        val curatedSongId = MediaId("jiosaavn:lI-UlXSP") // Notion
 
         // Initial state: not favorite
         assertThat(repository.isFavorite(curatedSongId)).isFalse()
@@ -136,16 +136,16 @@ class CuratedSongActionsTest {
         // Verify it appears in GetFavoriteSongsUseCase
         val favorites = getFavoriteSongsUseCase().first()
         assertThat(favorites).hasSize(1)
-        assertThat(favorites[0].id.value).isEqualTo("jiosaavn:9-spl1EK")
-        assertThat(favorites[0].title).isEqualTo("Maikhana")
-        assertThat(favorites[0].artist).isEqualTo("Aric")
+        assertThat(favorites[0].id.value).isEqualTo("jiosaavn:lI-UlXSP")
+        assertThat(favorites[0].title).isEqualTo("Notion")
+        assertThat(favorites[0].artist).isEqualTo("The Rare Occasions")
     }
 
     // ── 2. A curated track can be removed from Favorites ───────────────────────
 
     @Test
     fun curatedTrack_canBeRemovedFromFavorites() = runTest(testDispatcher) {
-        val curatedSongId = MediaId("jiosaavn:9-spl1EK")
+        val curatedSongId = MediaId("jiosaavn:lI-UlXSP")
 
         // Add to favorites
         repository.toggleFavorite(curatedSongId)
@@ -168,7 +168,7 @@ class CuratedSongActionsTest {
 
     @Test
     fun favoriteState_persistsAcrossRepositoryReload() = runTest(testDispatcher) {
-        val curatedSongId = MediaId("jiosaavn:M0BSUtZd") // I Met Her Again
+        val curatedSongId = MediaId("jiosaavn:Y40_BDwl") // Sailor Song
 
         // Add to favorites
         repository.toggleFavorite(curatedSongId)
@@ -190,7 +190,7 @@ class CuratedSongActionsTest {
         assertThat(reloadedRepo.isFavorite(curatedSongId)).isTrue()
         val favorites = reloadedFavoritesUseCase().first()
         assertThat(favorites).hasSize(1)
-        assertThat(favorites[0].title).isEqualTo("I Met Her Again")
+        assertThat(favorites[0].title).isEqualTo("Sailor Song")
     }
 
     // ── 4. A curated track can be added to a normal user-created playlist ───────
@@ -198,12 +198,12 @@ class CuratedSongActionsTest {
     @Test
     fun curatedTrack_canBeAddedToUserCreatedPlaylist() = runTest(testDispatcher) {
         val userPlaylistId = repository.createPlaylist("Chill Mix")
-        val curatedSongId = MediaId("jiosaavn:9-spl1EK")
+        val curatedSongId = MediaId("jiosaavn:lI-UlXSP")
 
         repository.addSongToPlaylist(userPlaylistId, curatedSongId)
 
         val storedSongIds = repository.getPlaylistSongIds(userPlaylistId)
-        assertThat(storedSongIds).contains("jiosaavn:9-spl1EK")
+        assertThat(storedSongIds).contains("jiosaavn:lI-UlXSP")
     }
 
     // ── 5. The track appears in the destination playlist ───────────────────────
@@ -211,16 +211,16 @@ class CuratedSongActionsTest {
     @Test
     fun curatedTrack_appearsInDestinationPlaylist() = runTest(testDispatcher) {
         val userPlaylistId = repository.createPlaylist("Night Drive")
-        val curatedSongId = MediaId("jiosaavn:toFSmKvK") // Ansuna
+        val curatedSongId = MediaId("jiosaavn:GNxqbRJY") // her
 
         repository.addSongToPlaylist(userPlaylistId, curatedSongId)
 
         val playlistSongs = repository.getPlaylistSongs(userPlaylistId).first()
         assertThat(playlistSongs).hasSize(1)
-        assertThat(playlistSongs[0].title).isEqualTo("Ansuna")
-        assertThat(playlistSongs[0].artist).isEqualTo("Rishabh Vyas")
+        assertThat(playlistSongs[0].title).isEqualTo("her")
+        assertThat(playlistSongs[0].artist).isEqualTo("JVKE")
         assertThat(playlistSongs[0].providerId).isEqualTo("jiosaavn")
-        assertThat(playlistSongs[0].providerTrackId).isEqualTo("toFSmKvK")
+        assertThat(playlistSongs[0].providerTrackId).isEqualTo("GNxqbRJY")
     }
 
     // ── 6. The same track does not create unintended duplicates ────────────────
@@ -228,7 +228,7 @@ class CuratedSongActionsTest {
     @Test
     fun curatedTrack_preventsUnintendedDuplicatesInPlaylist() = runTest(testDispatcher) {
         val userPlaylistId = repository.createPlaylist("Favorites")
-        val curatedSongId = MediaId("jiosaavn:9-spl1EK")
+        val curatedSongId = MediaId("jiosaavn:lI-UlXSP")
 
         // Add once
         repository.addSongToPlaylist(userPlaylistId, curatedSongId)
@@ -258,7 +258,7 @@ class CuratedSongActionsTest {
         )
 
         // Attempt rename
-        protectedRepo.renamePlaylist(CuratedPlaylistDataSource.CURATED_DIL_SE_ID, "Hacked")
+        protectedRepo.renamePlaylist(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID, "Hacked")
         verify(mockPlaylistDao, never()).rename(any(), any(), any())
 
         // Attempt delete
@@ -266,11 +266,11 @@ class CuratedSongActionsTest {
         verify(mockPlaylistDao, never()).delete(any())
 
         // Attempt adding track to curated playlist
-        protectedRepo.addSongToPlaylist(CuratedPlaylistDataSource.CURATED_DIL_SE_ID, MediaId("device_123"))
+        protectedRepo.addSongToPlaylist(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID, MediaId("device_123"))
         verify(mockPlaylistSongDao, never()).insert(any())
 
         // Attempt removing track from curated playlist
-        protectedRepo.removeSongFromPlaylist(CuratedPlaylistDataSource.CURATED_DIL_SE_ID, MediaId("jiosaavn:9-spl1EK"))
+        protectedRepo.removeSongFromPlaylist(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID, MediaId("jiosaavn:lI-UlXSP"))
         verify(mockPlaylistSongDao, never()).delete(any(), any())
     }
 
@@ -278,15 +278,15 @@ class CuratedSongActionsTest {
 
     @Test
     fun downloadRequest_forCuratedTrack_reachesNormalDownloadPipeline() = runTest(testDispatcher) {
-        val curatedTrack = curatedSource.getCuratedTracks(CuratedPlaylistDataSource.CURATED_DIL_SE_ID)[0]
+        val curatedTrack = curatedSource.getCuratedTracks(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)[0]
         assertThat(curatedTrack.providerId).isEqualTo("jiosaavn")
-        assertThat(curatedTrack.providerTrackId).isEqualTo("9-spl1EK")
+        assertThat(curatedTrack.providerTrackId).isEqualTo("lI-UlXSP")
 
         val discoveryItem = curatedTrack.toDownloadDiscoveryItem()
         assertThat(discoveryItem).isNotNull()
         assertThat(discoveryItem!!.provider).isEqualTo("jiosaavn")
-        assertThat(discoveryItem.providerItemId).isEqualTo("9-spl1EK")
-        assertThat(discoveryItem.title).isEqualTo("Maikhana")
+        assertThat(discoveryItem.providerItemId).isEqualTo("lI-UlXSP")
+        assertThat(discoveryItem.title).isEqualTo("Notion")
 
         var enqueuedItem: DiscoveryItem? = null
         val fakeDownloadRepo = object : DownloadRepository {
@@ -313,7 +313,7 @@ class CuratedSongActionsTest {
         val success = helper.download(curatedTrack)
         assertThat(success).isTrue()
         assertThat(enqueuedItem).isNotNull()
-        assertThat(enqueuedItem!!.providerItemId).isEqualTo("9-spl1EK")
+        assertThat(enqueuedItem!!.providerItemId).isEqualTo("lI-UlXSP")
     }
 
     // ── 9. Downloaded curated tracks resolve to their local files ───────────────
@@ -328,19 +328,19 @@ class CuratedSongActionsTest {
         val downloadEntity = DownloadEntity(
             id = 55L,
             provider = "jiosaavn",
-            providerItemId = "9-spl1EK",
-            title = "Maikhana",
-            artist = "Aric",
-            album = "Maikhana",
-            durationMs = 147000L,
+            providerItemId = "lI-UlXSP",
+            title = "Notion",
+            artist = "The Rare Occasions",
+            album = "Notion",
+            durationMs = 195000L,
             status = "COMPLETED",
             destinationPath = tempAudio.absolutePath,
             localAudioUri = Uri.fromFile(tempAudio).toString()
         )
         downloadDao.insert(downloadEntity)
 
-        val playlistSongs = repository.getPlaylistSongs(CuratedPlaylistDataSource.CURATED_DIL_SE_ID).first()
-        val maikhana = playlistSongs.find { it.providerTrackId == "9-spl1EK" }
+        val playlistSongs = repository.getPlaylistSongs(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID).first()
+        val maikhana = playlistSongs.find { it.providerTrackId == "lI-UlXSP" }
 
         assertThat(maikhana).isNotNull()
         assertThat(maikhana!!.id.value).isEqualTo("download_55")
@@ -352,7 +352,7 @@ class CuratedSongActionsTest {
 
     @Test
     fun songIdentity_remainsConsistentAcrossCurated_Favorites_Playlists_Downloads() = runTest(testDispatcher) {
-        val curatedSongId = MediaId("jiosaavn:9-spl1EK")
+        val curatedSongId = MediaId("jiosaavn:lI-UlXSP")
 
         // 1. Add to Favorites as curated track
         repository.toggleFavorite(curatedSongId)
@@ -370,11 +370,11 @@ class CuratedSongActionsTest {
         val downloadEntity = DownloadEntity(
             id = 77L,
             provider = "jiosaavn",
-            providerItemId = "9-spl1EK",
-            title = "Maikhana",
-            artist = "Aric",
-            album = "Maikhana",
-            durationMs = 147000L,
+            providerItemId = "lI-UlXSP",
+            title = "Notion",
+            artist = "The Rare Occasions",
+            album = "Notion",
+            durationMs = 195000L,
             status = "COMPLETED",
             destinationPath = tempAudio.absolutePath,
             localAudioUri = Uri.fromFile(tempAudio).toString()

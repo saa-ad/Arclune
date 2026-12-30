@@ -110,8 +110,11 @@ class PlaylistDetailControlsTest {
         advanceUntilIdle()
 
         val captor = argumentCaptor<List<Song>>()
-        verify(playbackController).playQueue(captor.capture(), any(), eq(7L))
+        val contextCaptor = argumentCaptor<com.arclune.domain.model.PlaybackContext>()
+        verify(playbackController).playQueue(captor.capture(), eq(0), contextCaptor.capture())
         assertThat(captor.firstValue).containsExactlyElementsIn(mixed).inOrder()
+        assertThat(contextCaptor.firstValue.playlistId).isEqualTo(7L)
+        assertThat(contextCaptor.firstValue.type).isEqualTo(com.arclune.domain.model.PlaybackContextType.PLAYLIST)
     }
 
     @Test
@@ -121,10 +124,12 @@ class PlaylistDetailControlsTest {
         viewModel.shufflePlay()
         advanceUntilIdle()
 
-        verify(playbackController).setShuffleModeEnabled(true)
         val captor = argumentCaptor<List<Song>>()
-        verify(playbackController).playQueue(captor.capture(), any(), eq(7L))
+        val contextCaptor = argumentCaptor<com.arclune.domain.model.PlaybackContext>()
+        verify(playbackController).playQueueShuffled(captor.capture(), any(), contextCaptor.capture())
         assertThat(captor.firstValue).containsExactlyElementsIn(mixed)
+        assertThat(contextCaptor.firstValue.playlistId).isEqualTo(7L)
+        assertThat(contextCaptor.firstValue.type).isEqualTo(com.arclune.domain.model.PlaybackContextType.PLAYLIST)
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.arclune.core.util.TimeUtils
 import com.arclune.domain.catalog.canonical.CatalogProvenance
 import com.arclune.domain.catalog.canonical.FieldProvenance
 import com.arclune.domain.model.PlaybackCapability
+import com.arclune.domain.model.PlaybackState
 import com.arclune.domain.model.Song
 import com.arclune.domain.model.SongSource
 import com.arclune.domain.playback.MatchEvaluation
@@ -27,9 +28,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +70,10 @@ class PlaybackResolutionCoordinator @Inject constructor(
 
     internal var uriParser: (String) -> Uri = { Uri.parse(it) }
 
+    // Dedicated coordinator-owned scope so navigating away from Search/Album/Artist
+    // never silently kills an active lookup and wedges state in Searching/MatchingCandidate.
+    private val coordinatorScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
     private val _resolutionState = MutableStateFlow<PlaybackResolutionState>(
         PlaybackResolutionState.Waiting()
     )
@@ -77,18 +84,24 @@ class PlaybackResolutionCoordinator @Inject constructor(
 
     fun startResolution(
         identity: RecordingIdentity,
-        scope: CoroutineScope,
-        forceRefresh: Boolean = false
+        scope: CoroutineScope? = null,
+        forceRefresh: Boolean = false,
+        preserveCleanMisses: Boolean = false
     ) {
         val currentState = _resolutionState.value
         val currentTarget = currentState.target
-        if (!forceRefresh &&
-            currentTarget?.stableKey == identity.stableKey &&
-            (currentState is PlaybackResolutionState.Searching ||
-                currentState is PlaybackResolutionState.MatchingCandidate ||
-                currentState is PlaybackResolutionState.FullVersionFound ||
-                currentState is PlaybackResolutionState.PlaybackReady)
-        ) {
+        val isSameTarget = currentTarget?.stableKey == identity.stableKey
+        val jobStillRunning = activeJob?.isActive == true
+        val alreadyResolvedForTarget = isSameTarget && (
+            currentState is PlaybackResolutionState.FullVersionFound ||
+                currentState is PlaybackResolutionState.PlaybackReady
+            )
+        val alreadySearchingForTarget = isSameTarget && jobStillRunning && (
+            currentState is PlaybackResolutionState.Waiting ||
+                currentState is PlaybackResolutionState.Searching ||
+                currentState is PlaybackResolutionState.MatchingCandidate
+            )
+        if (!forceRefresh && (alreadyResolvedForTarget || alreadySearchingForTarget)) {
             return
         }
 
@@ -96,92 +109,118 @@ class PlaybackResolutionCoordinator @Inject constructor(
         activeJob?.cancel()
         _resolutionState.value = PlaybackResolutionState.Waiting(identity)
 
-        activeJob = scope.launch {
-            if (!isCurrentGeneration(gen)) return@launch
+        val launchScope = coordinatorScope
+        activeJob = launchScope.launch {
+            try {
+                if (!isCurrentGeneration(gen)) return@launch
 
-            if (!forceRefresh) {
-                cache.getResolved(identity)?.let { (cachedSong, confidence) ->
+                if (!forceRefresh) {
+                    cache.getResolved(identity)?.let { (cachedSong, confidence) ->
+                        if (isCurrentGeneration(gen)) {
+                            _resolutionState.value = PlaybackResolutionState.FullVersionFound(
+                                target = identity,
+                                resolvedSong = cachedSong,
+                                confidence = confidence
+                            )
+                        }
+                        return@launch
+                    }
+                } else {
+                    if (preserveCleanMisses) {
+                        cache.invalidateResolved(identity)
+                    } else {
+                        cache.invalidate(identity)
+                    }
+                }
+
+                val eligibleProviders = eligiblePlaybackProviders()
+                if (eligibleProviders.isEmpty()) {
                     if (isCurrentGeneration(gen)) {
-                        _resolutionState.value = PlaybackResolutionState.FullVersionFound(
+                        _resolutionState.value = PlaybackResolutionState.NotFound(
                             target = identity,
-                            resolvedSong = cachedSong,
-                            confidence = confidence
+                            providersChecked = 0,
+                            previewAvailable = !identity.previewUrl.isNullOrBlank()
                         )
                     }
                     return@launch
                 }
-            } else {
-                cache.invalidate(identity)
-            }
 
-            val eligibleProviders = eligiblePlaybackProviders()
-            if (eligibleProviders.isEmpty()) {
                 if (isCurrentGeneration(gen)) {
-                    _resolutionState.value = PlaybackResolutionState.NotFound(
+                    _resolutionState.value = PlaybackResolutionState.Searching(
                         target = identity,
-                        providersChecked = 0,
+                        checkedProviders = 0,
+                        totalProviders = eligibleProviders.size
+                    )
+                }
+
+                val outcome = resolveInternal(
+                    identity = identity,
+                    forceRefresh = forceRefresh,
+                    preserveCleanMisses = preserveCleanMisses,
+                    onProgress = { checked, total ->
+                        if (isCurrentGeneration(gen)) {
+                            _resolutionState.update { state ->
+                                if (state is PlaybackResolutionState.Searching && state.target.stableKey == identity.stableKey) {
+                                    state.copy(checkedProviders = checked, totalProviders = total)
+                                } else state
+                            }
+                        }
+                    },
+                    onMatching = { count ->
+                        if (isCurrentGeneration(gen)) {
+                            _resolutionState.value = PlaybackResolutionState.MatchingCandidate(
+                                target = identity,
+                                candidateCount = count
+                            )
+                        }
+                    }
+                )
+
+                if (!isCurrentGeneration(gen)) return@launch
+
+                _resolutionState.value = when (outcome) {
+                    is PlaybackResolutionOutcome.Resolved -> PlaybackResolutionState.FullVersionFound(
+                        target = identity,
+                        resolvedSong = outcome.song,
+                        confidence = outcome.confidence
+                    )
+                    is PlaybackResolutionOutcome.FailedRetryable -> PlaybackResolutionState.Retry(
+                        target = identity,
+                        message = outcome.reason,
+                        failedProviderCount = outcome.failedProviders.size
+                    )
+                    is PlaybackResolutionOutcome.NotFound -> PlaybackResolutionState.NotFound(
+                        target = identity,
+                        providersChecked = outcome.providersChecked,
                         previewAvailable = !identity.previewUrl.isNullOrBlank()
                     )
                 }
-                return@launch
-            }
-
-            if (isCurrentGeneration(gen)) {
-                _resolutionState.value = PlaybackResolutionState.Searching(
-                    target = identity,
-                    checkedProviders = 0,
-                    totalProviders = eligibleProviders.size
-                )
-            }
-
-            val outcome = resolveInternal(
-                identity = identity,
-                forceRefresh = forceRefresh,
-                onProgress = { checked, total ->
-                    if (isCurrentGeneration(gen)) {
-                        _resolutionState.update { state ->
-                            if (state is PlaybackResolutionState.Searching && state.target.stableKey == identity.stableKey) {
-                                state.copy(checkedProviders = checked, totalProviders = total)
-                            } else state
-                        }
-                    }
-                },
-                onMatching = { count ->
-                    if (isCurrentGeneration(gen)) {
-                        _resolutionState.value = PlaybackResolutionState.MatchingCandidate(
-                            target = identity,
-                            candidateCount = count
-                        )
-                    }
+            } catch (e: CancellationException) {
+                if (isCurrentGeneration(gen)) {
+                    _resolutionState.value = PlaybackResolutionState.Waiting()
                 }
-            )
-
-            if (!isCurrentGeneration(gen)) return@launch
-
-            _resolutionState.value = when (outcome) {
-                is PlaybackResolutionOutcome.Resolved -> PlaybackResolutionState.FullVersionFound(
-                    target = identity,
-                    resolvedSong = outcome.song,
-                    confidence = outcome.confidence
-                )
-                is PlaybackResolutionOutcome.FailedRetryable -> PlaybackResolutionState.Retry(
-                    target = identity,
-                    message = outcome.reason,
-                    failedProviderCount = outcome.failedProviders.size
-                )
-                is PlaybackResolutionOutcome.NotFound -> PlaybackResolutionState.NotFound(
-                    target = identity,
-                    providersChecked = outcome.providersChecked,
-                    previewAvailable = !identity.previewUrl.isNullOrBlank()
-                )
+                throw e
+            } catch (_: Exception) {
+                if (isCurrentGeneration(gen)) {
+                    _resolutionState.value = PlaybackResolutionState.Retry(
+                        target = identity,
+                        message = "Couldn't complete full-version lookup. Tap Retry.",
+                        failedProviderCount = 0
+                    )
+                }
             }
         }
     }
 
-    fun retry(scope: CoroutineScope, playbackController: PlaybackController? = null) {
+    fun retry(scope: CoroutineScope? = null, playbackController: PlaybackController? = null) {
         val currentTarget = _resolutionState.value.target ?: return
-        // Smart retry preserves clean-miss skip cache; transient validation errors are no longer recorded as clean misses.
-        startResolution(identity = currentTarget, scope = scope, forceRefresh = false)
+        // Smart retry preserves clean-miss skip cache; transient validation errors are not recorded as clean misses.
+        startResolution(
+            identity = currentTarget,
+            scope = scope,
+            forceRefresh = true,
+            preserveCleanMisses = true
+        )
     }
 
     fun playResolved(
@@ -192,18 +231,67 @@ class PlaybackResolutionCoordinator @Inject constructor(
         val state = _resolutionState.value
         val found = state as? PlaybackResolutionState.FullVersionFound ?: return
         val gen = activeGeneration.get()
+        @Suppress("USELESS_CAST")
+        val playbackSnapshot = (playbackController.playbackState as StateFlow<PlaybackState>?)?.value
+        val activeSong = playbackSnapshot?.currentSong
+        val activeMatchesTarget = activeSong != null && matchesIdentity(activeSong, found.target)
+        val preservedPositionMs = if (activeMatchesTarget) playbackSnapshot?.currentPositionMs?.coerceAtLeast(0L) ?: 0L else 0L
+        val preservedContext = playbackSnapshot?.playbackContext ?: com.arclune.domain.model.PlaybackContext.None
+
         scope.launch {
             if (!isCurrentGeneration(gen)) return@launch
-            if (queueContext.isNotEmpty()) {
-                val updatedQueue = queueContext.map { item ->
-                    val sameItem = (item.providerId == found.target.metadataProviderId &&
-                        item.providerTrackId == found.target.metadataTrackId) ||
-                        item.id == found.resolvedSong.id
-                    if (sameItem) found.resolvedSong else item
+
+            // Guard against applying a stale resolved track on top of a different song.
+            @Suppress("USELESS_CAST")
+            val currentAtCommit = (playbackController.playbackState as StateFlow<PlaybackState>?)?.value?.currentSong
+            if (activeSong != null && currentAtCommit != null && currentAtCommit.id != activeSong.id) {
+                return@launch
+            }
+            // If another unrelated song is currently active, do not hijack playback with this banner's result.
+            if (activeSong != null && !activeMatchesTarget) {
+                return@launch
+            }
+
+            if (activeSong != null && activeMatchesTarget) {
+                val upgradedInPlace = playbackController.replaceActiveSongPreservingPosition(
+                    expectedSongId = activeSong.id.value,
+                    replacement = found.resolvedSong,
+                    positionMs = preservedPositionMs,
+                    resumePlayback = true
+                )
+                if (upgradedInPlace) {
+                    _resolutionState.update { current ->
+                        if (isCurrentGeneration(gen) &&
+                            current is PlaybackResolutionState.FullVersionFound &&
+                            current.target.stableKey == found.target.stableKey
+                        ) {
+                            PlaybackResolutionState.PlaybackReady(
+                                target = found.target,
+                                resolvedSong = found.resolvedSong
+                            )
+                        } else current
+                    }
+                    return@launch
                 }
-                val idx = updatedQueue.indexOfFirst { it.id == found.resolvedSong.id }
-                    .let { if (it >= 0) it else 0 }
-                playbackController.playQueue(updatedQueue, idx)
+            }
+
+            if (queueContext.isNotEmpty()) {
+                val matchIndex = queueContext.indexOfFirst { item ->
+                    matchesIdentity(item, found.target) || item.id == found.resolvedSong.id
+                }
+                if (matchIndex >= 0) {
+                    val updatedQueue = queueContext.toMutableList().apply {
+                        this[matchIndex] = found.resolvedSong
+                    }
+                    if (preservedContext.type != com.arclune.domain.model.PlaybackContextType.NONE) {
+                        playbackController.playQueue(updatedQueue, matchIndex, preservedContext)
+                    } else {
+                        playbackController.playQueue(updatedQueue, matchIndex)
+                    }
+                } else {
+                    // Never substitute index 0 of an unrelated queue on mismatch!
+                    playbackController.play(found.resolvedSong)
+                }
             } else {
                 playbackController.play(found.resolvedSong)
             }
@@ -221,6 +309,19 @@ class PlaybackResolutionCoordinator @Inject constructor(
         }
     }
 
+    internal fun matchesIdentity(song: Song, identity: RecordingIdentity): Boolean {
+        val targetPid = ProviderFormatter.canonicalProviderId(identity.metadataProviderId)
+        val songMetaPid = ProviderFormatter.canonicalProviderId(song.effectiveMetadataProviderId)
+        val songPlayPid = ProviderFormatter.canonicalProviderId(song.providerId)
+        val metaTrackMatch = targetPid.isNotBlank() &&
+            identity.metadataTrackId.isNotBlank() &&
+            ((songMetaPid == targetPid && song.effectiveMetadataTrackId == identity.metadataTrackId) ||
+                (songPlayPid == targetPid && song.providerTrackId == identity.metadataTrackId))
+        if (metaTrackMatch) return true
+        return song.title.equals(identity.title, ignoreCase = true) &&
+            song.artist.equals(identity.mainArtist, ignoreCase = true)
+    }
+
     fun dismiss() {
         activeGeneration.incrementAndGet()
         activeJob?.cancel()
@@ -234,16 +335,12 @@ class PlaybackResolutionCoordinator @Inject constructor(
 
     /**
      * Direct suspending resolution used by queue builders (Album/Artist Play, Discover Play,
-     * pre-fetching) without touching the interactive banner state.
+     * pre-fetching) without touching or clobbering an unrelated interactive banner state.
      */
     suspend fun resolveForPlayback(
         identity: RecordingIdentity,
         forceRefresh: Boolean = false
     ): PlaybackResolutionOutcome {
-        val activeBannerTarget = _resolutionState.value.target
-        if (activeBannerTarget != null && activeBannerTarget.stableKey != identity.stableKey) {
-            dismiss()
-        }
         if (!forceRefresh) {
             cache.getResolved(identity)?.let { (song, confidence) ->
                 return PlaybackResolutionOutcome.Resolved(song, confidence)
@@ -262,6 +359,7 @@ class PlaybackResolutionCoordinator @Inject constructor(
     private suspend fun resolveInternal(
         identity: RecordingIdentity,
         forceRefresh: Boolean,
+        preserveCleanMisses: Boolean = false,
         onProgress: (checked: Int, total: Int) -> Unit,
         onMatching: (candidateCount: Int) -> Unit
     ): PlaybackResolutionOutcome = withContext(ioDispatcher) {
@@ -331,7 +429,7 @@ class PlaybackResolutionCoordinator @Inject constructor(
             return@withContext PlaybackResolutionOutcome.NotFound(providersChecked = 0)
         }
 
-        val skipProviders = if (forceRefresh) emptySet() else cache.getProvidersToSkipOnRetry(identity)
+        val skipProviders = if (forceRefresh && !preserveCleanMisses) emptySet() else cache.getProvidersToSkipOnRetry(identity)
         val providersToQuery = allEligible.filterNot { provider ->
             canonicalIdOf(provider) in skipProviders
         }.ifEmpty { allEligible }
@@ -462,29 +560,45 @@ class PlaybackResolutionCoordinator @Inject constructor(
         val verificationFailedProviders = mutableSetOf<String>().apply {
             if (directProviderFailed && directPid.isNotBlank()) add(directPid)
         }
-        for (candidate in verificationCandidates) {
-            val resolvedStream = try {
-                resolveStreamCapability(candidate.provider, candidate.track)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                verificationNetworkFailure = true
-                verificationFailedProviders.add(candidate.canonicalPid)
-                null
-            }
-            if (!resolvedStream.isNullOrBlank()) {
-                val resolvedSong = buildMetadataLockedSong(
-                    identity = identity,
-                    playbackProviderId = candidate.canonicalPid,
-                    playbackTrack = candidate.track,
-                    streamUrl = resolvedStream
-                )
-                cache.putResolved(identity, resolvedSong, confidence = candidate.evaluation.confidence)
-                return@withContext PlaybackResolutionOutcome.Resolved(
-                    song = resolvedSong,
-                    confidence = candidate.evaluation.confidence
-                )
-            }
+        // Bounded concurrent verification (2 at a time) while honoring candidate rank order.
+        val verificationSemaphore = kotlinx.coroutines.sync.Semaphore(2)
+        val verificationResults = kotlinx.coroutines.coroutineScope {
+            verificationCandidates.mapIndexed { rankIdx, candidate ->
+                async {
+                    verificationSemaphore.withPermit {
+                        val stream = try {
+                            resolveStreamCapability(candidate.provider, candidate.track)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            synchronized(verificationFailedProviders) {
+                                verificationNetworkFailure = true
+                                verificationFailedProviders.add(candidate.canonicalPid)
+                            }
+                            null
+                        }
+                        Triple(rankIdx, candidate, stream)
+                    }
+                }
+            }.awaitAll()
+        }
+        val winning = verificationResults
+            .filter { !it.third.isNullOrBlank() }
+            .minByOrNull { it.first }
+        if (winning != null) {
+            val candidate = winning.second
+            val resolvedStream = winning.third!!
+            val resolvedSong = buildMetadataLockedSong(
+                identity = identity,
+                playbackProviderId = candidate.canonicalPid,
+                playbackTrack = candidate.track,
+                streamUrl = resolvedStream
+            )
+            cache.putResolved(identity, resolvedSong, confidence = candidate.evaluation.confidence)
+            return@withContext PlaybackResolutionOutcome.Resolved(
+                song = resolvedSong,
+                confidence = candidate.evaluation.confidence
+            )
         }
 
         val failedProviders = (reports.filter { it.failed }.map { it.canonicalId } + verificationFailedProviders).toSet()
@@ -661,9 +775,9 @@ class PlaybackResolutionCoordinator @Inject constructor(
 private const val MAX_CONCURRENT_PROVIDER_SEARCHES = 4
 private const val PER_PROVIDER_SEARCH_LIMIT = 10
 private const val MAX_CANDIDATES_PER_PROVIDER = 2
-private const val MAX_CANDIDATE_VERIFICATIONS = 8
-private const val PROVIDER_SEARCH_TIMEOUT_MS = 8_000L
-private const val PROVIDER_TRACK_TIMEOUT_MS = 10_000L
+private const val MAX_CANDIDATE_VERIFICATIONS = 6
+private const val PROVIDER_SEARCH_TIMEOUT_MS = 5_000L
+private const val PROVIDER_TRACK_TIMEOUT_MS = 6_000L
 
 private val PROVIDER_RELIABILITY_TIER = mapOf(
     "ytm" to 0.06,

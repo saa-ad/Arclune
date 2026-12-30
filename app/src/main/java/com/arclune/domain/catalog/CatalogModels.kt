@@ -215,7 +215,8 @@ data class CatalogTrack(
                 metadataTrackId = metaTrack,
                 metadataAlbumId = metaAlbum,
                 metadataArtistId = metaArtist,
-                metadataProvenance = provenance
+                metadataProvenance = provenance,
+                isrc = isrc
             )
 
             TrackAvailability.MetadataOnly,

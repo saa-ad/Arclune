@@ -119,7 +119,17 @@ class PlaylistsViewModel internal constructor(
     private fun observePlaylists() {
         viewModelScope.launch {
             getPlaylistsUseCase()
-                .catch { e -> _uiState.update { it.copy(isLoading = false, error = e.message) } }
+                .catch { e ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = com.arclune.ui.components.UserFriendlyErrorFormatter.format(
+                                e,
+                                "Unable to load playlists."
+                            )
+                        )
+                    }
+                }
                 .collect { list ->
                     _uiState.update { it.copy(isLoading = false, playlists = list, error = null) }
                 }

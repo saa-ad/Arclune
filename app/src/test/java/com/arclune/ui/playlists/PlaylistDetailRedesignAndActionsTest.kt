@@ -137,7 +137,10 @@ class PlaylistDetailRedesignAndActionsTest {
         // Play All preserves playlistId provenance
         vm.playAll()
         advanceUntilIdle()
-        verify(playbackController).playQueue(listOf(song2, song1), 0, 12L)
+        val ctxCaptor = org.mockito.kotlin.argumentCaptor<com.arclune.domain.model.PlaybackContext>()
+        verify(playbackController).playQueue(eq(listOf(song2, song1)), eq(0), ctxCaptor.capture())
+        assertThat(ctxCaptor.firstValue.playlistId).isEqualTo(12L)
+        assertThat(ctxCaptor.firstValue.type).isEqualTo(com.arclune.domain.model.PlaybackContextType.PLAYLIST)
 
         // Rename
         vm.renamePlaylist("Midnight Drive")
@@ -153,8 +156,8 @@ class PlaylistDetailRedesignAndActionsTest {
     }
 
     @Test
-    fun curatedPlaylist_allowsBookmark_andBlocksMutations() = runTest(testDispatcher) {
-        val curated = Playlist(id = -101L, name = "Dil Se, For You", songCount = 2, isCurated = true)
+    fun curatedPlaylist_allowsBookmarkAndDelete_andBlocksRenameAndReorder() = runTest(testDispatcher) {
+        val curated = Playlist(id = -102L, name = "Somewhere Between", songCount = 2, isCurated = true, curatedId = "dev-gift-somewhere-between")
         whenever(bookmarksRepository.togglePlaylistBookmark(eq(curated), anyOrNull())).thenReturn(true)
         val vm = buildViewModel(curated, listOf(song1, song2))
         advanceUntilIdle()
@@ -168,8 +171,8 @@ class PlaylistDetailRedesignAndActionsTest {
         verify(bookmarksRepository).togglePlaylistBookmark(eq(curated), anyOrNull())
         verify(musicRepository, never()).renamePlaylist(any(), any())
         verify(musicRepository, never()).reorderPlaylistSongs(any(), any())
-        verify(musicRepository, never()).deletePlaylist(any())
-        assertThat(vm.uiState.value.isDeleted).isFalse()
+        verify(musicRepository).deletePlaylist(curated.id)
+        assertThat(vm.uiState.value.isDeleted).isTrue()
     }
 
     @Test

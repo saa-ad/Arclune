@@ -698,7 +698,7 @@ class LyricsRepositoryImpl internal constructor(
         val outcome = try {
             sharedDiscovery(metadata, remotes) { providerId ->
                 val name = LyricsProviderNames.displayName(providerId)
-                publishIfCurrent(generation, LyricsState.TryingAnotherSource(name, "Trying $name..."))
+                publishIfCurrent(generation, LyricsState.TryingAnotherSource(name, "Trying another lyrics source..."))
             }
         } catch (e: CancellationException) {
             throw e

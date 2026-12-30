@@ -52,6 +52,7 @@ import javax.inject.Inject
 
 data class PlaylistDetailUiState(
     val isLoading: Boolean = true,
+    val isUserRefreshing: Boolean = false,
     val playlist: Playlist? = null,
     val songs: List<Song> = emptyList(),
     val recommendations: List<ScoredRecommendation> = emptyList(),
@@ -202,14 +203,32 @@ class PlaylistDetailViewModel internal constructor(
                 val repo = bookmarksRepository
                 val matchedSong = _uiState.value.songs.find { it.id == songId }
                     ?: _allSongs.value.find { it.id == songId }
-                if (repo != null && matchedSong != null) {
+                val bookmarked = if (repo != null && matchedSong != null) {
                     repo.toggleSongBookmark(matchedSong)
                 } else if (repo != null) {
                     repo.toggleSongBookmarkById(songId)
                 } else {
                     toggleFavoriteUseCase(songId)
+                    null
                 }
-            } catch (_: Exception) {}
+                when (bookmarked) {
+                    true -> com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Song added to Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                    false -> com.arclune.ui.components.ArcluneFeedbackHub.info("Song removed from Bookmarks")
+                    null -> com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Updated Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't update Bookmark")
+            }
         }
     }
 
@@ -226,10 +245,20 @@ class PlaylistDetailViewModel internal constructor(
                     ?.toString()
                 val bookmarked = repo.togglePlaylistBookmark(playlist, fallbackArtworkUrl = fallbackArt)
                 _uiState.update { it.copy(isBookmarked = bookmarked, isBookmarkUpdating = false) }
+                if (bookmarked) {
+                    com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Playlist added to Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                } else {
+                    com.arclune.ui.components.ArcluneFeedbackHub.info("Playlist removed from Bookmarks")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 _uiState.update { it.copy(isBookmarkUpdating = false) }
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't update playlist bookmark")
             }
         }
     }
@@ -284,10 +313,45 @@ class PlaylistDetailViewModel internal constructor(
                 } else {
                     musicRepository.reorderPlaylistSongs(playlistId, orderedIds)
                 }
+                playbackController.refreshPlaybackContextQueue(playlistId, reordered)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {}
         }
+    }
+
+    fun moveSongByIndex(fromIndex: Int, toIndex: Int) {
+        val current = _uiState.value.songs
+        if (_uiState.value.playlist?.isCurated == true) return
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val reordered = current.toMutableList().apply {
+            val item = removeAt(fromIndex)
+            add(toIndex, item)
+        }
+        persistReorder(reordered)
+    }
+
+    fun previewReorderInMemory(fromIndex: Int, toIndex: Int) {
+        if (_uiState.value.playlist?.isCurated == true) return
+        _uiState.update { state ->
+            val current = state.songs
+            if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) {
+                state
+            } else {
+                val mutable = current.toMutableList().apply {
+                    val item = removeAt(fromIndex)
+                    add(toIndex, item)
+                }
+                state.copy(songs = mutable)
+            }
+        }
+    }
+
+    fun commitCurrentOrder() {
+        if (_uiState.value.playlist?.isCurated == true) return
+        val current = _uiState.value.songs
+        if (current.isEmpty()) return
+        persistReorder(current)
     }
 
     fun renamePlaylist(newName: String) {
@@ -311,7 +375,6 @@ class PlaylistDetailViewModel internal constructor(
     }
 
     fun deletePlaylist() {
-        if (_uiState.value.playlist?.isCurated == true) return
         viewModelScope.launch {
             try {
                 val useCase = deletePlaylistUseCase
@@ -320,16 +383,34 @@ class PlaylistDetailViewModel internal constructor(
                 } else {
                     musicRepository.deletePlaylist(playlistId)
                 }
+                val deletedName = _uiState.value.playlist?.name ?: "Playlist"
                 _uiState.update { it.copy(isDeleted = true) }
+                com.arclune.ui.components.ArcluneFeedbackHub.info("\"$deletedName\" deleted")
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't delete playlist")
+            }
         }
     }
 
     fun addSongToPlaylist(targetPlaylistId: Long, songId: MediaId) {
         viewModelScope.launch {
-            try { addSongToPlaylistUseCase(targetPlaylistId, songId) } catch (_: Exception) {}
+            try {
+                addSongToPlaylistUseCase(targetPlaylistId, songId)
+                val targetName = runCatching {
+                    musicRepository.getPlaylists().first().firstOrNull { it.id == targetPlaylistId }?.name
+                }.getOrNull() ?: "Playlist"
+                com.arclune.ui.components.ArcluneFeedbackHub.success(
+                    message = "Song added to $targetName",
+                    actionLabel = "Open",
+                    destinationRoute = com.arclune.ui.navigation.Screen.PlaylistDetail.routeFor(targetPlaylistId)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't add song to playlist")
+            }
         }
     }
 
@@ -399,20 +480,32 @@ class PlaylistDetailViewModel internal constructor(
             return
         }
 
-        val localRecommendations = if (allSongs.isNotEmpty()) {
-            recommendationEngine.generateRecommendations(
-                playlistSongs = playlistSongs,
-                candidatePool = allSongs,
-                limit = RECOMMENDATION_LIMIT,
-                forceRefresh = forceRefresh
-            )
-        } else {
-            emptyList()
-        }
-        _uiState.update { it.copy(recommendations = localRecommendations) }
-
-        val candidatesUseCase = getRecommendationCandidatesUseCase ?: return
+        val candidatesUseCase = getRecommendationCandidatesUseCase
         remoteRecommendationJob = viewModelScope.launch {
+            val localRecommendations = if (allSongs.isEmpty()) {
+                emptyList()
+            } else if (playlistSongs.size >= 20 || allSongs.size >= 150) {
+                // Keep large-playlist scoring off the Main thread so opening/updating 95-song playlists never janks.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    recommendationEngine.generateRecommendations(
+                        playlistSongs = playlistSongs,
+                        candidatePool = allSongs,
+                        limit = RECOMMENDATION_LIMIT,
+                        forceRefresh = forceRefresh
+                    )
+                }
+            } else {
+                recommendationEngine.generateRecommendations(
+                    playlistSongs = playlistSongs,
+                    candidatePool = allSongs,
+                    limit = RECOMMENDATION_LIMIT,
+                    forceRefresh = forceRefresh
+                )
+            }
+            if (generation != recommendationGeneration) return@launch
+            _uiState.update { it.copy(recommendations = localRecommendations) }
+
+            if (candidatesUseCase == null) return@launch
             _uiState.update { it.copy(isRecommendationsLoading = true) }
             try {
                 val remoteBatch = candidatesUseCase(
@@ -429,12 +522,23 @@ class PlaylistDetailViewModel internal constructor(
                     addAll(allSongs)
                     addAll(remoteBatch.songs)
                 }
-                val merged = recommendationEngine.generateRecommendations(
-                    playlistSongs = playlistSongs,
-                    candidatePool = combinedPool,
-                    limit = RECOMMENDATION_LIMIT,
-                    forceRefresh = forceRefresh
-                )
+                val merged = if (playlistSongs.size >= 20 || combinedPool.size >= 100) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        recommendationEngine.generateRecommendations(
+                            playlistSongs = playlistSongs,
+                            candidatePool = combinedPool,
+                            limit = RECOMMENDATION_LIMIT,
+                            forceRefresh = forceRefresh
+                        )
+                    }
+                } else {
+                    recommendationEngine.generateRecommendations(
+                        playlistSongs = playlistSongs,
+                        candidatePool = combinedPool,
+                        limit = RECOMMENDATION_LIMIT,
+                        forceRefresh = forceRefresh
+                    )
+                }
                 if (generation != recommendationGeneration) return@launch
                 _uiState.update {
                     it.copy(
@@ -454,6 +558,19 @@ class PlaylistDetailViewModel internal constructor(
 
     fun refreshRecommendations() {
         recomputeRecommendations(_uiState.value.songs, _allSongs.value, forceRefresh = true)
+    }
+
+    fun refreshFromUser() {
+        if (_uiState.value.isUserRefreshing) return
+        _uiState.update { it.copy(isUserRefreshing = true) }
+        recomputeRecommendations(_uiState.value.songs, _allSongs.value, forceRefresh = true)
+        viewModelScope.launch {
+            try {
+                remoteRecommendationJob?.join()
+            } finally {
+                _uiState.update { it.copy(isUserRefreshing = false) }
+            }
+        }
     }
 
     fun addRecommendedSong(song: Song) {
@@ -485,16 +602,23 @@ class PlaylistDetailViewModel internal constructor(
         }
     }
 
-    fun playSong(song: Song) {
+    fun playSong(song: Song, selectedIndex: Int? = null) {
         viewModelScope.launch {
             val list = _uiState.value.songs
-            try { playSongUseCase(song, list, playlistId) } catch (_: Exception) {}
+            if (selectedIndex != null && list.isEmpty()) return@launch
+            val context = com.arclune.domain.model.PlaybackContext.playlist(
+                playlistId = playlistId,
+                title = _uiState.value.playlist?.name
+            )
+            try {
+                playSongUseCase(song, list, context, selectedIndex = selectedIndex)
+            } catch (_: Exception) {}
         }
     }
 
     fun playAll() {
         val songs = _uiState.value.songs
-        if (songs.isNotEmpty()) playSong(songs.first())
+        if (songs.isNotEmpty()) playSong(songs.first(), selectedIndex = 0)
     }
 
     fun shufflePlay() {
@@ -502,9 +626,17 @@ class PlaylistDetailViewModel internal constructor(
         if (songs.isEmpty()) return
         viewModelScope.launch {
             try {
-                playbackController.setShuffleModeEnabled(true)
                 val randomStart = songs.indices.random()
-                playSongUseCase(songs[randomStart], songs, playlistId)
+                val context = com.arclune.domain.model.PlaybackContext.playlist(
+                    playlistId = playlistId,
+                    title = _uiState.value.playlist?.name
+                )
+                playSongUseCase.playShuffled(
+                    queue = songs,
+                    startIndex = randomStart,
+                    playlistId = playlistId,
+                    context = context
+                )
             } catch (_: Exception) {}
         }
     }

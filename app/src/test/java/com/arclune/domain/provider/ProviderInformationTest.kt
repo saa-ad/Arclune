@@ -85,24 +85,24 @@ class ProviderInformationTest {
     }
 
     @Test
-    fun songDetails_sourceDisplaysOnlineTrack_whenSongHasProviderId() {
+    fun songDetails_sourceDisplaysPreview_whenSongHasPreviewSource() {
         val song = createTestSong(
             providerId = "jiosaavn",
             providerTrackId = "track_123",
             source = SongSource.PREVIEW
         )
-        assertThat(resolveSongSourceLabel(song)).isEqualTo("Online Track")
+        assertThat(resolveSongSourceLabel(song)).isEqualTo("30s Preview")
         assertThat(resolveSongProviderLabel(song)).isEqualTo("JioSaavn")
     }
 
     @Test
-    fun songDetails_sourceDisplaysOnlineTrack_whenSongIsPreviewSource() {
+    fun songDetails_sourceDisplaysPreview_whenSongIsPreviewSource() {
         val song = createTestSong(
             providerId = null,
             providerTrackId = null,
             source = SongSource.PREVIEW
         )
-        assertThat(resolveSongSourceLabel(song)).isEqualTo("Online Track")
+        assertThat(resolveSongSourceLabel(song)).isEqualTo("30s Preview")
         assertThat(resolveSongProviderLabel(song)).isEqualTo("Unknown")
     }
 
@@ -118,20 +118,26 @@ class ProviderInformationTest {
     }
 
     @Test
-    fun songDetails_sourceDisplaysArcluneDownload_whenSongIsDownloaded() {
-        val song = createTestSong(
-            providerId = "jamendo",
-            providerTrackId = "jam_456",
-            source = SongSource.ARCLUNE_DOWNLOAD
+    fun songDetails_sourceDisplaysOfflineDownloadOnlyForLocalFileUri() {
+        val localDownload = createTestSong(
+            providerId = "jiosaavn",
+            providerTrackId = "jio_456",
+            source = SongSource.ARCLUNE_DOWNLOAD,
+            uri = Uri.parse("file:///downloads/track.mp3")
         )
-        assertThat(resolveSongSourceLabel(song)).isEqualTo("Arclune Download (Local)")
-        assertThat(resolveSongProviderLabel(song)).isEqualTo("Jamendo")
+        val savedOnline = createTestSong(
+            providerId = "jiosaavn",
+            providerTrackId = "jio_456",
+            source = SongSource.ARCLUNE_DOWNLOAD,
+            uri = Uri.EMPTY
+        )
+        assertThat(resolveSongSourceLabel(localDownload)).isEqualTo("Offline Download (Local)")
+        assertThat(resolveSongSourceLabel(savedOnline)).isEqualTo("Saved Online Track")
+        assertThat(resolveSongProviderLabel(localDownload)).isEqualTo("JioSaavn")
     }
 
     @Test
     fun songDetails_providerDisplaysCatalogProvider_independentOfPlaybackServiceOrStreamUrl() {
-        // Even if the stream URI points to a third-party CDN or proxy playback service,
-        // the original catalog provider identity stored in song.providerId remains intact and independent.
         val song = createTestSong(
             providerId = "jiosaavn",
             providerTrackId = "jio_999",
@@ -139,7 +145,7 @@ class ProviderInformationTest {
             uri = Uri.parse("https://fallback-cdn.example.com/audio/proxy.mp3")
         )
 
-        assertThat(resolveSongSourceLabel(song)).isEqualTo("Online Track")
+        assertThat(resolveSongSourceLabel(song)).isEqualTo("30s Preview")
         assertThat(resolveSongProviderLabel(song)).isEqualTo("JioSaavn")
     }
 

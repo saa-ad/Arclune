@@ -1,8 +1,9 @@
 # ARCLUNE
 
-> **Latest Test Release — [`Arclune-V3`](https://github.com/shamshir-ke-abba/Arclune/releases/tag/Arclune-V3)**
+> **Latest Local Debug Playtest Build — `v2.1.0` (`versionCode = 3`)**
 >
-> Download APK: [`arclune-redesigned-v2.0.0-vc2-playlist-bookmarks-debug.apk`](https://github.com/shamshir-ke-abba/Arclune/releases/download/Arclune-V3/arclune-redesigned-v2.0.0-vc2-playlist-bookmarks-debug.apk) (~37.7 MB • `com.arclune.redesigned` • `v2.0.0`, versionCode `2`)
+> Local APK: `debugAPK/arclune-redesigned-v2.1.0-vc3-queue-reorder-settings-debug.apk` (`com.arclune.redesigned` • `v2.1.0`, versionCode `3`) — not yet pushed to a GitHub release/branch.
+> Previous published GitHub test release: [`Arclune-V3`](https://github.com/shamshir-ke-abba/Arclune/releases/tag/Arclune-V3) (`v2.0.0`, versionCode `2`).
 >
 > Installs side-by-side with the stable `com.arclune` build.
 

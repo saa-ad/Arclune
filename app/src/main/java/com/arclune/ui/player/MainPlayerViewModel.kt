@@ -10,6 +10,8 @@ import com.arclune.domain.model.SongDownloadMenuState
 import com.arclune.domain.model.LyricsLine
 import com.arclune.domain.model.LyricsSourceOption
 import com.arclune.domain.model.LyricsState
+import com.arclune.domain.playback.PlaybackResolutionState
+import com.arclune.domain.playback.toRecordingIdentity
 import com.arclune.domain.provider.ProviderTrack
 import com.arclune.domain.repository.LyricsRepository
 import com.arclune.domain.repository.MusicRepository
@@ -25,6 +27,7 @@ import com.arclune.domain.visualizer.VisualizerMode
 import com.arclune.domain.visualizer.VisualizerState
 import com.arclune.playback.PlaybackController
 import com.arclune.playback.queue.QueueManager
+import com.arclune.playback.resolution.PlaybackResolutionCoordinator
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.library.CollectionDetailSupport
 import com.arclune.ui.library.PlayerCollectionTargets
@@ -51,7 +54,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class MainPlayerViewModel @Inject constructor(
+class MainPlayerViewModel internal constructor(
     val playbackController: PlaybackController,
     private val queueManager: QueueManager,
     private val getLyricsUseCase: GetLyricsUseCase,
@@ -63,8 +66,73 @@ class MainPlayerViewModel @Inject constructor(
     private val songDownloadHelper: SongDownloadHelper,
     val lyricsRepository: LyricsRepository,
     val musicRepository: MusicRepository? = null,
-    val recommendationEngine: PlaylistRecommendationEngine? = null
+    val recommendationEngine: PlaylistRecommendationEngine? = null,
+    private val resolutionCoordinator: PlaybackResolutionCoordinator? = null,
+    @Suppress("UNUSED_PARAMETER") marker: Unit = Unit
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        playbackController: PlaybackController,
+        queueManager: QueueManager,
+        getLyricsUseCase: GetLyricsUseCase,
+        visualizerController: VisualizerController,
+        persistStreamedSongUseCase: PersistStreamedSongUseCase,
+        toggleFavoriteUseCase: ToggleFavoriteUseCase,
+        observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
+        settingsRepository: SettingsRepository,
+        songDownloadHelper: SongDownloadHelper,
+        lyricsRepository: LyricsRepository,
+        musicRepository: MusicRepository,
+        recommendationEngine: PlaylistRecommendationEngine,
+        resolutionCoordinator: PlaybackResolutionCoordinator
+    ) : this(
+        playbackController = playbackController,
+        queueManager = queueManager,
+        getLyricsUseCase = getLyricsUseCase,
+        visualizerController = visualizerController,
+        persistStreamedSongUseCase = persistStreamedSongUseCase,
+        toggleFavoriteUseCase = toggleFavoriteUseCase,
+        observeIsFavoriteUseCase = observeIsFavoriteUseCase,
+        settingsRepository = settingsRepository,
+        songDownloadHelper = songDownloadHelper,
+        lyricsRepository = lyricsRepository,
+        musicRepository = musicRepository as MusicRepository?,
+        recommendationEngine = recommendationEngine as PlaylistRecommendationEngine?,
+        resolutionCoordinator = resolutionCoordinator as PlaybackResolutionCoordinator?,
+        marker = Unit
+    )
+
+    // Backward-compatible constructor for tests passing 12 args
+    constructor(
+        playbackController: PlaybackController,
+        queueManager: QueueManager,
+        getLyricsUseCase: GetLyricsUseCase,
+        visualizerController: VisualizerController,
+        persistStreamedSongUseCase: PersistStreamedSongUseCase,
+        toggleFavoriteUseCase: ToggleFavoriteUseCase,
+        observeIsFavoriteUseCase: ObserveIsFavoriteUseCase,
+        settingsRepository: SettingsRepository,
+        songDownloadHelper: SongDownloadHelper,
+        lyricsRepository: LyricsRepository,
+        musicRepository: MusicRepository? = null,
+        recommendationEngine: PlaylistRecommendationEngine? = null
+    ) : this(
+        playbackController = playbackController,
+        queueManager = queueManager,
+        getLyricsUseCase = getLyricsUseCase,
+        visualizerController = visualizerController,
+        persistStreamedSongUseCase = persistStreamedSongUseCase,
+        toggleFavoriteUseCase = toggleFavoriteUseCase,
+        observeIsFavoriteUseCase = observeIsFavoriteUseCase,
+        settingsRepository = settingsRepository,
+        songDownloadHelper = songDownloadHelper,
+        lyricsRepository = lyricsRepository,
+        musicRepository = musicRepository,
+        recommendationEngine = recommendationEngine,
+        resolutionCoordinator = null,
+        marker = Unit
+    )
 
     // Backward-compatible secondary constructor for existing tests
     constructor(
@@ -290,6 +358,95 @@ class MainPlayerViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _fallbackResolutionState = MutableStateFlow<PlaybackResolutionState>(
+        PlaybackResolutionState.Waiting()
+    )
+    val playbackResolutionState: StateFlow<PlaybackResolutionState>
+        get() = resolutionCoordinator?.resolutionState ?: _fallbackResolutionState.asStateFlow()
+
+    private fun observePlaybackForFullVersionResolution() {
+        val coordinator = resolutionCoordinator ?: return
+        viewModelScope.launch {
+            playbackController.playbackState
+                .map { state -> state.currentSong to state.lifecycleState }
+                .distinctUntilChanged { old, new ->
+                    old.first?.id == new.first?.id &&
+                        old.first?.source == new.first?.source &&
+                        old.first?.uri == new.first?.uri &&
+                        old.first?.providerId == new.first?.providerId &&
+                        old.first?.providerTrackId == new.first?.providerTrackId &&
+                        old.second == new.second
+                }
+                .collect { (song, lifecycleState) ->
+                    val isControllerResolving =
+                        lifecycleState == com.arclune.domain.model.PlaybackLifecycleState.RESOLVING ||
+                            lifecycleState == com.arclune.domain.model.PlaybackLifecycleState.PREPARING
+                    when {
+                        song == null -> coordinator.dismiss()
+                        song.isPreviewOnly -> {
+                            coordinator.startResolution(
+                                identity = song.toRecordingIdentity(),
+                                forceRefresh = false
+                            )
+                        }
+                        song.uri == android.net.Uri.EMPTY &&
+                            !song.providerId.isNullOrBlank() &&
+                            !song.providerTrackId.isNullOrBlank() &&
+                            !isControllerResolving -> {
+                            // Only start fallback lookup if the controller isn't already actively
+                            // resolving this song via SongResolver (avoids duplicate network calls).
+                            coordinator.startResolution(
+                                identity = song.toRecordingIdentity(),
+                                forceRefresh = false
+                            )
+                        }
+                        song.uri != android.net.Uri.EMPTY && !song.isPreviewOnly -> {
+                            val activeTarget = coordinator.resolutionState.value.target
+                            if (activeTarget != null && !coordinator.matchesIdentity(song, activeTarget)) {
+                                coordinator.dismiss()
+                            } else if (activeTarget != null && coordinator.matchesIdentity(song, activeTarget)) {
+                                // A playable non-preview version is already active — clear any
+                                // lingering searching/ready/retry banner for this track.
+                                coordinator.dismiss()
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    fun findFullVersionForCurrentSong() {
+        val coordinator = resolutionCoordinator ?: return
+        val song = playbackController.playbackState.value.currentSong ?: return
+        if (!song.isPreviewOnly && song.source == com.arclune.domain.model.SongSource.DEVICE) return
+        coordinator.startResolution(
+            identity = song.toRecordingIdentity(),
+            forceRefresh = true
+        )
+    }
+
+    fun playResolvedFullSong() {
+        resolutionCoordinator?.playResolved(
+            playbackController = playbackController,
+            scope = viewModelScope,
+            queueContext = queueManager.queue
+        )
+    }
+
+    fun retryFullSongResolution() {
+        val coordinator = resolutionCoordinator ?: return
+        val song = playbackController.playbackState.value.currentSong
+        if (song != null && song.isPreviewOnly) {
+            coordinator.startResolution(song.toRecordingIdentity(), forceRefresh = true)
+        } else {
+            coordinator.retry(scope = viewModelScope, playbackController = playbackController)
+        }
+    }
+
+    fun dismissResolutionBanner() {
+        resolutionCoordinator?.dismiss()
+    }
+
     init {
         // Observe visualizer mode from settings
         viewModelScope.launch {
@@ -306,12 +463,13 @@ class MainPlayerViewModel @Inject constructor(
                 }
         }
 
-        // Observe playback for lyrics, visualizer, history, and favorites
+        // Observe playback for lyrics, visualizer, history, favorites, and full-version lookup
         observePlaybackForLyrics()
         observeLyricsState()
         observeVisualizerSession()
         observePlaybackHistory()
         observeCurrentFavorite()
+        observePlaybackForFullVersionResolution()
     }
 
     private fun observeLyricsState() {
@@ -332,7 +490,10 @@ class MainPlayerViewModel @Inject constructor(
                     }
                     is LyricsState.TryingAnotherSource -> {
                         if (currentLyrics.isEmpty()) {
-                            _lyricsUiState.value = LyricsUiState.TryingAnotherSource(state.providerName, state.message)
+                            _lyricsUiState.value = LyricsUiState.TryingAnotherSource(
+                                providerName = "another source",
+                                message = "Trying another lyrics source..."
+                            )
                         }
                     }
                     is LyricsState.TemporarilyUnavailable -> {
@@ -378,7 +539,21 @@ class MainPlayerViewModel @Inject constructor(
         val song = playbackController.playbackState.value.currentSong ?: return
         if (song.source == com.arclune.domain.model.SongSource.PREVIEW) return
         viewModelScope.launch {
-            try { toggleFavoriteUseCase(song.id) } catch (_: Exception) {}
+            try {
+                val wasFav = _isCurrentFavorite.value
+                toggleFavoriteUseCase(song.id)
+                if (wasFav) {
+                    com.arclune.ui.components.ArcluneFeedbackHub.info("Song removed from Bookmarks")
+                } else {
+                    com.arclune.ui.components.ArcluneFeedbackHub.bookmark(
+                        message = "Song added to Bookmarks",
+                        actionLabel = "View",
+                        destinationRoute = com.arclune.ui.navigation.Screen.Bookmarks.route
+                    )
+                }
+            } catch (_: Exception) {
+                com.arclune.ui.components.ArcluneFeedbackHub.error("Couldn't update Bookmark")
+            }
         }
     }
 

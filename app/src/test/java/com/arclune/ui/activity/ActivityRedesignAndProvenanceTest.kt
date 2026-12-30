@@ -147,7 +147,7 @@ class ActivityRedesignAndProvenanceTest {
             flowOf(
                 listOf(
                     PlaylistAttributionStat(999L, null, null, 10, 1_200_000L), // deleted user playlist
-                    PlaylistAttributionStat(CuratedPlaylistDataSource.CURATED_DIL_SE_ID, null, null, 6, 800_000L),
+                    PlaylistAttributionStat(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID, null, null, 6, 800_000L),
                     PlaylistAttributionStat(9L, "Late Night", null, 3, 420_000L)
                 )
             )
@@ -170,7 +170,7 @@ class ActivityRedesignAndProvenanceTest {
                         title = "Maikhana",
                         artist = "Aric",
                         album = "Maikhana",
-                        playlistId = CuratedPlaylistDataSource.CURATED_DIL_SE_ID,
+                        playlistId = CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID,
                         playedAt = System.currentTimeMillis() - 60_000L,
                         durationMs = 147_000L,
                         listenedMs = 147_000L,
@@ -199,9 +199,9 @@ class ActivityRedesignAndProvenanceTest {
         // Hydrated song retains playable URI and artwork
         assertThat(insights.topSongs.single().song.uri).isEqualTo(realUri)
         assertThat(insights.topSongs.single().song.artworkUri).isEqualTo(artUri)
-        // Deleted playlist 999L skipped; curated -101L becomes #1 Most Played Playlist!
+        // Deleted playlist 999L skipped; curated -102L becomes #1 Most Played Playlist!
         assertThat(insights.topPlaylists).hasSize(2)
-        assertThat(insights.mostPlayedPlaylist?.playlistId).isEqualTo(CuratedPlaylistDataSource.CURATED_DIL_SE_ID)
+        assertThat(insights.mostPlayedPlaylist?.playlistId).isEqualTo(CuratedPlaylistDataSource.CURATED_SOMEWHERE_BETWEEN_ID)
         assertThat(insights.mostPlayedPlaylist?.isCurated).isTrue()
         assertThat(insights.mostPlayedPlaylist?.rank).isEqualTo(1)
         assertThat(insights.topPlaylists[1].playlistId).isEqualTo(9L)

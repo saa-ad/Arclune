@@ -71,7 +71,7 @@ import org.robolectric.annotation.Config
 class LibraryViewModelTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
-    private val dummyUri: Uri = Mockito.mock(Uri::class.java)
+    private val dummyUri: Uri = Uri.parse("file:///test/library_song.mp3")
 
     private lateinit var context: Context
     private lateinit var fakeMusicRepo: FakeMusicRepository
@@ -401,37 +401,40 @@ class LibraryViewModelTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    LibraryScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = "2",
-                        isPlaying = false // Paused! Must stay Selected, not invisible
-                    )
+            com.arclune.testing.RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        LibraryScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = "2",
+                            isPlaying = false // Paused! Must stay Selected, not invisible
+                        )
+                    }
                 }
-            }
-            shadowOf(Looper.getMainLooper()).idle()
-            val nodes = activity.getRootSemanticsNode().findAllNodes()
+            ) { pump ->
+                val nodes = com.arclune.testing.RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
 
-            // Active song "2" preserves "Selected" semantics while paused
-            assertThat(
-                nodes.any {
-                    it.config.getOrNull(SemanticsProperties.StateDescription) == "Selected"
+                // Active song "2" preserves "Selected" semantics while paused
+                assertThat(
+                    nodes.any {
+                        it.config.getOrNull(SemanticsProperties.StateDescription) == "Selected"
+                    }
+                ).isTrue()
+
+                // Sort trigger is visible and defaults to Title
+                val sortTrigger = nodes.firstOrNull { node ->
+                    node.findAllNodes().any { child -> child.hasText("Sort: Title") } &&
+                        node.config.getOrNull(SemanticsActions.OnClick) != null
                 }
-            ).isTrue()
+                assertThat(sortTrigger).isNotNull()
 
-            // Sort trigger is visible and defaults to Title
-            val sortTrigger = nodes.firstOrNull { node ->
-                node.findAllNodes().any { child -> child.hasText("Sort: Title") } &&
-                    node.config.getOrNull(SemanticsActions.OnClick) != null
+                // Selecting sort via ViewModel updates visible label cleanly
+                vm.setSortOption(SongSortOption.DURATION)
+                pump()
+                val updatedNodes = com.arclune.testing.RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
+                assertThat(updatedNodes.any { it.hasText("Sort: Duration") }).isTrue()
             }
-            assertThat(sortTrigger).isNotNull()
-
-            // Selecting sort via ViewModel updates visible label cleanly
-            vm.setSortOption(SongSortOption.DURATION)
-            shadowOf(Looper.getMainLooper()).idle()
-            val updatedNodes = activity.getRootSemanticsNode().findAllNodes()
-            assertThat(updatedNodes.any { it.hasText("Sort: Duration") }).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -656,7 +659,7 @@ class LibraryViewModelTest {
         assertThat(vm.uiState.value.feedbackMessage).isNull()
 
         vm.toggleFavorite(MediaId("song_1"))
-        assertThat(vm.uiState.value.feedbackMessage?.message).isEqualTo("Added to Favorites")
+        assertThat(vm.uiState.value.feedbackMessage?.message).isEqualTo("Added to Bookmarks")
 
         vm.dismissFeedback()
         assertThat(vm.uiState.value.feedbackMessage).isNull()

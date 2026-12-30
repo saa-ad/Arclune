@@ -139,11 +139,7 @@ object ArcluneWidgetUpdater {
             val visualizerSnapshot = runCatching {
                 entryPoint?.visualizerController()?.visualizerState?.value
             }.getOrNull()
-            val variant = when (themeId.trim().lowercase()) {
-                "aero" -> ArcluneThemeVariant.AERO
-                "sketch", "editorial", "editorial_modern" -> ArcluneThemeVariant.SKETCH
-                else -> ArcluneThemeVariant.CRIMSON
-            }
+            val variant = ArcluneThemeVariant.fromPersisted(themeId)
 
             val resolvedUpcoming = if (upcomingSongs.isNotEmpty()) {
                 upcomingSongs.take(3)

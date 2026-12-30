@@ -45,6 +45,7 @@ import com.arclune.domain.usecase.RemoveSongFromPlaylistUseCase
 import com.arclune.domain.usecase.SaveSearchQueryUseCase
 import com.arclune.domain.usecase.SearchDiscoveryUseCase
 import com.arclune.playback.PlaybackController
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.theme.ArcluneTheme
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
@@ -216,16 +217,27 @@ class DiscoverSearchHistoryTest {
 
     @Test
     fun discoverScreen_displaysRecentSearches_supportsSelectDeleteAndClear() = runTest(testDispatcher) {
-        whenever(discoveryRepository.search(any(), any())).thenReturn(
+        val faasleItem = DiscoveryItem(
+            provider = "jiosaavn",
+            providerItemId = "js_1",
+            title = "Faasle",
+            artist = "Kaavish",
+            durationMs = 220_000L
+        )
+        whenever(discoveryRepository.search(any(), any())).thenReturn(Result.Success(listOf(faasleItem)))
+        whenever(
+            discoveryRepository.searchTracksPage(
+                any(),
+                any(),
+                any(),
+                org.mockito.kotlin.anyOrNull(),
+                any()
+            )
+        ).thenReturn(
             Result.Success(
-                listOf(
-                    DiscoveryItem(
-                        provider = "jiosaavn",
-                        providerItemId = "js_1",
-                        title = "Faasle",
-                        artist = "Kaavish",
-                        durationMs = 220_000L
-                    )
+                com.arclune.domain.repository.CatalogBatchResult(
+                    items = listOf(faasleItem),
+                    paginationSupported = false
                 )
             )
         )
@@ -237,48 +249,50 @@ class DiscoverSearchHistoryTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    val state by viewModel.uiState.collectAsState()
-                    if (state.isInitial) {
-                        RecentSearchesSection(
-                            history = state.searchHistory,
-                            isSearchFocused = true,
-                            onSelectQuery = viewModel::selectSearchHistory,
-                            onDeleteQuery = viewModel::deleteSearchHistory,
-                            onClearAll = viewModel::clearSearchHistory
-                        )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        val state by viewModel.uiState.collectAsState()
+                        if (state.isInitial) {
+                            RecentSearchesSection(
+                                history = state.searchHistory,
+                                isSearchFocused = true,
+                                onSelectQuery = viewModel::selectSearchHistory,
+                                onDeleteQuery = viewModel::deleteSearchHistory,
+                                onClearAll = viewModel::clearSearchHistory
+                            )
+                        }
                     }
                 }
+            ) { pump ->
+                assertThat(activity.allSemanticsNodes().any { it.hasText("Recent Searches") }).isTrue()
+                assertThat(activity.allSemanticsNodes().any { it.hasText("Atif Aslam") }).isTrue()
+                assertThat(activity.allSemanticsNodes().any { it.hasText("Kaavish") }).isTrue()
+
+                // Delete one entry
+                activity.clickNodeWithContentDescription("Remove Atif Aslam from search history")
+                advanceUntilIdle()
+                pump()
+                assertThat(viewModel.uiState.value.searchHistory).containsExactly("Kaavish")
+
+                // Selecting remaining entry executes search and hides recent searches
+                activity.clickNodeWithText("Kaavish")
+                advanceUntilIdle()
+                pump()
+                assertThat(viewModel.uiState.value.query).isEqualTo("Kaavish")
+                assertThat(viewModel.uiState.value.hasSearched).isTrue()
+                assertThat(activity.allSemanticsNodes().any { it.hasText("Recent Searches") }).isFalse()
+
+                // Clear search back to initial, then clear all history
+                viewModel.clearSearch()
+                advanceUntilIdle()
+                pump()
+                activity.clickNodeWithText("Clear")
+                advanceUntilIdle()
+                pump()
+                assertThat(viewModel.uiState.value.searchHistory).isEmpty()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            assertThat(activity.allSemanticsNodes().any { it.hasText("Recent Searches") }).isTrue()
-            assertThat(activity.allSemanticsNodes().any { it.hasText("Atif Aslam") }).isTrue()
-            assertThat(activity.allSemanticsNodes().any { it.hasText("Kaavish") }).isTrue()
-
-            // Delete one entry
-            activity.clickNodeWithContentDescription("Remove Atif Aslam from search history")
-            advanceUntilIdle()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(viewModel.uiState.value.searchHistory).containsExactly("Kaavish")
-
-            // Selecting remaining entry executes search and hides recent searches
-            activity.clickNodeWithText("Kaavish")
-            advanceUntilIdle()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(viewModel.uiState.value.query).isEqualTo("Kaavish")
-            assertThat(viewModel.uiState.value.hasSearched).isTrue()
-            assertThat(activity.allSemanticsNodes().any { it.hasText("Recent Searches") }).isFalse()
-
-            // Clear search back to initial, then clear all history
-            viewModel.clearSearch()
-            advanceUntilIdle()
-            shadowOf(Looper.getMainLooper()).idle()
-            activity.clickNodeWithText("Clear")
-            advanceUntilIdle()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(viewModel.uiState.value.searchHistory).isEmpty()
         } finally {
             controller.pause().stop().destroy()
         }

@@ -346,8 +346,7 @@ class HomeViewModelRedesignTest {
         }
 
         vm.playFeaturedSpotlight()
-        verify(controller).setPlaylistAttribution(curated.id)
-        verify(controller).playQueue(listOf(curatedTrack1), 0)
+        verify(controller).playQueue(listOf(curatedTrack1), 0, curated.id)
     }
 
     @Test

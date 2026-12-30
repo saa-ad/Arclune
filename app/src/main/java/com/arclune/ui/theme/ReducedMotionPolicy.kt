@@ -15,8 +15,8 @@ import androidx.compose.animation.core.tween
  * once in the `@Composable` scope and delegate to this policy so the
  * decision logic lives in exactly one testable place.
  *
- * Normal-mode durations are LOCKED mirrors of the accepted values:
- * - peer navigation = 500 ms (NavHost-level fade, Pass 5)
+ * Normal-mode durations are mirrors of the active navigation policy:
+ * - peer navigation = 220 ms (NavHost-level fade)
  * - Player enter = 300 ms / exit = 200 ms ([ArcluneMotion.enter]/[exit])
  *
  * Do NOT change these normal-mode values here; change them only via an

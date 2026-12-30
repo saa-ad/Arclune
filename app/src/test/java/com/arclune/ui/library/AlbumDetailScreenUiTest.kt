@@ -41,6 +41,7 @@ import com.arclune.domain.usecase.ObserveDownloadsUseCase
 import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.playback.PlaybackController
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.navigation.Screen
 import com.arclune.ui.theme.ArcluneTheme
@@ -76,7 +77,7 @@ import org.robolectric.annotation.Config
 class AlbumDetailScreenUiTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
-    private val dummyUri: Uri = Mockito.mock(Uri::class.java)
+    private val dummyUri: Uri = Uri.parse("file:///test/album_song.mp3")
 
     private lateinit var context: Context
     private lateinit var fakeMusicRepo: FakeMusicRepository
@@ -400,50 +401,61 @@ class AlbumDetailScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    AlbumDetailScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        AlbumDetailScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
+            ) { pump ->
+                // Open More options -> toggle Favorite
+                activity.clickNodeWithContentDescription("More options for Dream On")
+                pump()
+                val menuNodes = RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
+                assertThat(menuNodes.any { it.hasExactText("Bookmark") }).isTrue()
+                assertThat(menuNodes.any { it.hasExactText("Add to Playlist") }).isTrue()
+                assertThat(menuNodes.any { it.hasExactText("View Data") }).isTrue()
+
+                clickWindowNodeWithExactText(activity, "Bookmark")
+                pump()
+                assertThat(fakeMusicRepo.favoriteIdsFlow.value).contains(MediaId("s1"))
+
+                // Reopen -> shows Remove Bookmark -> open Add to Playlist -> pick Classics
+                activity.clickNodeWithContentDescription("More options for Dream On")
+                pump()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Remove Bookmark") }).isTrue()
+                clickWindowNodeWithExactText(activity, "Add to Playlist")
+                pump()
+                clickWindowNodeWithText(activity, "Classics")
+                pump()
+                assertThat(fakeMusicRepo.addedToPlaylistCalls).containsExactly(7L to MediaId("s1"))
+
+                // Reopen -> View Data opens SongDataDialog
+                activity.clickNodeWithContentDescription("More options for Dream On")
+                pump()
+                clickWindowNodeWithExactText(activity, "View Data")
+                pump()
+                val dataNodes = RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity)
+                assertThat(dataNodes.any { it.hasExactText("Song Metadata") }).isTrue()
+                clickWindowNodeWithExactText(activity, "Close")
+                pump()
+
+                // Long-press on song row also opens context menu with Delete Song for local track
+                val rowNode = activity.allNodes().first { node ->
+                    node.findAllNodes().any { it.hasExactText("Dream On") } &&
+                        node.config.getOrNull(SemanticsActions.OnLongClick) != null
+                }
+                rowNode.config[SemanticsActions.OnLongClick].action?.invoke()
+                pump()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Delete Song") }).isTrue()
+                clickWindowNodeWithExactText(activity, "Cancel")
+                pump()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            // Open More options -> toggle Favorite
-            activity.clickNodeWithContentDescription("More options for Dream On")
-            val menuNodes = allWindowSemanticsNodes()
-            assertThat(menuNodes.any { it.hasExactText("Bookmark") }).isTrue()
-            assertThat(menuNodes.any { it.hasExactText("Add to Playlist") }).isTrue()
-            assertThat(menuNodes.any { it.hasExactText("View Data") }).isTrue()
-
-            clickWindowNodeWithExactText("Bookmark")
-            assertThat(fakeMusicRepo.favoriteIdsFlow.value).contains(MediaId("s1"))
-
-            // Reopen -> shows Remove Bookmark -> open Add to Playlist -> pick Classics
-            activity.clickNodeWithContentDescription("More options for Dream On")
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Remove Bookmark") }).isTrue()
-            clickWindowNodeWithExactText("Add to Playlist")
-            clickWindowNodeWithText("Classics")
-            assertThat(fakeMusicRepo.addedToPlaylistCalls).containsExactly(7L to MediaId("s1"))
-
-            // Reopen -> View Data opens SongDataDialog
-            activity.clickNodeWithContentDescription("More options for Dream On")
-            clickWindowNodeWithExactText("View Data")
-            val dataNodes = allWindowSemanticsNodes()
-            assertThat(dataNodes.any { it.hasExactText("Song Metadata") }).isTrue()
-            clickWindowNodeWithExactText("Close")
-
-            // Long-press on song row also opens context menu with Delete Song for local track
-            val rowNode = activity.allNodes().first { node ->
-                node.findAllNodes().any { it.hasExactText("Dream On") } &&
-                    node.config.getOrNull(SemanticsActions.OnLongClick) != null
-            }
-            rowNode.config[SemanticsActions.OnLongClick].action?.invoke()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Delete Song") }).isTrue()
-            clickWindowNodeWithExactText("Cancel")
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -458,37 +470,40 @@ class AlbumDetailScreenUiTest {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    AlbumDetailScreen(
-                        viewModel = loadingVm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withCompose(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        AlbumDetailScreen(
+                            viewModel = loadingVm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
+            ) { pump ->
+                assertThat(activity.findNodeByContentDescription("Loading album details")).isNotNull()
+
+                fakeMusicRepo.delaySongs = false
+                fakeMusicRepo.songsFlow.value = emptyList()
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Album not found") }).isTrue()
+
+                fakeMusicRepo.failSongs = true
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Unable to load album") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Corrupt index") }).isTrue()
+
+                fakeMusicRepo.failSongs = false
+                grantAudioPermission(false)
+                fakeMusicRepo.throwSecurity = true
+                loadingVm.refresh()
+                pump()
+                assertThat(activity.allNodes().any { it.hasText("Audio Permission Required") }).isTrue()
+                assertThat(activity.allNodes().any { it.hasText("Grant Access") }).isTrue()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.findNodeByContentDescription("Loading album details")).isNotNull()
-
-            fakeMusicRepo.delaySongs = false
-            fakeMusicRepo.songsFlow.value = emptyList()
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Album not found") }).isTrue()
-
-            fakeMusicRepo.failSongs = true
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Unable to load album") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Corrupt index") }).isTrue()
-
-            fakeMusicRepo.failSongs = false
-            grantAudioPermission(false)
-            fakeMusicRepo.throwSecurity = true
-            loadingVm.refresh()
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Audio Permission Required") }).isTrue()
-            assertThat(activity.allNodes().any { it.hasText("Grant Access") }).isTrue()
         } finally {
             controller.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -785,9 +800,9 @@ class AlbumDetailScreenUiTest {
         return roots.flatMap { it.semanticsOwner.rootSemanticsNode.findAllNodes() }
     }
 
-    private fun clickWindowNodeWithExactText(text: String) {
+    private fun clickWindowNodeWithExactText(activity: ComponentActivity, text: String) {
         val target = checkNotNull(
-            allWindowSemanticsNodes().lastOrNull { node ->
+            RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).lastOrNull { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     node.findAllNodes().any { it.hasExactText(text) }
             }
@@ -796,9 +811,9 @@ class AlbumDetailScreenUiTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun clickWindowNodeWithText(text: String) {
+    private fun clickWindowNodeWithText(activity: ComponentActivity, text: String) {
         val target = checkNotNull(
-            allWindowSemanticsNodes().lastOrNull { node ->
+            RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).lastOrNull { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     node.findAllNodes().any { it.hasText(text) }
             }

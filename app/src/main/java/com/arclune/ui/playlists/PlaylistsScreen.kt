@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -77,6 +78,7 @@ import com.arclune.ui.theme.SketchTapeStrip
 fun PlaylistsScreen(
     viewModel: PlaylistsViewModel,
     onPlaylistClick: (Long) -> Unit = {},
+    onImportClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -107,6 +109,14 @@ fun PlaylistsScreen(
             TopAppBar(
                 title = { Text("Playlists", color = ArcluneTheme.colors.textPrimary, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
                 actions = {
+                    CrimsonIconButton(
+                        onClick = onImportClick,
+                        icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                        contentDescription = "Import playlist",
+                        tint = ArcluneTheme.colors.textSecondary,
+                        size = 48.dp,
+                        iconSize = 22.dp
+                    )
                     CrimsonIconButton(
                         onClick = { showCreate = true },
                         icon = Icons.Outlined.Add,
@@ -350,7 +360,7 @@ fun PlaylistsScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        val subtitlePrefix = if (!pl.subtitle.isNullOrBlank()) "${pl.subtitle} • " else if (pl.isCurated) "A gift from the developer • " else ""
+                                        val subtitlePrefix = if (!pl.subtitle.isNullOrBlank()) "${pl.subtitle} • " else if (pl.isCurated) "Curated playlist • " else ""
                                         Text(
                                             "$subtitlePrefix${pl.songCount} tracks",
                                             color = if (pl.isCurated) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
@@ -366,12 +376,12 @@ fun PlaylistsScreen(
                                         ) {
                                             Icon(Icons.Outlined.Edit, contentDescription = "Rename ${pl.name}", tint = ArcluneTheme.colors.textSecondary)
                                         }
-                                        IconButton(
-                                            onClick = { deleteTarget = pl },
-                                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        ) {
-                                            Icon(Icons.Outlined.Delete, contentDescription = "Delete ${pl.name}", tint = ArcluneTheme.colors.textMuted)
-                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { deleteTarget = pl },
+                                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Delete, contentDescription = "Delete ${pl.name}", tint = ArcluneTheme.colors.textMuted)
                                     }
                                 }
                             }
@@ -411,7 +421,7 @@ fun PlaylistsScreen(
                             }
                             Column(Modifier.weight(1f).padding(horizontal = ArcluneTheme.spacing.medium)) {
                                 Text(pl.name, color = ArcluneTheme.colors.textPrimary, style = MaterialTheme.typography.titleMedium)
-                                val subtitlePrefix = if (!pl.subtitle.isNullOrBlank()) "${pl.subtitle} • " else if (pl.isCurated) "A gift from the developer • " else ""
+                                val subtitlePrefix = if (!pl.subtitle.isNullOrBlank()) "${pl.subtitle} • " else if (pl.isCurated) "Curated playlist • " else ""
                                 Text(
                                     "$subtitlePrefix${pl.songCount} tracks",
                                     color = if (pl.isCurated) ArcluneTheme.colors.accent else ArcluneTheme.colors.textMuted,
@@ -425,12 +435,12 @@ fun PlaylistsScreen(
                                 ) {
                                     Icon(Icons.Outlined.Edit, contentDescription = "Rename ${pl.name}", tint = ArcluneTheme.colors.textSecondary)
                                 }
-                                IconButton(
-                                    onClick = { deleteTarget = pl },
-                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete ${pl.name}", tint = ArcluneTheme.colors.textMuted)
-                                }
+                            }
+                            IconButton(
+                                onClick = { deleteTarget = pl },
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.Outlined.Delete, contentDescription = "Delete ${pl.name}", tint = ArcluneTheme.colors.textMuted)
                             }
                         }
                         }

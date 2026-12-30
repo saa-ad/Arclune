@@ -70,8 +70,10 @@ internal fun Song.toProviderTrack(): ProviderTrack {
     val provider = ProviderFormatter.canonicalProviderId(rawProvider).ifBlank { rawProvider }
     val trackId = providerTrackId ?: ""
     val cleanGenres = effectiveGenres()
+    val isPreview = isPreviewOnly
     val remoteStream = uri.takeIf { it != Uri.EMPTY }?.toString()
         ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    val normalizedIsrc = isrc?.trim()?.takeIf { it.isNotBlank() }
     return ProviderTrack(
         providerId = provider,
         providerTrackId = trackId,
@@ -80,17 +82,24 @@ internal fun Song.toProviderTrack(): ProviderTrack {
         album = album.takeIf { it.isNotBlank() },
         artworkUrl = artworkUri?.toString(),
         durationMs = durationMs,
-        previewUrl = null,
+        previewUrl = if (isPreview) remoteStream else null,
         genres = cleanGenres,
         releaseDate = year.takeIf { it > 0 }?.toString(),
-        streamUri = remoteStream,
+        streamUri = if (isPreview) null else remoteStream,
+        isrc = normalizedIsrc,
         extra = buildMap {
             metadataProvenance?.let { putAll(it.toExtraMap()) }
-            remoteStream?.let {
-                put("streamUri", it)
-                put("streamUrl", it)
-                put("audioUrl", it)
+            if (isPreview) {
+                put("is_preview_only", "true")
+                remoteStream?.let { put("previewUrl", it) }
+            } else {
+                remoteStream?.let {
+                    put("streamUri", it)
+                    put("streamUrl", it)
+                    put("audioUrl", it)
+                }
             }
+            normalizedIsrc?.let { put("isrc", it) }
             if (trackNumber > 0) put("track_number", trackNumber.toString())
             if (discNumber > 0) put("disc_number", discNumber.toString())
             if (cleanGenres.isNotEmpty()) put("genres", cleanGenres.joinToString(","))

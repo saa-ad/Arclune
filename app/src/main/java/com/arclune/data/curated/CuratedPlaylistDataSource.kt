@@ -71,8 +71,13 @@ class CuratedPlaylistDataSource private constructor(
         const val CURATED_DIL_SE_WEB_ID: String = "dev-gift-dil-se"
         const val CURATED_SOMEWHERE_BETWEEN_WEB_ID: String = "dev-gift-somewhere-between"
 
-        val CURATED_PLAYLIST_IDS: Set<Long> = setOf(CURATED_DIL_SE_ID, CURATED_SOMEWHERE_BETWEEN_ID)
-        val CURATED_WEB_IDS: Set<String> = setOf(CURATED_DIL_SE_WEB_ID, CURATED_SOMEWHERE_BETWEEN_WEB_ID)
+        val CURATED_PLAYLIST_IDS: Set<Long> = setOf(CURATED_SOMEWHERE_BETWEEN_ID)
+        val CURATED_WEB_IDS: Set<String> = setOf(CURATED_SOMEWHERE_BETWEEN_WEB_ID)
+
+        fun curatedWebIdFor(numericId: Long): String? = when (numericId) {
+            CURATED_SOMEWHERE_BETWEEN_ID -> CURATED_SOMEWHERE_BETWEEN_WEB_ID
+            else -> null
+        }
 
         fun isCurated(id: Long): Boolean = id in CURATED_PLAYLIST_IDS
         fun isCurated(id: String): Boolean = id in CURATED_WEB_IDS
@@ -131,32 +136,29 @@ class CuratedPlaylistDataSource private constructor(
     }
 
     /**
-     * Returns the 2 curated playlists with identical web metadata and ordering:
-     * 1. Dil Se, For You (ID: -101)
-     * 2. Somewhere Between (ID: -102)
+     * Returns active curated playlists (English collections only; "Dil Se, For You" removed).
      */
     fun getCuratedPlaylists(): List<Playlist> {
-        return cachedPlaylists.map { dto ->
-            val numericId = when (dto.id) {
-                CURATED_DIL_SE_WEB_ID -> CURATED_DIL_SE_ID
-                CURATED_SOMEWHERE_BETWEEN_WEB_ID -> CURATED_SOMEWHERE_BETWEEN_ID
-                else -> dto.id.hashCode().toLong()
+        return cachedPlaylists
+            .filter { it.id != CURATED_DIL_SE_WEB_ID }
+            .map { dto ->
+                val numericId = when (dto.id) {
+                    CURATED_SOMEWHERE_BETWEEN_WEB_ID -> CURATED_SOMEWHERE_BETWEEN_ID
+                    else -> dto.id.hashCode().toLong()
+                }
+                Playlist(
+                    id = numericId,
+                    name = dto.title,
+                    songCount = dto.tracks.size,
+                    createdAt = dto.createdAt,
+                    coverPath = dto.coverUrl,
+                    description = dto.description,
+                    subtitle = dto.subtitle,
+                    isCurated = true,
+                    curatedId = dto.id
+                )
             }
-            Playlist(
-                id = numericId,
-                name = dto.title,
-                songCount = dto.tracks.size,
-                createdAt = dto.createdAt,
-                coverPath = dto.coverUrl,
-                description = dto.description,
-                subtitle = dto.subtitle,
-                isCurated = true,
-                curatedId = dto.id
-            )
-        }.sortedBy {
-            // Dil Se always first, Somewhere Between always second
-            if (it.id == CURATED_DIL_SE_ID) -2 else if (it.id == CURATED_SOMEWHERE_BETWEEN_ID) -1 else 0
-        }
+            .sortedBy { it.createdAt }
     }
 
     fun getCuratedPlaylist(id: Long): Playlist? =
@@ -169,11 +171,7 @@ class CuratedPlaylistDataSource private constructor(
      * Returns the complete ordered track list for a curated playlist.
      */
     fun getCuratedTracks(playlistId: Long): List<Song> {
-        val webId = when (playlistId) {
-            CURATED_DIL_SE_ID -> CURATED_DIL_SE_WEB_ID
-            CURATED_SOMEWHERE_BETWEEN_ID -> CURATED_SOMEWHERE_BETWEEN_WEB_ID
-            else -> return emptyList()
-        }
+        val webId = curatedWebIdFor(playlistId) ?: return emptyList()
         val playlistDto = cachedPlaylists.find { it.id == webId } ?: return emptyList()
 
         return playlistDto.tracks.mapIndexed { index, trackDto ->

@@ -49,6 +49,7 @@ import com.arclune.domain.usecase.ObserveDownloadsUseCase
 import com.arclune.domain.usecase.PlaySongUseCase
 import com.arclune.domain.usecase.ToggleFavoriteUseCase
 import com.arclune.playback.PlaybackController
+import com.arclune.testing.RobolectricComposeHarness
 import com.arclune.ui.downloads.SongDownloadHelper
 import com.arclune.ui.library.CatalogCollectionRoute
 import com.arclune.ui.theme.ArcluneTheme
@@ -317,36 +318,39 @@ class HomeCatalogueIntegrationTest {
         val activityController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = activityController.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    HomeScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false,
-                        onAlbumClick = { clickedAlbums.add(it) },
-                        onHomeReady = { readyCount++ }
-                    )
+            RobolectricComposeHarness.withComposeSuspend(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        HomeScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false,
+                            onAlbumClick = { clickedAlbums.add(it) },
+                            onHomeReady = { readyCount++ }
+                        )
+                    }
                 }
+            ) { pump ->
+                assertThat(readyCount).isEqualTo(1)
+                val nodes = activity.allNodes()
+                assertThat(nodes.any { it.hasText("Discover Albums") }).isTrue()
+                assertThat(nodes.any { it.hasText("Discover Artists") }).isTrue()
+                assertThat(nodes.any { it.hasText("Fresh Tracks") }).isTrue()
+                assertThat(nodes.any { it.hasText("No local music found") }).isTrue()
+                assertThat(nodes.any { it.hasText("Preview") }).isTrue()
+
+                // Supported remote album navigates cleanly; unsupported album is non-clickable
+                val unsupportedNode = nodes.firstOrNull { node ->
+                    node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                        node.findAllNodes().any { it.hasText("Unsupported Browse Album") }
+                }
+                assertThat(unsupportedNode).isNull()
+
+                activity.clickNodeWithText("Astral Drift")
+                pump()
+                assertThat(clickedAlbums).containsExactly(CatalogCollectionRoute.albumRouteIdOrNull(remoteAlbum))
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            assertThat(readyCount).isEqualTo(1)
-            val nodes = activity.allNodes()
-            assertThat(nodes.any { it.hasText("Discover Albums") }).isTrue()
-            assertThat(nodes.any { it.hasText("Discover Artists") }).isTrue()
-            assertThat(nodes.any { it.hasText("Fresh Tracks") }).isTrue()
-            assertThat(nodes.any { it.hasText("No local music found") }).isTrue()
-            assertThat(nodes.any { it.hasText("Preview") }).isTrue()
-
-            // Supported remote album navigates cleanly; unsupported album is non-clickable
-            val unsupportedNode = nodes.firstOrNull { node ->
-                node.config.getOrNull(SemanticsActions.OnClick) != null &&
-                    node.findAllNodes().any { it.hasText("Unsupported Browse Album") }
-            }
-            assertThat(unsupportedNode).isNull()
-
-            activity.clickNodeWithText("Astral Drift")
-            assertThat(clickedAlbums).containsExactly(CatalogCollectionRoute.albumRouteIdOrNull(remoteAlbum))
         } finally {
             activityController.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -459,7 +463,7 @@ class HomeCatalogueIntegrationTest {
         val fakeCatalog = FakeHomeCatalogRepository()
         val discoveryUseCase = GetHomeCatalogDiscoveryUseCase(fakeCatalog)
 
-        // Priority 1: meaningful personal genre/artist deduplicated case-insensitively and placeholder stripped
+        // Priority 1: interleaves ranked artist and genres (up to 4 seeds), deduplicating case-insensitively and stripping placeholders
         val personalSeeds = discoveryUseCase.deriveSeeds(
             favoriteSongs = listOf(song("f1", artist = "Unknown Artist", genre = "Unknown")),
             recentlyPlayed = listOf(
@@ -468,7 +472,7 @@ class HomeCatalogueIntegrationTest {
             ),
             curatedPlaylistSongs = listOf(song("c1", artist = "Other", genre = "Jazz"))
         )
-        assertThat(personalSeeds).containsExactly("Qawwali", "Classical").inOrder()
+        assertThat(personalSeeds).containsExactly("Nusrat", "Qawwali", "Classical", "Jazz").inOrder()
 
         // Priority 2: curated playlist metadata used when personal history absent
         val curatedSeeds = discoveryUseCase.deriveSeeds(
@@ -476,7 +480,7 @@ class HomeCatalogueIntegrationTest {
             recentlyPlayed = emptyList(),
             curatedPlaylistSongs = listOf(song("c1", artist = "Kaavish", genre = "Ghazal"))
         )
-        assertThat(curatedSeeds).containsExactly("Ghazal", "Kaavish").inOrder()
+        assertThat(curatedSeeds).containsExactly("Kaavish", "Ghazal").inOrder()
 
         // Priority 3: explicit fallback queries when both empty
         val fallbackSeeds = discoveryUseCase.deriveSeeds(emptyList(), emptyList(), emptyList())
@@ -504,7 +508,7 @@ class HomeCatalogueIntegrationTest {
             while (vm.uiState.value.remoteCatalogState !is RemoteHomeCatalogState.Loaded) delay(20L)
         }
         val initialCallCount = fakeCatalog.searchCallCount.get()
-        assertThat(fakeCatalog.searchQueries).containsExactly("Lo-Fi", "Seed Artist").inOrder()
+        assertThat(fakeCatalog.searchQueries).containsExactly("Seed Artist", "Lo-Fi").inOrder()
         // Picked for You remains purely local candidate pool
         assertThat(vm.uiState.value.recommendations.map { it.id.value }).containsExactly("l2")
 
@@ -645,56 +649,63 @@ class HomeCatalogueIntegrationTest {
         val activityController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = activityController.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    HomeScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withComposeSuspend(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        HomeScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
+            ) { pump ->
+                // 1. Initially not bookmarked -> context menu displays Bookmark
+                assertThat(vm.observeIsFavorite(freshSong.id).first()).isFalse()
+                delay(50L)
+                pump()
+                activity.longClickNodeWithText("Fresh Star")
+                pump()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Bookmark") }).isTrue()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Remove Bookmark") }).isFalse()
+
+                // 2. Click Bookmark -> persists as saved_<id>, observed favorite flips true
+                clickWindowNodeWithText(activity, "Bookmark")
+                withTimeout(5_000L) {
+                    while (!vm.observeIsFavorite(freshSong.id).first()) delay(10L)
+                }
+                val savedTracks = savedDataSource.getSavedTracks()
+                assertThat(savedTracks).hasSize(1)
+                val savedId = savedTracks.single().id
+                assertThat(savedId.value).startsWith("saved_")
+                // favoritesState intentionally holds ONLY saved_<id>, NOT online:audius:fresh-1
+                assertThat(favoritesState.value).containsExactly(savedId)
+
+                // Wait past CrimsonDialogShell's 120ms exit delay on composeDispatcher so the dismissed dialog unmounts cleanly
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+                repeat(3) { pump() }
+
+                // 3. Reopen context menu on Fresh Star -> displays Remove Bookmark
+                activity.longClickNodeWithText("Fresh Star")
+                pump()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Remove Bookmark") }).isTrue()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Bookmark") }).isFalse()
+
+                // 4. Click Remove Bookmark -> unfavorites cleanly and menu reverts to Bookmark
+                clickWindowNodeWithText(activity, "Remove Bookmark")
+                withTimeout(5_000L) {
+                    while (vm.observeIsFavorite(freshSong.id).first()) delay(10L)
+                }
+                assertThat(favoritesState.value).isEmpty()
+
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+                repeat(3) { pump() }
+                activity.longClickNodeWithText("Fresh Star")
+                pump()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Bookmark") }).isTrue()
+                assertThat(RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).any { it.hasExactText("Remove Bookmark") }).isFalse()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-
-            // 1. Initially not bookmarked -> context menu displays Bookmark
-            assertThat(vm.observeIsFavorite(freshSong.id).first()).isFalse()
-            delay(50L)
-            shadowOf(Looper.getMainLooper()).idle()
-            activity.longClickNodeWithText("Fresh Star")
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Bookmark") }).isTrue()
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Remove Bookmark") }).isFalse()
-
-            // 2. Click Bookmark -> persists as saved_<id>, observed favorite flips true
-            clickWindowNodeWithText("Bookmark")
-            withTimeout(5_000L) {
-                while (!vm.observeIsFavorite(freshSong.id).first()) delay(10L)
-            }
-            val savedTracks = savedDataSource.getSavedTracks()
-            assertThat(savedTracks).hasSize(1)
-            val savedId = savedTracks.single().id
-            assertThat(savedId.value).startsWith("saved_")
-            // favoritesState intentionally holds ONLY saved_<id>, NOT online:audius:fresh-1
-            assertThat(favoritesState.value).containsExactly(savedId)
-
-            // 3. Reopen context menu on Fresh Star -> displays Remove Bookmark
-            delay(50L)
-            shadowOf(Looper.getMainLooper()).idle()
-            activity.longClickNodeWithText("Fresh Star")
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Remove Bookmark") }).isTrue()
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Bookmark") }).isFalse()
-
-            // 4. Click Remove Bookmark -> unfavorites cleanly and menu reverts to Bookmark
-            clickWindowNodeWithText("Remove Bookmark")
-            withTimeout(5_000L) {
-                while (vm.observeIsFavorite(freshSong.id).first()) delay(10L)
-            }
-            assertThat(favoritesState.value).isEmpty()
-
-            delay(50L)
-            shadowOf(Looper.getMainLooper()).idle()
-            activity.longClickNodeWithText("Fresh Star")
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Bookmark") }).isTrue()
-            assertThat(allWindowSemanticsNodes().any { it.hasExactText("Remove Bookmark") }).isFalse()
         } finally {
             activityController.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
@@ -781,9 +792,9 @@ class HomeCatalogueIntegrationTest {
         return roots.flatMap { it.semanticsOwner.rootSemanticsNode.findAllNodes() }
     }
 
-    private fun clickWindowNodeWithText(text: String) {
+    private fun clickWindowNodeWithText(activity: ComponentActivity, text: String) {
         val target = checkNotNull(
-            allWindowSemanticsNodes().lastOrNull { node ->
+            RobolectricComposeHarness.collectAllWindowSemanticsNodes(activity).lastOrNull { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     node.findAllNodes().any { it.hasText(text) }
             }
@@ -937,39 +948,42 @@ class HomeCatalogueIntegrationTest {
         val activityController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = activityController.get()
         try {
-            activity.setContent {
-                ArcluneTheme {
-                    HomeScreen(
-                        viewModel = vm,
-                        currentPlayingSongId = null,
-                        isPlaying = false
-                    )
+            RobolectricComposeHarness.withComposeSuspend(
+                activity = activity,
+                content = {
+                    ArcluneTheme {
+                        HomeScreen(
+                            viewModel = vm,
+                            currentPlayingSongId = null,
+                            isPlaying = false
+                        )
+                    }
                 }
-            }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(activity.allNodes().any { it.hasText("Some music providers could not be reached.") }).isFalse()
+            ) { pump ->
+                assertThat(activity.allNodes().any { it.hasText("Some music providers could not be reached.") }).isFalse()
 
-            // After search cache TTL expires, genuine Audius failure surfaces PartialFailure warning
-            // while keeping healthy iTunes shelf visible
-            nowMs += 6 * 60_000L
-            failAudius = true
-            vm.retryRemoteCatalog()
-            withTimeout(5_000L) {
-                while (vm.uiState.value.remoteCatalogState !is RemoteHomeCatalogState.PartialFailure) delay(20L)
-            }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(vm.uiState.value.remoteAlbums.map { it.album.title }).containsExactly("iTunes Echo")
-            assertThat(activity.allNodes().any { it.hasText("Some music providers could not be reached.") }).isTrue()
+                // After search cache TTL expires, genuine Audius failure surfaces PartialFailure warning
+                // while keeping healthy iTunes shelf visible
+                nowMs += 6 * 60_000L
+                failAudius = true
+                vm.retryRemoteCatalog()
+                withTimeout(5_000L) {
+                    while (vm.uiState.value.remoteCatalogState !is RemoteHomeCatalogState.PartialFailure) delay(20L)
+                }
+                pump()
+                assertThat(vm.uiState.value.remoteAlbums.map { it.album.title }).containsExactly("iTunes Echo")
+                assertThat(activity.allNodes().any { it.hasText("Some music providers could not be reached.") }).isTrue()
 
-            // Partial failure is NOT cached, so immediate recovery clears stale banner and restores Healthy Waves
-            failAudius = false
-            vm.retryRemoteCatalog()
-            withTimeout(5_000L) {
-                while (vm.uiState.value.remoteCatalogState !is RemoteHomeCatalogState.Loaded) delay(20L)
+                // Partial failure is NOT cached, so immediate recovery clears stale banner and restores Healthy Waves
+                failAudius = false
+                vm.retryRemoteCatalog()
+                withTimeout(5_000L) {
+                    while (vm.uiState.value.remoteCatalogState !is RemoteHomeCatalogState.Loaded) delay(20L)
+                }
+                pump()
+                assertThat(vm.uiState.value.remoteAlbums.map { it.album.title }).containsExactly("iTunes Echo", "Healthy Waves")
+                assertThat(activity.allNodes().any { it.hasText("Some music providers could not be reached.") }).isFalse()
             }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertThat(vm.uiState.value.remoteAlbums.map { it.album.title }).containsExactly("iTunes Echo", "Healthy Waves")
-            assertThat(activity.allNodes().any { it.hasText("Some music providers could not be reached.") }).isFalse()
         } finally {
             activityController.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
